@@ -5,6 +5,7 @@ import {
   GitMerge,
   Plus,
   Search,
+  Trash2,
   Utensils,
   X,
 } from 'lucide-react-native';
@@ -39,6 +40,7 @@ interface OpenOrdersModalProps {
   onSelectTable: (tableId: string | null) => void;
   onMarkServed: (orderId: string) => Promise<void>;
   onMergeOrders?: (orderIds: readonly string[]) => Promise<void>;
+  onCancelOrders?: (orderIds: readonly string[]) => Promise<void>;
   onNewOrder: () => void;
 }
 
@@ -75,6 +77,7 @@ export function OpenOrdersModal({
   onSelectTable,
   onMarkServed,
   onMergeOrders,
+  onCancelOrders,
   onNewOrder,
 }: OpenOrdersModalProps) {
   const { colors } = useAppTheme();
@@ -87,6 +90,7 @@ export function OpenOrdersModal({
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [merging, setMerging] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   if (!visible) return null;
 
@@ -164,6 +168,19 @@ export function OpenOrdersModal({
     try {
       await onMergeOrders(activeSelectedIds);
       setSelectedIds([]);
+      setConfirmCancelOpen(false);
+    } finally {
+      setMerging(false);
+    }
+  };
+
+  const handleConfirmCancelSelected = async () => {
+    if (!onCancelOrders || activeSelectedIds.length === 0 || merging) return;
+    setMerging(true);
+    try {
+      await onCancelOrders(activeSelectedIds);
+      setSelectedIds([]);
+      setConfirmCancelOpen(false);
     } finally {
       setMerging(false);
     }
@@ -312,16 +329,43 @@ export function OpenOrdersModal({
                         ]}>
                         <GitMerge size={14} color="#FFFFFF" />
                         <Text style={styles.mergeBtnText}>
-                          Fusionar ({activeSelectedIds.length})
+                          Unir ({activeSelectedIds.length})
                         </Text>
                       </Pressable>
-                    ) : (
+                    ) : null}
+
+                    {activeSelectedIds.length >= 1 && onCancelOrders ? (
+                      <Pressable
+                        disabled={merging}
+                        onPress={() => setConfirmCancelOpen(true)}
+                        style={[
+                          styles.cancelSelBtn,
+                          {
+                            backgroundColor: colors.dangerSoft,
+                            borderColor: colors.dangerBorder,
+                          },
+                          merging && { opacity: 0.6 },
+                        ]}>
+                        <Trash2 size={13} color={colors.danger} />
+                        <Text
+                          style={[
+                            styles.cancelSelBtnText,
+                            { color: colors.danger },
+                          ]}>
+                          Eliminar ({activeSelectedIds.length})
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    {activeSelectedIds.length === 0 ? (
                       <Text style={[styles.sectionKicker, { color: colors.primary }]}>
-                        {activeSelectedIds.length === 1
-                          ? 'Elige otro para fusionar'
-                          : 'Mis tickets'}
+                        Mis tickets
                       </Text>
-                    )}
+                    ) : activeSelectedIds.length === 1 && !onCancelOrders ? (
+                      <Text style={[styles.sectionKicker, { color: colors.primary }]}>
+                        Elige otro para unir
+                      </Text>
+                    ) : null}
                   </View>
 
                   <View style={styles.toolbarRight}>
@@ -354,6 +398,44 @@ export function OpenOrdersModal({
                   </View>
                 </>
               )}
+            </View>
+          ) : null}
+
+          {confirmCancelOpen && activeSelectedIds.length > 0 ? (
+            <View
+              style={[
+                styles.confirmDangerBar,
+                {
+                  backgroundColor: colors.dangerSoft,
+                  borderBottomColor: colors.dangerBorder,
+                },
+              ]}>
+              <Text style={[styles.confirmDangerText, { color: colors.danger }]}>
+                ¿Eliminar {activeSelectedIds.length}{' '}
+                {activeSelectedIds.length === 1 ? 'ticket abierto' : 'tickets abiertos'}?
+              </Text>
+              <View style={styles.confirmDangerBtns}>
+                <Pressable
+                  onPress={() => setConfirmCancelOpen(false)}
+                  style={[
+                    styles.confirmNoBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  <Text style={[styles.confirmNoText, { color: colors.ink }]}>No</Text>
+                </Pressable>
+                <Pressable
+                  disabled={merging}
+                  onPress={() => void handleConfirmCancelSelected()}
+                  style={[
+                    styles.confirmYesBtn,
+                    { backgroundColor: colors.danger },
+                  ]}>
+                  <Text style={styles.confirmYesText}>Sí, eliminar</Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
 
@@ -659,6 +741,58 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   mergeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  cancelSelBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  cancelSelBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  confirmDangerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  confirmDangerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  confirmDangerBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  confirmNoBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  confirmNoText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  confirmYesBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  confirmYesText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',

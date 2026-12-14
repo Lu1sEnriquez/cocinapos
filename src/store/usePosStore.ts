@@ -52,6 +52,10 @@ import {
   transitionPrepStatus,
 } from '@/domain/kitchen/kds';
 import {
+  buildCancelledOpenOrder,
+  buildSwappedTableOrders,
+} from '@/domain/kitchen/orderTableOps';
+import {
   calculateCashChange,
   calculateModifierLineCents,
   calculateOrderTotals,
@@ -305,7 +309,9 @@ interface PosStoreState {
   setOrderDiningOption: (diningOptionId: string) => Promise<void>;
   selectTable: (tableId: string | null) => void;
   moveOrderToTable: (orderId: string, targetTableId: string | null) => Promise<void>;
+  swapOrderTables: (orderIdA: string, orderIdB: string) => Promise<void>;
   mergeOpenOrders: (orderIds: readonly string[]) => Promise<string>;
+  cancelOpenOrder: (orderId: string, reason?: string) => Promise<void>;
   setOrderName: (orderName: string) => Promise<void>;
   addSingleItem: (params: AddSingleItemParams) => Promise<void>;
   addComboItem: (params: AddComboItemParams) => Promise<void>;
@@ -1976,6 +1982,48 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
     },
 
+    swapOrderTables: async (orderIdA, orderIdB) => {
+      const { catalog, orders } = get();
+      if (!catalog || orderIdA === orderIdB) return;
+      const orderA = orders.find((o) => o.id === orderIdA && o.status === 'OPEN');
+      const orderB = orders.find((o) => o.id === orderIdB && o.status === 'OPEN');
+      if (!orderA || !orderB) return;
+
+      const nowIso = new Date().toISOString();
+      const { updatedA, updatedB } = buildSwappedTableOrders({
+        orderA,
+        orderB,
+        tables: catalog.tables,
+        nowIso,
+      });
+
+      const repo = getPosRepository();
+      await repo.saveOrder(updatedA);
+      await repo.saveOrder(updatedB);
+
+      set((prev) => ({
+        orders: prev.orders.map((o) => {
+          if (o.id === updatedA.id) return updatedA;
+          if (o.id === updatedB.id) return updatedB;
+          return o;
+        }),
+        draftTableId:
+          prev.activeOrderId === updatedA.id
+            ? updatedA.tableId
+            : prev.activeOrderId === updatedB.id
+              ? updatedB.tableId
+              : prev.draftTableId,
+        draftOrderName:
+          prev.activeOrderId === updatedA.id
+            ? (updatedA.orderName ?? '')
+            : prev.activeOrderId === updatedB.id
+              ? (updatedB.orderName ?? '')
+              : prev.draftOrderName,
+      }));
+      lanSyncClient.publishOrder(updatedA);
+      lanSyncClient.publishOrder(updatedB);
+    },
+
     mergeOpenOrders: async (orderIds) => {
       const uniqueIds = Array.from(new Set(orderIds));
       if (uniqueIds.length < 2) {
@@ -2052,9 +2100,53 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           prev.activeOrderId && mergedSourceIds.has(prev.activeOrderId)
             ? updatedPrimary.id
             : prev.activeOrderId,
+        draftTableId:
+          prev.activeOrderId && mergedSourceIds.has(prev.activeOrderId)
+            ? updatedPrimary.tableId
+            : prev.draftTableId,
+        draftOrderName:
+          prev.activeOrderId && mergedSourceIds.has(prev.activeOrderId)
+            ? (updatedPrimary.orderName ?? '')
+            : prev.draftOrderName,
       }));
+      lanSyncClient.publishOrder(updatedPrimary);
+      for (const closedSrc of updatedSources) {
+        lanSyncClient.publishOrder(closedSrc);
+      }
 
       return updatedPrimary.orderName ?? updatedPrimary.displayNumber;
+    },
+
+    cancelOpenOrder: async (orderId, reason = 'Cuenta cancelada') => {
+      const { catalog, orders } = get();
+      const target = orders.find((o) => o.id === orderId && o.status === 'OPEN');
+      if (!target) return;
+
+      const nowIso = new Date().toISOString();
+      const cancelled = buildCancelledOpenOrder({
+        order: target,
+        reason,
+        actorUserId: catalog?.defaultUserId ?? null,
+        nowIso,
+      });
+
+      const repo = getPosRepository();
+      await repo.saveOrder(cancelled);
+
+      set((prev) => {
+        const wasActive = prev.activeOrderId === orderId;
+        return {
+          orders: prev.orders.map((o) => (o.id === orderId ? cancelled : o)),
+          activeOrderId: wasActive ? null : prev.activeOrderId,
+          draftTableId: wasActive ? null : prev.draftTableId,
+          draftCustomerId: wasActive ? null : prev.draftCustomerId,
+          draftOrderName: wasActive ? '' : prev.draftOrderName,
+          draftNotes: wasActive ? '' : prev.draftNotes,
+          activeSeatNumber: wasActive ? 1 : prev.activeSeatNumber,
+          activeCourseNumber: wasActive ? 1 : prev.activeCourseNumber,
+        };
+      });
+      lanSyncClient.publishOrder(cancelled);
     },
 
     setOrderName: async (orderName) => {

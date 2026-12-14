@@ -12,7 +12,6 @@ import {
   Minus,
   MoreVertical,
   Plus,
-  Printer,
   ReceiptText,
   Search,
   Send,
@@ -32,9 +31,10 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Divider, Menu } from 'react-native-paper';
+import { Button, Dialog, Divider, Menu, Portal } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PersistedOrderRecord } from '@/data/repository';
+import { orderHasSentKitchenItems } from '@/domain/kitchen/orderTableOps';
 import {
   buildWaiterTableModels,
   getHeldCoursesSummary,
@@ -56,6 +56,7 @@ import { CheckoutModal } from '@/features/pos/CheckoutModal';
 import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
 import { EditOrderItemModal } from '@/features/pos/EditOrderItemModal';
 import { MoveTableModal } from '@/features/pos/MoveTableModal';
+import { OpenOrdersModal } from '@/features/pos/OpenOrdersModal';
 import { ProductTile } from '@/features/pos/ProductTile';
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
@@ -209,6 +210,9 @@ export default function WaiterScreen() {
     openWaiterTable,
     selectOpenOrder,
     moveOrderToTable,
+    swapOrderTables,
+    mergeOpenOrders,
+    cancelOpenOrder,
     addSingleItem,
     addComboItem,
     updateOrderItem,
@@ -231,6 +235,9 @@ export default function WaiterScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [waiterMenuOpen, setWaiterMenuOpen] = useState(false);
+  const [comandaMenuOpen, setComandaMenuOpen] = useState(false);
+  const [openOrdersModalOpen, setOpenOrdersModalOpen] = useState(false);
+  const [confirmCancelOrderOpen, setConfirmCancelOrderOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [singleModalProductId, setSingleModalProductId] = useState<string | null>(null);
@@ -395,6 +402,49 @@ export default function WaiterScreen() {
     setHasActiveSelection(true);
     setView('COMANDA');
     setMobilePane('COMANDA');
+  };
+
+  const requestCancelOrders = async (orderIds: readonly string[]) => {
+    const targets = orderIds
+      .map((id) => orders.find((o) => o.id === id && o.status === 'OPEN'))
+      .filter((o): o is PersistedOrderRecord => Boolean(o));
+    if (targets.length === 0) return;
+
+    const executeCancel = async () => {
+      const cancellingActive =
+        activeOrderId !== null && targets.some((o) => o.id === activeOrderId);
+      for (const ord of targets) {
+        await cancelOpenOrder(ord.id, 'Cuenta cancelada por mesero');
+      }
+      if (cancellingActive) {
+        setHasActiveSelection(false);
+        setView('MAP');
+      }
+      setToast(
+        targets.length === 1
+          ? `Cuenta #${targets[0].displayNumber} eliminada`
+          : `${targets.length} cuentas eliminadas`
+      );
+    };
+
+    const requiresManagerPin = targets.some((ord) => orderHasSentKitchenItems(ord));
+    if (
+      requiresManagerPin &&
+      pinSecurity.pinLockEnabled &&
+      pinSecurity.requirePinForVoidAndRefund &&
+      (!activeStaff || !canRolePerformAction(activeStaff.role, 'VOID_SENT_ITEM'))
+    ) {
+      setPinPrompt({
+        title: 'Autorizar cancelación de cuenta',
+        subtitle:
+          'Esta cuenta ya tiene platillos en cocina. Ingresa PIN de Dueño o Gerente.',
+        requiredAction: 'VOID_SENT_ITEM',
+        onAuthorized: executeCancel,
+      });
+      return;
+    }
+
+    await executeCancel();
   };
 
   const handleProductPress = (productId: string) => {
@@ -1473,45 +1523,75 @@ export default function WaiterScreen() {
           <View style={styles.subActionsRow}>
             {activeOrder ? (
               <>
-                <Pressable
-                  onPress={() => setMoveTableOpen(true)}
-                  style={[
-                    styles.subIconBtn,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderStrong,
-                    },
-                  ]}>
-                  <ArrowRightLeft size={15} color={colors.primary} />
-                  {!isPhone ? (
+                {!isPhone ? (
+                  <Pressable
+                    onPress={() => setMoveTableOpen(true)}
+                    style={[
+                      styles.subIconBtn,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}>
+                    <ArrowRightLeft size={15} color={colors.primary} />
                     <Text style={[styles.subIconText, { color: colors.ink }]}>
-                      Mesa
+                      Mesa / Unir
                     </Text>
-                  ) : null}
-                </Pressable>
+                  </Pressable>
+                ) : null}
 
-                <Pressable
-                  onPress={() =>
-                    setThermalPreview({
-                      order: activeOrder,
-                      kind: 'PREBILL',
-                      payment: null,
-                    })
-                  }
-                  style={[
-                    styles.subIconBtn,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderStrong,
-                    },
-                  ]}>
-                  <Printer size={15} color={colors.primary} />
-                  {!isPhone ? (
-                    <Text style={[styles.subIconText, { color: colors.ink }]}>
-                      Pre-cuenta
-                    </Text>
-                  ) : null}
-                </Pressable>
+                <Menu
+                  visible={comandaMenuOpen}
+                  onDismiss={() => setComandaMenuOpen(false)}
+                  anchor={
+                    <Pressable
+                      onPress={() => setComandaMenuOpen(true)}
+                      style={[
+                        styles.subIconBtn,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.borderStrong,
+                        },
+                      ]}
+                      hitSlop={6}>
+                      <MoreVertical size={16} color={colors.ink} />
+                    </Pressable>
+                  }>
+                  <Menu.Item
+                    onPress={() => {
+                      setComandaMenuOpen(false);
+                      setMoveTableOpen(true);
+                    }}
+                    title="Mover o unir mesa"
+                  />
+                  <Menu.Item
+                    onPress={() => {
+                      setComandaMenuOpen(false);
+                      setOpenOrdersModalOpen(true);
+                    }}
+                    title="Unir / ver tickets abiertos"
+                  />
+                  <Menu.Item
+                    onPress={() => {
+                      setComandaMenuOpen(false);
+                      setThermalPreview({
+                        order: activeOrder,
+                        kind: 'PREBILL',
+                        payment: null,
+                      });
+                    }}
+                    title="Pre-cuenta / Imprimir"
+                  />
+                  <Divider />
+                  <Menu.Item
+                    titleStyle={{ color: colors.danger }}
+                    onPress={() => {
+                      setComandaMenuOpen(false);
+                      setConfirmCancelOrderOpen(true);
+                    }}
+                    title="Eliminar / cancelar cuenta"
+                  />
+                </Menu>
               </>
             ) : null}
           </View>
@@ -1812,6 +1892,15 @@ export default function WaiterScreen() {
               ) : null}
 
               <Pressable
+                onPress={() => setOpenOrdersModalOpen(true)}
+                style={styles.topActionBtn}>
+                <ReceiptText size={15} color="#FFFFFF" />
+                <Text style={styles.topActionText}>
+                  Tickets ({openOrders.length})
+                </Text>
+              </Pressable>
+
+              <Pressable
                 onPress={() => {
                   if (
                     pinSecurity.pinLockEnabled &&
@@ -1891,6 +1980,13 @@ export default function WaiterScreen() {
                   title="Volver a comanda activa"
                 />
               ) : null}
+              <Menu.Item
+                onPress={() => {
+                  setWaiterMenuOpen(false);
+                  setOpenOrdersModalOpen(true);
+                }}
+                title={`Unir / ver tickets (${openOrders.length})`}
+              />
               <Menu.Item
                 onPress={() => {
                   setWaiterMenuOpen(false);
@@ -2026,7 +2122,69 @@ export default function WaiterScreen() {
           await moveOrderToTable(activeOrder.id, targetTableId);
           setToast('Cuenta cambiada de mesa');
         }}
+        onMergeIntoOccupied={async (targetOrderId) => {
+          if (!activeOrder) return;
+          const label = await mergeOpenOrders([targetOrderId, activeOrder.id]);
+          setToast(`Cuentas unidas en ${label}`);
+        }}
+        onSwapWithOccupied={async (targetOrderId) => {
+          if (!activeOrder) return;
+          await swapOrderTables(activeOrder.id, targetOrderId);
+          setToast('Mesas intercambiadas');
+        }}
       />
+
+      <OpenOrdersModal
+        visible={openOrdersModalOpen}
+        orders={orders}
+        tables={catalog.tables}
+        activeOrderId={activeOrderId}
+        showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        onClose={() => setOpenOrdersModalOpen(false)}
+        onSelectOrder={(orderId) => handleOpenExistingOrder(orderId)}
+        onSelectTable={(tableId) => handleOpenTable(tableId)}
+        onMarkServed={async (orderId) => {
+          await markOrderItemsServed(orderId);
+          setToast('Pedido marcado como entregado');
+        }}
+        onMergeOrders={async (orderIds) => {
+          const targetLabel = await mergeOpenOrders(orderIds);
+          setToast(`Cuentas unidas en ${targetLabel}`);
+        }}
+        onCancelOrders={requestCancelOrders}
+        onNewOrder={() => handleOpenTable(null)}
+      />
+
+      <Portal>
+        <Dialog
+          visible={confirmCancelOrderOpen && Boolean(activeOrder)}
+          onDismiss={() => setConfirmCancelOrderOpen(false)}
+          style={{ backgroundColor: colors.surface }}>
+          <Dialog.Title>¿Eliminar cuenta abierta?</Dialog.Title>
+          <Dialog.Content>
+            <Text style={{ color: colors.inkSecondary, fontSize: 14, lineHeight: 20 }}>
+              {activeOrder
+                ? `Se cancelará ${comandaTitle} y se liberará la mesa si tiene una asignada.`
+                : ''}
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setConfirmCancelOrderOpen(false)}>Volver</Button>
+            <Button
+              mode="contained"
+              buttonColor={colors.danger}
+              onPress={() => {
+                const targetId = activeOrder?.id;
+                setConfirmCancelOrderOpen(false);
+                if (targetId) {
+                  void requestCancelOrders([targetId]);
+                }
+              }}>
+              Sí, eliminar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
 
       <CheckoutModal
         visible={Boolean(checkoutOrder)}

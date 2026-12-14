@@ -39,6 +39,7 @@ import { Button, Dialog, Divider, Menu, Portal } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PersistedOrderRecord } from '@/data/repository';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
+import { orderHasSentKitchenItems } from '@/domain/kitchen/orderTableOps';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import type {
   ThermalTicketKind,
@@ -130,7 +131,9 @@ export default function PosScreen() {
     setOrderDiningOption,
     selectTable,
     moveOrderToTable,
+    swapOrderTables,
     mergeOpenOrders,
+    cancelOpenOrder,
     addSingleItem,
     addComboItem,
     updateOrderItem,
@@ -171,6 +174,7 @@ export default function PosScreen() {
     payment: ThermalTicketPaymentInfo | null;
   } | null>(null);
   const [openOrdersOpen, setOpenOrdersOpen] = useState(false);
+  const [confirmCancelTicketOpen, setConfirmCancelTicketOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
@@ -424,6 +428,43 @@ export default function PosScreen() {
     } catch (err) {
       setSnackMsg(err instanceof Error ? err.message : 'No hay artículos nuevos');
     }
+  };
+
+  const requestCancelOrders = async (orderIds: readonly string[]) => {
+    const targets = orderIds
+      .map((id) => orders.find((o) => o.id === id && o.status === 'OPEN'))
+      .filter((o): o is PersistedOrderRecord => Boolean(o));
+    if (targets.length === 0) return;
+
+    const executeCancel = async () => {
+      for (const ord of targets) {
+        await cancelOpenOrder(ord.id, 'Cuenta cancelada en caja');
+      }
+      setSnackMsg(
+        targets.length === 1
+          ? `Ticket #${targets[0].displayNumber} eliminado`
+          : `${targets.length} tickets eliminados`
+      );
+    };
+
+    const requiresManagerPin = targets.some((ord) => orderHasSentKitchenItems(ord));
+    if (
+      requiresManagerPin &&
+      pinSecurity.pinLockEnabled &&
+      pinSecurity.requirePinForVoidAndRefund &&
+      (!activeStaff || !canRolePerformAction(activeStaff.role, 'VOID_SENT_ITEM'))
+    ) {
+      setPinPrompt({
+        title: 'Autorizar cancelación de cuenta',
+        subtitle:
+          'Esta cuenta ya tiene platillos enviados a cocina. Ingresa PIN de Dueño o Gerente.',
+        requiredAction: 'VOID_SENT_ITEM',
+        onAuthorized: executeCancel,
+      });
+      return;
+    }
+
+    await executeCancel();
   };
 
   const handleSidebarNavigate = (dest: SidebarDestination) => {
@@ -1151,7 +1192,14 @@ export default function PosScreen() {
                   setTicketMenuVisible(false);
                   setMoveTableOpen(true);
                 }}
-                title="Mover a otra mesa"
+                title="Mover o unir mesa"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  setOpenOrdersOpen(true);
+                }}
+                title="Unir / ver tickets abiertos"
               />
               <Menu.Item
                 onPress={() => {
@@ -1173,14 +1221,7 @@ export default function PosScreen() {
                     });
                   }
                 }}
-                title="Pre-cuenta / Simular ticket"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  setOpenOrdersOpen(true);
-                }}
-                title="Ver tickets abiertos"
+                title="Pre-cuenta / Imprimir"
               />
               <Menu.Item
                 onPress={() => {
@@ -1190,14 +1231,26 @@ export default function PosScreen() {
                 title="Ver recibos cobrados"
               />
               <Divider />
+              {draftItemsCount > 0 ? (
+                <Menu.Item
+                  onPress={() => {
+                    setTicketMenuVisible(false);
+                    void clearDraftItems();
+                    setSnackMsg('Borrador despejado');
+                  }}
+                  title="Despejar borrador"
+                />
+              ) : null}
               <Menu.Item
-                disabled={draftItemsCount === 0}
+                disabled={!activeOrder}
+                titleStyle={{ color: colors.danger }}
                 onPress={() => {
                   setTicketMenuVisible(false);
-                  void clearDraftItems();
-                  setSnackMsg('Borrador despejado');
+                  if (activeOrder) {
+                    setConfirmCancelTicketOpen(true);
+                  }
                 }}
-                title="Despejar borrador"
+                title="Eliminar / cancelar ticket"
               />
             </Menu>
           </View>
@@ -1766,9 +1819,13 @@ export default function PosScreen() {
             hitSlop={8}>
             <MenuIcon size={22} color="#FFFFFF" />
           </Pressable>
-          <View>
-            <Text style={styles.topTitle}>Ventas</Text>
-            <Text style={styles.topSub}>{catalog.storeName}</Text>
+          <View style={styles.topTitleWrap}>
+            <Text style={styles.topTitle} numberOfLines={1}>
+              Ventas
+            </Text>
+            <Text style={styles.topSub} numberOfLines={1}>
+              {catalog.storeName}
+            </Text>
           </View>
         </View>
 
@@ -1779,17 +1836,21 @@ export default function PosScreen() {
               styles.topActionBtn,
               readyAlertsCount > 0 && { backgroundColor: colors.success },
             ]}>
-            <Ticket size={16} color="#FFFFFF" />
+            <Ticket size={15} color="#FFFFFF" />
             <Text style={styles.topActionText}>
-              Abiertos ({openOrders.length})
-              {readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}
+              {isPhone
+                ? `${openOrders.length}${readyAlertsCount > 0 ? ` · ${readyAlertsCount}!` : ''}`
+                : `Abiertos (${openOrders.length})${readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}`}
             </Text>
           </Pressable>
 
           {!isBasicPosMode ? (
-            <Pressable onPress={() => router.push('/kds')} style={styles.topActionBtn}>
+            <Pressable
+              onPress={() => router.push('/kds')}
+              style={isPhone ? styles.topIconOnlyBtn : styles.topActionBtn}
+              hitSlop={6}>
               <ChefHat size={16} color="#FFFFFF" />
-              <Text style={styles.topActionText}>Cocina</Text>
+              {!isPhone ? <Text style={styles.topActionText}>Cocina</Text> : null}
             </Pressable>
           ) : null}
         </View>
@@ -1846,7 +1907,49 @@ export default function PosScreen() {
             {renderTicketPane()}
           </>
         ) : mobilePane === 'MENU' ? (
-          renderCatalogPane()
+          <View style={styles.mobileMenuContainer}>
+            {renderCatalogPane()}
+            {activeOrder && totalCartUnits > 0 ? (
+              <View
+                style={[
+                  styles.mobileQuickPayBar,
+                  {
+                    backgroundColor: colors.surface,
+                    borderTopColor: colors.border,
+                  },
+                ]}>
+                <Pressable
+                  onPress={() => setMobilePane('TICKET')}
+                  style={[
+                    styles.mobileViewTicketBtn,
+                    {
+                      backgroundColor: colors.primarySoft,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}>
+                  <ShoppingBag size={15} color={colors.primary} />
+                  <Text
+                    style={[
+                      styles.mobileViewTicketText,
+                      { color: colors.primary },
+                    ]}>
+                    Cuenta ({totalCartUnits})
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setCheckoutOrder(activeOrder)}
+                  style={[
+                    styles.mobileChargeCtaBtn,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Text style={styles.mobileChargeCtaText}>
+                    Cobrar {formatCurrencyCents(activeOrder.totalCents)}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
         ) : (
           renderTicketPane()
         )}
@@ -1979,6 +2082,16 @@ export default function PosScreen() {
           await moveOrderToTable(activeOrder.id, targetTableId);
           setSnackMsg('Cuenta movida de mesa');
         }}
+        onMergeIntoOccupied={async (targetOrderId) => {
+          if (!activeOrder) return;
+          const targetLabel = await mergeOpenOrders([targetOrderId, activeOrder.id]);
+          setSnackMsg(`Cuentas unidas en ${targetLabel}`);
+        }}
+        onSwapWithOccupied={async (targetOrderId) => {
+          if (!activeOrder) return;
+          await swapOrderTables(activeOrder.id, targetOrderId);
+          setSnackMsg('Mesas intercambiadas');
+        }}
       />
 
       <SingleItemModal
@@ -2072,6 +2185,7 @@ export default function PosScreen() {
           const targetLabel = await mergeOpenOrders(orderIds);
           setSnackMsg(`Tickets fusionados en ${targetLabel}`);
         }}
+        onCancelOrders={requestCancelOrders}
         onNewOrder={startNewOrder}
       />
 
@@ -2251,6 +2365,35 @@ export default function PosScreen() {
             </Button>
           </Dialog.Actions>
         </Dialog>
+
+        <Dialog
+          visible={confirmCancelTicketOpen && Boolean(activeOrder)}
+          onDismiss={() => setConfirmCancelTicketOpen(false)}
+          style={{ backgroundColor: colors.surface }}>
+          <Dialog.Title>¿Eliminar ticket abierto?</Dialog.Title>
+          <Dialog.Content>
+            <Text style={{ color: colors.inkSecondary, fontSize: 14, lineHeight: 20 }}>
+              {activeOrder
+                ? `Se cancelará ${activeTicketDisplayTitle} (#${activeOrder.displayNumber}) y se liberará la mesa si tiene una asignada.`
+                : ''}
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setConfirmCancelTicketOpen(false)}>Volver</Button>
+            <Button
+              mode="contained"
+              buttonColor={colors.danger}
+              onPress={() => {
+                const targetId = activeOrder?.id;
+                setConfirmCancelTicketOpen(false);
+                if (targetId) {
+                  void requestCancelOrders([targetId]);
+                }
+              }}>
+              Sí, eliminar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
       </Portal>
 
       {snackMsg ? (
@@ -2306,38 +2449,91 @@ const styles = StyleSheet.create({
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  topTitleWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   menuBtn: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   topTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: '#FFFFFF',
   },
   topSub: {
-    fontSize: 12,
+    fontSize: 11,
     color: 'rgba(255,255,255,0.8)',
   },
   topActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
+  },
+  topIconOnlyBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   topActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
     borderRadius: 9,
     backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  mobileMenuContainer: {
+    flex: 1,
+  },
+  mobileQuickPayBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderTopWidth: 1,
+  },
+  mobileViewTicketBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  mobileViewTicketText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  mobileChargeCtaBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  mobileChargeCtaText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
   },
   topActionText: {
     fontSize: 13,
