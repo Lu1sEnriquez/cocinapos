@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import {
   ArrowLeft,
   Check,
@@ -166,12 +166,20 @@ export default function StoreSettingsScreen() {
           <Text style={styles.backText}>Ventas</Text>
         </Pressable>
         <Text style={styles.topTitle}>Configuración de tienda</Text>
-        <Pressable
-          onPress={() => router.push('/items')}
-          style={styles.backBtn}
-          hitSlop={8}>
-          <Text style={styles.backText}>Artículos</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Pressable
+            onPress={() => router.push('/reports' as Href)}
+            style={styles.backBtn}
+            hitSlop={8}>
+            <Text style={styles.backText}>Reportes</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/items')}
+            style={styles.backBtn}
+            hitSlop={8}>
+            <Text style={styles.backText}>Artículos</Text>
+          </Pressable>
+        </View>
       </View>
 
       {/* Equal-width non-truncating tabs */}

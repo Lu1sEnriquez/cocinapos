@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import {
   ArrowLeftRight,
   Bell,
@@ -486,6 +486,14 @@ export default function PosScreen() {
         return;
       case 'SHIFT':
         router.push('/shift');
+        return;
+      case 'REPORTS':
+        requirePermission(
+          'OPEN_MODE_ADMIN',
+          'Acceso a Reportes',
+          'Ingresa PIN de Dueño o Gerente para ver reportes de ventas.',
+          () => router.push('/reports' as Href)
+        );
         return;
       case 'CUSTOMERS':
         setCustomerModalOpen(true);

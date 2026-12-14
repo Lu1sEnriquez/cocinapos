@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import {
   ChefHat,
   Clock,
+  History,
   Layers,
   LayoutGrid,
   Package,
@@ -22,6 +23,7 @@ export type SidebarDestination =
   | 'OPEN_TICKETS'
   | 'RECEIPTS'
   | 'SHIFT'
+  | 'REPORTS'
   | 'ITEMS'
   | 'CUSTOMERS'
   | 'KDS'
@@ -116,6 +118,7 @@ export function PosSidebar({
       badge: isShiftOpen ? 'Abierto' : 'Cerrado',
       badgeTone: isShiftOpen ? 'success' : 'neutral',
     },
+    { id: 'REPORTS', label: 'Reportes de ventas', icon: History },
     { id: 'ITEMS', label: 'Artículos y combos', icon: Package },
     { id: 'CUSTOMERS', label: 'Clientes', icon: Users },
     { id: 'KDS', label: 'Cocina (KDS)', icon: ChefHat },
