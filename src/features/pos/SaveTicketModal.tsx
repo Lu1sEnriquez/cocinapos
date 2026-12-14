@@ -1,8 +1,6 @@
 import {
-  Check,
-  MessageSquare,
-  Send,
-  Tag,
+  ArrowLeft,
+  Search,
   User,
   UserPlus,
   Utensils,
@@ -78,23 +76,37 @@ function SaveTicketContent({
   const isDefaultAutoName =
     initialOrderName.trim().startsWith('Mostrador ') ||
     initialOrderName.trim().startsWith('Ticket · ') ||
+    initialOrderName.trim().startsWith('Ticket - ') ||
     initialOrderName.trim().startsWith('Ticket ');
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(initialTableId);
-  const [orderName, setOrderName] = useState<string>(
-    isDefaultAutoName ? '' : initialOrderName
+
+  const [step, setStep] = useState<'PICK_TABLE' | 'CUSTOM_FORM'>(() =>
+    mode === 'SAVE_AND_SEND' && tables.length > 0 ? 'PICK_TABLE' : 'CUSTOM_FORM'
   );
-  const [nameEditedManually, setNameEditedManually] = useState<boolean>(
-    Boolean(initialOrderName.trim()) &&
-      !isDefaultAutoName &&
-      !tables.some((t) => t.name === initialOrderName.trim())
+  const [tableQuery, setTableQuery] = useState('');
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(initialTableId);
+  const [clockPreview] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  );
+
+  const defaultCustomLabel = useMemo(() => {
+    const isChannelNamed =
+      diningOptionLabel &&
+      diningOptionLabel !== 'Aquí' &&
+      diningOptionLabel.trim().length > 0;
+    return isChannelNamed
+      ? `${diningOptionLabel} - ${clockPreview}`
+      : `Ticket - ${clockPreview}`;
+  }, [diningOptionLabel, clockPreview]);
+
+  const [orderName, setOrderName] = useState<string>(() =>
+    isDefaultAutoName || !initialOrderName.trim()
+      ? defaultCustomLabel
+      : initialOrderName
   );
   const [notes, setNotes] = useState<string>(initialNotes);
   const [customerId, setCustomerId] = useState<string | null>(initialCustomerId);
   const [pickingCustomer, setPickingCustomer] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [clockPreview] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  );
 
   const occupiedByTableId = useMemo(() => {
     const map = new Map<string, PersistedOrderRecord>();
@@ -111,42 +123,15 @@ function SaveTicketContent({
     [customers, customerId]
   );
 
-  const selectedTable = useMemo(
-    () => tables.find((t) => t.id === selectedTableId) ?? null,
-    [tables, selectedTableId]
-  );
-
-  const autoPreviewName = useMemo(() => {
-    const isChannelNamed =
-      diningOptionLabel &&
-      diningOptionLabel !== 'Aquí' &&
-      diningOptionLabel.trim().length > 0;
-    if (selectedTable && selectedCustomer) {
-      return `${selectedTable.name} · ${selectedCustomer.name}`;
-    }
-    if (selectedTable) return selectedTable.name;
-    if (selectedCustomer) {
-      return isChannelNamed
-        ? `${diningOptionLabel} · ${selectedCustomer.name}`
-        : selectedCustomer.name;
-    }
-    return isChannelNamed
-      ? `${diningOptionLabel} · ${clockPreview}`
-      : `Ticket · ${clockPreview}`;
-  }, [selectedTable, selectedCustomer, diningOptionLabel, clockPreview]);
-
-  const handleSelectTable = (tbl: SeedDiningTable | null) => {
-    setSelectedTableId(tbl?.id ?? null);
-    if (!nameEditedManually) {
-      if (tbl && selectedCustomer) {
-        setOrderName(`${tbl.name} · ${selectedCustomer.name}`);
-      } else if (tbl) {
-        setOrderName(tbl.name);
-      } else {
-        setOrderName(selectedCustomer ? selectedCustomer.name : '');
-      }
-    }
-  };
+  const filteredTables = useMemo(() => {
+    const q = tableQuery.trim().toLowerCase();
+    if (!q) return tables;
+    return tables.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        (t.zone && t.zone.toLowerCase().includes(q))
+    );
+  }, [tables, tableQuery]);
 
   if (pickingCustomer) {
     return (
@@ -159,24 +144,16 @@ function SaveTicketContent({
         onBackOrClose={() => setPickingCustomer(false)}
         onSelectCustomer={(nextId) => {
           setCustomerId(nextId);
-          if (!nameEditedManually) {
-            const cust = nextId ? customers.find((c) => c.id === nextId) : null;
-            if (selectedTable && cust) {
-              setOrderName(`${selectedTable.name} · ${cust.name}`);
-            } else if (selectedTable) {
-              setOrderName(selectedTable.name);
-            } else {
-              setOrderName(cust ? cust.name : '');
-            }
+          const cust = nextId ? customers.find((c) => c.id === nextId) : null;
+          if (cust && orderName === defaultCustomLabel) {
+            setOrderName(cust.name);
           }
         }}
         onCreateCustomer={(input) => {
           const created = onCreateCustomer(input);
           setCustomerId(created.id);
-          if (!nameEditedManually) {
-            setOrderName(
-              selectedTable ? `${selectedTable.name} · ${created.name}` : created.name
-            );
+          if (orderName === defaultCustomLabel) {
+            setOrderName(created.name);
           }
           return created;
         }}
@@ -184,13 +161,33 @@ function SaveTicketContent({
     );
   }
 
-  const handleConfirm = async () => {
+  const handleQuickSaveToTable = async (tbl: SeedDiningTable) => {
     if (isSaving) return;
     setIsSaving(true);
     try {
+      const label = selectedCustomer ? `${tbl.name} · ${selectedCustomer.name}` : tbl.name;
       await onConfirm({
-        tableId: selectedTableId,
-        orderName: orderName.trim(),
+        tableId: tbl.id,
+        orderName: label,
+        notes: notes.trim() || null,
+        customerId,
+        clearActiveAfterSave: true,
+        sendDraftsToKitchen: true,
+      });
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleConfirmCustomForm = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const cleanName = orderName.trim() || defaultCustomLabel;
+      await onConfirm({
+        tableId: mode === 'SAVE_AND_SEND' ? null : selectedTableId,
+        orderName: cleanName,
         notes: notes.trim() || null,
         customerId,
         clearActiveAfterSave: mode === 'SAVE_AND_SEND',
@@ -202,351 +199,308 @@ function SaveTicketContent({
     }
   };
 
-  const draftItemsCount = order
-    ? order.items.filter((i) => i.prepStatus === 'DRAFT' && !i.parentItemId).length
-    : 0;
+  if (step === 'PICK_TABLE') {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.header, { borderBottomColor: colors.border }]}>
+          <View style={styles.headerLeftRow}>
+            <Pressable onPress={onClose} style={styles.iconHit} hitSlop={8}>
+              <X size={21} color={colors.ink} />
+            </Pressable>
+            <Text style={[styles.title, { color: colors.ink }]}>Guardar ticket</Text>
+          </View>
+          {order ? (
+            <Text style={[styles.headerTotal, { color: colors.primary }]}>
+              {formatCurrencyCents(order.totalCents)}
+            </Text>
+          ) : null}
+        </View>
+
+        <View
+          style={[
+            styles.searchRow,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderBottomColor: colors.border,
+            },
+          ]}>
+          <Search size={17} color={colors.inkMuted} />
+          <TextInput
+            value={tableQuery}
+            onChangeText={setTableQuery}
+            placeholder="Buscar mesa..."
+            placeholderTextColor={colors.inkMuted}
+            style={[styles.searchInput, { color: colors.ink }]}
+          />
+          {tableQuery.length > 0 ? (
+            <Pressable onPress={() => setTableQuery('')} hitSlop={8}>
+              <X size={16} color={colors.inkMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <ScrollView style={styles.scrollFlex}>
+          <Pressable
+            onPress={() => {
+              setSelectedTableId(null);
+              setStep('CUSTOM_FORM');
+            }}
+            style={({ pressed }) => [
+              styles.customTicketRow,
+              { borderBottomColor: colors.border },
+              pressed && { backgroundColor: colors.primarySoft },
+            ]}>
+            <Text style={[styles.customTicketText, { color: colors.primary }]}>
+              TICKET PERSONALIZADO
+            </Text>
+          </Pressable>
+
+          {filteredTables.map((tbl) => {
+            const occupied = occupiedByTableId.get(tbl.id);
+            const isOccupied = Boolean(occupied);
+            return (
+              <Pressable
+                key={tbl.id}
+                disabled={isOccupied || isSaving}
+                onPress={() => void handleQuickSaveToTable(tbl)}
+                style={({ pressed }) => [
+                  styles.tableListRow,
+                  { borderBottomColor: colors.border },
+                  pressed && !isOccupied && { backgroundColor: colors.surfaceMuted },
+                  isOccupied && styles.tableListRowDisabled,
+                ]}>
+                <View style={styles.tableRowMain}>
+                  <Text style={[styles.tableRowTitle, { color: colors.ink }]}>
+                    {tbl.name.toUpperCase()}
+                  </Text>
+                  {showTableZoneAndCapacity && (tbl.zone || tbl.capacity) ? (
+                    <Text style={[styles.tableRowMeta, { color: colors.inkMuted }]}>
+                      {[tbl.zone || null, tbl.capacity ? `${tbl.capacity} pers.` : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {occupied ? (
+                  <Text style={[styles.occupiedText, { color: colors.warning }]}>
+                    Ocupada · {formatCurrencyCents(occupied.totalCents)}
+                  </Text>
+                ) : (
+                  <Text style={[styles.freeHintText, { color: colors.success }]}>
+                    Tocar para guardar
+                  </Text>
+                )}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <View style={styles.headerLeft}>
+        <View style={styles.headerLeftRow}>
+          <Pressable
+            onPress={() => {
+              if (mode === 'SAVE_AND_SEND' && tables.length > 0) {
+                setStep('PICK_TABLE');
+              } else {
+                onClose();
+              }
+            }}
+            style={styles.iconHit}
+            hitSlop={8}>
+            {mode === 'SAVE_AND_SEND' && tables.length > 0 ? (
+              <ArrowLeft size={21} color={colors.ink} />
+            ) : (
+              <X size={21} color={colors.ink} />
+            )}
+          </Pressable>
           <Text style={[styles.title, { color: colors.ink }]}>
-            {mode === 'SAVE_AND_SEND'
-              ? 'Guardar ticket abierto'
-              : 'Personalizar ticket'}
-          </Text>
-          <Text style={[styles.subtitle, { color: colors.inkMuted }]}>
-            {order
-              ? `${order.displayNumber} · Total ${formatCurrencyCents(order.totalCents)}${
-                  draftItemsCount > 0 ? ` · ${draftItemsCount} artículo(s) nuevos` : ''
-                }`
-              : 'Asigna una mesa, nombre personalizado o cliente (opcional)'}
+            {mode === 'SAVE_AND_SEND' ? 'Guardar ticket' : 'Editar ticket'}
           </Text>
         </View>
-        <Pressable onPress={onClose} style={styles.closeBtn}>
-          <X size={20} color={colors.inkSecondary} />
-        </Pressable>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.body}>
-        {/* Section 1: Predefined tables */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Utensils size={15} color={colors.primary} />
-            <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-              Asignar a mesa predefinida (opcional)
-            </Text>
-          </View>
-
-          <View style={styles.tablesGrid}>
-            <Pressable
-              onPress={() => handleSelectTable(null)}
-              style={[
-                styles.tableCard,
-                {
-                  borderColor:
-                    selectedTableId === null ? colors.primary : colors.border,
-                  backgroundColor:
-                    selectedTableId === null
-                      ? colors.primarySoft
-                      : colors.surfaceSubtle,
-                },
-              ]}>
-              <View style={styles.tableCardTop}>
-                <Text
-                  style={[
-                    styles.tableName,
-                    {
-                      color:
-                        selectedTableId === null ? colors.primary : colors.ink,
-                    },
-                  ]}>
-                  Sin mesa
-                </Text>
-                {selectedTableId === null ? (
-                  <Check size={14} color={colors.primary} />
-                ) : null}
-              </View>
-              <Text style={[styles.tableSub, { color: colors.inkMuted }]}>
-                {diningOptionLabel && diningOptionLabel !== 'Aquí'
-                  ? diningOptionLabel
-                  : 'Para llevar / Directo'}
-              </Text>
-            </Pressable>
-
-            {tables.map((tbl) => {
-              const occupiedOrder = occupiedByTableId.get(tbl.id);
-              const isOccupied = Boolean(occupiedOrder);
-              const isSelected = selectedTableId === tbl.id;
-              const accent = tbl.color ?? colors.primary;
-              const isRound = tbl.shape === 'ROUND';
-
-              return (
-                <Pressable
-                  key={tbl.id}
-                  disabled={isOccupied}
-                  onPress={() => handleSelectTable(tbl)}
-                  style={[
-                    styles.tableCard,
-                    {
-                      borderColor: isSelected
-                        ? colors.primary
-                        : isOccupied
-                          ? colors.warningBorder
-                          : colors.border,
-                      backgroundColor: isSelected
-                        ? colors.primarySoft
-                        : isOccupied
-                          ? colors.warningSoft
-                          : colors.surfaceSubtle,
-                    },
-                    isOccupied && styles.occupiedCard,
-                  ]}>
-                  <View style={styles.tableCardTop}>
-                    <View style={styles.tableNameRow}>
-                      <View
-                        style={[
-                          styles.tableColorMarker,
-                          isRound && styles.tableColorRound,
-                          { backgroundColor: isOccupied ? colors.warning : accent },
-                        ]}
-                      />
-                      <Text
-                        style={[
-                          styles.tableName,
-                          {
-                            color: isSelected
-                              ? colors.primary
-                              : isOccupied
-                                ? colors.warning
-                                : colors.ink,
-                          },
-                        ]}
-                        numberOfLines={1}>
-                        {tbl.name}
-                      </Text>
-                    </View>
-                    {isSelected ? <Check size={14} color={colors.primary} /> : null}
-                  </View>
-                  <Text
-                    style={[
-                      styles.tableSub,
-                      {
-                        color: isOccupied
-                          ? colors.warning
-                          : isSelected
-                            ? colors.primary
-                            : colors.success,
-                      },
-                    ]}
-                    numberOfLines={1}>
-                    {isOccupied
-                      ? `Ocupada`
-                      : showTableZoneAndCapacity && tbl.zone
-                        ? `Libre · ${tbl.zone}`
-                        : 'Libre'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Section 2: Custom ticket name */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <Tag size={15} color={colors.primary} />
-            <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-              Nombre del ticket (opcional)
-            </Text>
-          </View>
-          <View style={styles.inputWrap}>
-            <TextInput
-              value={orderName}
-              onChangeText={(txt) => {
-                setOrderName(txt);
-                setNameEditedManually(txt.trim().length > 0);
-              }}
-              placeholder={`Automático: ${autoPreviewName}`}
-              placeholderTextColor={colors.inkMuted}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            {orderName.length > 0 ? (
-              <Pressable
-                onPress={() => {
-                  setOrderName('');
-                  setNameEditedManually(false);
-                }}
-                style={styles.clearInputBtn}
-                hitSlop={8}>
-                <X size={15} color={colors.inkMuted} />
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-
-        {/* Section 3: Optional Customer assignment / creation */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <User size={15} color={colors.primary} />
-            <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-              Cliente (opcional)
-            </Text>
-          </View>
-
-          {selectedCustomer ? (
-            <View
-              style={[
-                styles.customerSummaryCard,
-                {
-                  borderColor: colors.primaryBorder,
-                  backgroundColor: colors.primarySoft,
-                },
-              ]}>
-              <View style={styles.customerSummaryLeft}>
-                <Text style={[styles.customerSummaryName, { color: colors.ink }]}>
-                  {selectedCustomer.name}
-                </Text>
-                {selectedCustomer.phone ? (
-                  <Text style={[styles.customerSummarySub, { color: colors.inkSecondary }]}>
-                    {selectedCustomer.phone}
-                  </Text>
-                ) : null}
-              </View>
-              <View style={styles.customerSummaryActions}>
-                <Pressable
-                  onPress={() => setPickingCustomer(true)}
-                  style={[
-                    styles.miniActionBtn,
-                    { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
-                  ]}>
-                  <Text style={[styles.miniActionText, { color: colors.primary }]}>
-                    Cambiar
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setCustomerId(null)}
-                  style={[
-                    styles.miniActionBtn,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
-                  ]}>
-                  <X size={14} color={colors.danger} />
-                </Pressable>
-              </View>
-            </View>
-          ) : (
-            <Pressable
-              onPress={() => setPickingCustomer(true)}
-              style={({ pressed }) => [
-                styles.customerPickerBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-                pressed && { backgroundColor: colors.surfaceMuted },
-              ]}>
-              <UserPlus size={16} color={colors.primary} />
-              <Text style={[styles.customerPickerText, { color: colors.primary }]}>
-                Asignar cliente existente o crear nuevo
-              </Text>
-            </Pressable>
-          )}
-        </View>
-
-        {/* Section 4: Ticket comment */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
-            <MessageSquare size={15} color={colors.primary} />
-            <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-              Comentario del ticket (opcional)
-            </Text>
-          </View>
-          <TextInput
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Ej. Traer bebidas primero, cuenta junta..."
-            placeholderTextColor={colors.inkMuted}
-            multiline
-            numberOfLines={2}
-            style={[
-              styles.input,
-              styles.notesInput,
-              {
-                borderColor: colors.borderStrong,
-                backgroundColor: colors.surfaceSubtle,
-                color: colors.ink,
-              },
-            ]}
-          />
-        </View>
-      </ScrollView>
-
-      <View style={[styles.footer, { borderTopColor: colors.border }]}>
-        <Pressable
-          onPress={onClose}
-          style={[
-            styles.cancelBtn,
-            { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-          ]}>
-          <Text style={[styles.cancelBtnText, { color: colors.ink }]}>Cancelar</Text>
-        </Pressable>
 
         <Pressable
           disabled={isSaving}
-          onPress={() => void handleConfirm()}
+          onPress={() => void handleConfirmCustomForm()}
           style={({ pressed }) => [
-            styles.confirmBtn,
-            { backgroundColor: colors.primary },
-            pressed && { backgroundColor: colors.primaryPressed },
-            isSaving && { opacity: 0.6 },
-          ]}>
-          {mode === 'SAVE_AND_SEND' ? (
-            <Send size={16} color="#FFFFFF" />
-          ) : (
-            <Check size={16} color="#FFFFFF" />
-          )}
-          <Text style={styles.confirmBtnText}>
-            {mode === 'SAVE_AND_SEND'
-              ? 'Guardar y enviar a cocina'
-              : 'Guardar cambios'}
+            styles.headerSaveBtn,
+            pressed && { opacity: 0.7 },
+          ]}
+          hitSlop={8}>
+          <Text style={[styles.headerSaveText, { color: colors.primary }]}>
+            {isSaving ? 'GUARDANDO...' : 'GUARDAR'}
           </Text>
         </Pressable>
       </View>
+
+      <ScrollView
+        style={styles.scrollFlex}
+        contentContainerStyle={styles.customFormBody}
+        keyboardShouldPersistTaps="handled">
+        <View style={styles.fieldGroup}>
+          <Text style={[styles.fieldLabel, { color: colors.primary }]}>Nombre</Text>
+          <TextInput
+            value={orderName}
+            onChangeText={setOrderName}
+            selectTextOnFocus
+            autoFocus={mode === 'SAVE_AND_SEND'}
+            placeholder={defaultCustomLabel}
+            placeholderTextColor={colors.inkMuted}
+            style={[
+              styles.underlineInput,
+              { borderBottomColor: colors.primary, color: colors.ink },
+            ]}
+          />
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
+            Comentario
+          </Text>
+          <TextInput
+            value={notes}
+            onChangeText={setNotes}
+            placeholder="Ej. Sin cebolla, recoger en 15 min..."
+            placeholderTextColor={colors.inkMuted}
+            multiline
+            style={[
+              styles.underlineInput,
+              styles.commentInput,
+              { borderBottomColor: colors.borderStrong, color: colors.ink },
+            ]}
+          />
+        </View>
+
+        {mode === 'EDIT_META' ? (
+          <>
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
+                Cliente
+              </Text>
+              <Pressable
+                onPress={() => setPickingCustomer(true)}
+                style={[
+                  styles.pickerRowBtn,
+                  {
+                    borderColor: selectedCustomer
+                      ? colors.primaryBorder
+                      : colors.borderStrong,
+                    backgroundColor: selectedCustomer
+                      ? colors.primarySoft
+                      : colors.surfaceSubtle,
+                  },
+                ]}>
+                {selectedCustomer ? (
+                  <User size={16} color={colors.primary} />
+                ) : (
+                  <UserPlus size={16} color={colors.inkSecondary} />
+                )}
+                <Text
+                  style={[
+                    styles.pickerRowText,
+                    { color: selectedCustomer ? colors.primary : colors.ink },
+                  ]}
+                  numberOfLines={1}>
+                  {selectedCustomer
+                    ? selectedCustomer.name
+                    : 'Asignar o crear cliente'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {tables.length > 0 ? (
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
+                  Mesa asignada
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.tableChipsRow}>
+                  <Pressable
+                    onPress={() => setSelectedTableId(null)}
+                    style={[
+                      styles.tableChip,
+                      {
+                        borderColor:
+                          selectedTableId === null
+                            ? colors.primary
+                            : colors.borderStrong,
+                        backgroundColor:
+                          selectedTableId === null
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.tableChipText,
+                        { color: selectedTableId === null ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      Sin mesa
+                    </Text>
+                  </Pressable>
+                  {tables.map((tbl) => {
+                    const active = selectedTableId === tbl.id;
+                    const isOccupied = occupiedByTableId.has(tbl.id);
+                    return (
+                      <Pressable
+                        key={tbl.id}
+                        disabled={isOccupied}
+                        onPress={() => {
+                          setSelectedTableId(tbl.id);
+                          setOrderName(tbl.name);
+                        }}
+                        style={[
+                          styles.tableChip,
+                          {
+                            borderColor: active
+                              ? colors.primary
+                              : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.surfaceSubtle,
+                          },
+                          isOccupied && { opacity: 0.42 },
+                        ]}>
+                        <Utensils
+                          size={12}
+                          color={active ? '#FFFFFF' : colors.inkSecondary}
+                        />
+                        <Text
+                          style={[
+                            styles.tableChipText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {tbl.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
 
-export function SaveTicketModal({
-  visible,
-  mode,
-  order,
-  diningOptionLabel,
-  showTableZoneAndCapacity = false,
-  initialTableId,
-  initialOrderName,
-  initialNotes,
-  initialCustomerId,
-  tables,
-  openOrders,
-  customers,
-  onClose,
-  onCreateCustomer,
-  onConfirm,
-}: SaveTicketModalProps) {
+export function SaveTicketModal(props: SaveTicketModalProps) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
-  if (!visible) return null;
+
+  if (!props.visible) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
       <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
@@ -555,21 +509,21 @@ export function SaveTicketModal({
             isFullScreen && styles.sheetFullScreen,
           ]}>
           <SaveTicketContent
-            key={`${mode}-${order?.id ?? 'draft'}-${initialTableId ?? 'none'}-${initialCustomerId ?? 'none'}`}
-            mode={mode}
-            order={order}
-            diningOptionLabel={diningOptionLabel}
-            showTableZoneAndCapacity={showTableZoneAndCapacity}
-            initialTableId={initialTableId}
-            initialOrderName={initialOrderName}
-            initialNotes={initialNotes}
-            initialCustomerId={initialCustomerId}
-            tables={tables}
-            openOrders={openOrders}
-            customers={customers}
-            onClose={onClose}
-            onCreateCustomer={onCreateCustomer}
-            onConfirm={onConfirm}
+            key={`${props.mode}-${props.order?.id ?? 'draft'}-${props.initialTableId ?? 'none'}`}
+            mode={props.mode}
+            order={props.order}
+            diningOptionLabel={props.diningOptionLabel}
+            showTableZoneAndCapacity={props.showTableZoneAndCapacity}
+            initialTableId={props.initialTableId}
+            initialOrderName={props.initialOrderName}
+            initialNotes={props.initialNotes}
+            initialCustomerId={props.initialCustomerId}
+            tables={props.tables}
+            openOrders={props.openOrders}
+            customers={props.customers}
+            onClose={props.onClose}
+            onCreateCustomer={props.onCreateCustomer}
+            onConfirm={props.onConfirm}
           />
         </View>
       </View>
@@ -580,7 +534,7 @@ export function SaveTicketModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 30, 0.48)',
+    backgroundColor: 'rgba(15, 23, 30, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -590,8 +544,8 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
-    maxWidth: 580,
-    height: '86%',
+    maxWidth: 500,
+    height: '82%',
     borderRadius: 16,
     overflow: 'hidden',
   },
@@ -601,198 +555,150 @@ const styles = StyleSheet.create({
     borderRadius: 0,
   },
   container: {
-    width: '100%',
     flex: 1,
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 15,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    gap: 10,
   },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
+  headerLeftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  iconHit: {
+    padding: 4,
   },
   title: {
     fontSize: 18,
-    fontWeight: '800',
-  },
-  subtitle: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  closeBtn: {
-    padding: 6,
-  },
-  body: {
-    padding: 18,
-    gap: 18,
-  },
-  section: {
-    gap: 9,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  tablesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  tableCard: {
-    width: '31.5%',
-    minWidth: 130,
-    flexGrow: 1,
-    padding: 11,
-    borderRadius: 11,
-    borderWidth: 1.5,
-    gap: 3,
-  },
-  occupiedCard: {
-    opacity: 0.6,
-  },
-  tableCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 4,
-  },
-  tableNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  tableColorMarker: {
-    width: 11,
-    height: 11,
-    borderRadius: 3,
-  },
-  tableColorRound: {
-    borderRadius: 999,
-  },
-  tableName: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  tableSub: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  inputWrap: {
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  clearInputBtn: {
-    position: 'absolute',
-    right: 10,
-    padding: 4,
-  },
-  notesInput: {
-    minHeight: 62,
-    textAlignVertical: 'top',
-  },
-  customerPickerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-  },
-  customerPickerText: {
-    fontSize: 13,
     fontWeight: '700',
   },
-  customerSummaryCard: {
+  headerTotal: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  headerSaveBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  headerSaveText: {
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    padding: 0,
+  },
+  scrollFlex: {
+    flex: 1,
+  },
+  customTicketRow: {
+    paddingVertical: 17,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 1,
+  },
+  customTicketText: {
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  tableListRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
     gap: 10,
-    padding: 12,
-    borderRadius: 11,
-    borderWidth: 1,
   },
-  customerSummaryLeft: {
+  tableListRowDisabled: {
+    opacity: 0.55,
+  },
+  tableRowMain: {
     flex: 1,
     gap: 2,
   },
-  customerSummaryName: {
-    fontSize: 14,
-    fontWeight: '800',
+  tableRowTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
-  customerSummarySub: {
+  tableRowMeta: {
     fontSize: 12,
   },
-  customerSummaryActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  occupiedText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  freeHintText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  customFormBody: {
+    padding: 20,
+    gap: 22,
+  },
+  fieldGroup: {
     gap: 6,
   },
-  miniActionBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniActionText: {
+  fieldLabel: {
     fontSize: 12,
     fontWeight: '700',
   },
-  footer: {
+  underlineInput: {
+    fontSize: 16,
+    fontWeight: '500',
+    paddingVertical: 8,
+    borderBottomWidth: 1.5,
+  },
+  commentInput: {
+    minHeight: 44,
+  },
+  pickerRowBtn: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderTopWidth: 1,
-  },
-  cancelBtn: {
+    paddingHorizontal: 14,
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 11,
+    borderRadius: 10,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  cancelBtnText: {
+  pickerRowText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
+    flex: 1,
   },
-  confirmBtn: {
+  tableChipsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  tableChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 11,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
   },
-  confirmBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
+  tableChipText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

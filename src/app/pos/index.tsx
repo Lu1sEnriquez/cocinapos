@@ -1,5 +1,6 @@
 import { router, type Href } from 'expo-router';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Bell,
   ChefHat,
@@ -13,6 +14,7 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShoppingBag,
@@ -20,6 +22,7 @@ import {
   Trash2,
   User,
   UserPlus,
+  Users,
   Utensils,
   X,
 } from 'lucide-react-native';
@@ -176,6 +179,9 @@ export default function PosScreen() {
   const [openOrdersOpen, setOpenOrdersOpen] = useState(false);
   const [confirmCancelTicketOpen, setConfirmCancelTicketOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [seatBarExpanded, setSeatBarExpanded] = useState(false);
+  const [headerTicketMenuVisible, setHeaderTicketMenuVisible] = useState(false);
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
   const [pinPrompt, setPinPrompt] = useState<{
@@ -317,6 +323,14 @@ export default function PosScreen() {
   const totalCartUnits = rootItems
     .filter((i) => i.prepStatus !== 'VOIDED')
     .reduce((sum, i) => sum + i.quantity, 0);
+  const cartQtyByProductId = new Map<string, number>();
+  for (const item of rootItems) {
+    if (item.prepStatus === 'VOIDED') continue;
+    cartQtyByProductId.set(
+      item.productId,
+      (cartQtyByProductId.get(item.productId) ?? 0) + item.quantity
+    );
+  }
 
   const distinctSeatsInTicket = Array.from(
     new Set(rootItems.map((i) => i.seatNumber))
@@ -347,6 +361,9 @@ export default function PosScreen() {
     highestOccupiedSeat
   );
   const canRemoveSeat = maxSeatShown > Math.max(1, highestOccupiedSeat);
+  const showSeatStrip =
+    posLayoutPrefs.enableSeatSelection &&
+    (seatBarExpanded || shouldGroupTicketByPlate);
 
   const editingItem =
     editingItemId && activeOrder
@@ -413,7 +430,7 @@ export default function PosScreen() {
   };
 
   const handleSaveButtonPress = () => {
-    if (isUnsavedMostradorTicket) {
+    if (isUnsavedMostradorTicket && !activeTableId) {
       setSaveTicketModalMode('SAVE_AND_SEND');
       return;
     }
@@ -609,6 +626,7 @@ export default function PosScreen() {
                     tileStyle={posLayoutPrefs.tileStyle}
                     tileRadius={posLayoutPrefs.tileRadius}
                     tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                    cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
                     onPress={() => handleProductPress(meta.product.id)}
                   />
                 );
@@ -749,6 +767,7 @@ export default function PosScreen() {
                   tileStyle={posLayoutPrefs.tileStyle}
                   tileRadius={posLayoutPrefs.tileRadius}
                   tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                  cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
                   onPress={() => handleProductPress(meta.product.id)}
                 />
               );
@@ -766,101 +785,157 @@ export default function PosScreen() {
           styles.catalogToolbar,
           { backgroundColor: colors.surface, borderBottomColor: colors.border },
         ]}>
-        <Menu
-          visible={categoryMenuVisible}
-          onDismiss={() => setCategoryMenuVisible(false)}
-          anchor={
-            <Pressable
-              onPress={() => setCategoryMenuVisible(true)}
-              style={[
-                styles.categoryDropdown,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}>
-              <Text
-                style={[styles.categoryDropdownText, { color: colors.ink }]}
-                numberOfLines={1}>
-                {activeCategoryLabel}
-              </Text>
-              <ChevronDown size={16} color={colors.inkSecondary} />
-            </Pressable>
-          }>
-          <Menu.Item
-            onPress={() => {
-              setSelectedCategoryId('ALL');
-              setCategoryMenuVisible(false);
-            }}
-            title="Todos los artículos"
-          />
-          <Divider />
-          {catalog.categories.map((cat) => (
-            <Menu.Item
-              key={cat.id}
-              onPress={() => {
-                setSelectedCategoryId(cat.id);
-                setActivePageId('ALL');
-                setIsEditingLayout(false);
-                setMovingFromSlot(null);
-                setCategoryMenuVisible(false);
+        {!isWide && mobileSearchOpen ? (
+          <View
+            style={[
+              styles.searchBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <Search size={16} color={colors.inkMuted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={(txt) => {
+                setSearchQuery(txt);
+                if (txt.trim()) {
+                  setIsEditingLayout(false);
+                  setMovingFromSlot(null);
+                }
               }}
-              title={cat.name}
+              autoFocus
+              placeholder="Buscar platillo o combo..."
+              placeholderTextColor={colors.inkMuted}
+              style={[styles.searchInput, { color: colors.ink }]}
             />
-          ))}
-        </Menu>
+            <Pressable
+              onPress={() => {
+                setSearchQuery('');
+                setMobileSearchOpen(false);
+              }}
+              hitSlop={8}>
+              <X size={17} color={colors.inkSecondary} />
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Menu
+              visible={categoryMenuVisible}
+              onDismiss={() => setCategoryMenuVisible(false)}
+              anchor={
+                <Pressable
+                  onPress={() => setCategoryMenuVisible(true)}
+                  style={[
+                    styles.categoryDropdown,
+                    !isWide && styles.categoryDropdownMobile,
+                    {
+                      borderColor: !isWide ? 'transparent' : colors.borderStrong,
+                      backgroundColor: !isWide
+                        ? 'transparent'
+                        : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[styles.categoryDropdownText, { color: colors.ink }]}
+                    numberOfLines={1}>
+                    {activeCategoryLabel}
+                  </Text>
+                  <ChevronDown size={17} color={colors.inkSecondary} />
+                </Pressable>
+              }>
+              <Menu.Item
+                onPress={() => {
+                  setSelectedCategoryId('ALL');
+                  setCategoryMenuVisible(false);
+                }}
+                title="Todos los artículos"
+              />
+              <Divider />
+              {catalog.categories.map((cat) => (
+                <Menu.Item
+                  key={cat.id}
+                  onPress={() => {
+                    setSelectedCategoryId(cat.id);
+                    setActivePageId('ALL');
+                    setIsEditingLayout(false);
+                    setMovingFromSlot(null);
+                    setCategoryMenuVisible(false);
+                  }}
+                  title={cat.name}
+                />
+              ))}
+            </Menu>
 
-        <View
-          style={[
-            styles.searchBox,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-            },
-          ]}>
-          <Search size={16} color={colors.inkMuted} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={(txt) => {
-              setSearchQuery(txt);
-              if (txt.trim()) {
+            {isWide ? (
+              <View
+                style={[
+                  styles.searchBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Search size={16} color={colors.inkMuted} />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={(txt) => {
+                    setSearchQuery(txt);
+                    if (txt.trim()) {
+                      setIsEditingLayout(false);
+                      setMovingFromSlot(null);
+                    }
+                  }}
+                  placeholder="Buscar platillo o combo..."
+                  placeholderTextColor={colors.inkMuted}
+                  style={[styles.searchInput, { color: colors.ink }]}
+                />
+                {searchQuery.length > 0 ? (
+                  <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+                    <X size={15} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => setMobileSearchOpen(true)}
+                style={[
+                  styles.iconToggleBtn,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}
+                hitSlop={6}>
+                <Search size={18} color={colors.inkSecondary} />
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={() => {
                 setIsEditingLayout(false);
                 setMovingFromSlot(null);
-              }
-            }}
-            placeholder="Buscar platillo o combo..."
-            placeholderTextColor={colors.inkMuted}
-            style={[styles.searchInput, { color: colors.ink }]}
-          />
-          {searchQuery.length > 0 ? (
-            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
-              <X size={15} color={colors.inkMuted} />
+                setPosViewMode(posViewMode === 'GRID' ? 'LIST' : 'GRID');
+              }}
+              style={[
+                styles.iconToggleBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}
+              hitSlop={6}>
+              {posViewMode === 'GRID' ? (
+                <List size={18} color={colors.inkSecondary} />
+              ) : (
+                <LayoutGrid size={18} color={colors.inkSecondary} />
+              )}
             </Pressable>
-          ) : null}
-        </View>
-
-        <Pressable
-          onPress={() => {
-            setIsEditingLayout(false);
-            setMovingFromSlot(null);
-            setPosViewMode(posViewMode === 'GRID' ? 'LIST' : 'GRID');
-          }}
-          style={[
-            styles.iconToggleBtn,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderColor: colors.border,
-            },
-          ]}>
-          {posViewMode === 'GRID' ? (
-            <List size={18} color={colors.inkSecondary} />
-          ) : (
-            <LayoutGrid size={18} color={colors.inkSecondary} />
-          )}
-        </Pressable>
+          </>
+        )}
       </View>
 
-      {!isWide && posLayoutPrefs.enableSeatSelection ? (
+      {!isWide && showSeatStrip ? (
         <View
           style={[
             styles.mobileSeatBar,
@@ -1035,6 +1110,7 @@ export default function PosScreen() {
                       tileStyle={posLayoutPrefs.tileStyle}
                       tileRadius={posLayoutPrefs.tileRadius}
                       tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                      cartQty={cartQtyByProductId.get(p.id) ?? 0}
                       onPress={() => handleProductPress(p.id)}
                     />
                   );
@@ -1069,6 +1145,7 @@ export default function PosScreen() {
                   isAvailable={resolved?.isAvailable ?? true}
                   showImage={showProductImages}
                   viewMode="LIST"
+                  cartQty={cartQtyByProductId.get(p.id) ?? 0}
                   onPress={() => handleProductPress(p.id)}
                 />
               );
@@ -1119,142 +1196,171 @@ export default function PosScreen() {
     return raw;
   })();
 
+  const renderTicketMenuItems = (closeMenu: () => void) => (
+    <>
+      <Menu.Item
+        disabled={draftItemsCount === 0}
+        leadingIcon={({ color }) => <Trash2 size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          void clearDraftItems();
+          setSnackMsg('Borrador despejado');
+        }}
+        title="Despejar el ticket"
+      />
+      <Menu.Item
+        leadingIcon={({ color }) => <Pencil size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          openCustomizeTicketModal();
+        }}
+        title="Editar ticket"
+      />
+      <Menu.Item
+        disabled={!activeOrder}
+        leadingIcon={({ color }) => <ArrowLeftRight size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          setMoveTableOpen(true);
+        }}
+        title="Mover o unir mesa"
+      />
+      <Menu.Item
+        leadingIcon={({ color }) => <Ticket size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          setOpenOrdersOpen(true);
+        }}
+        title={`Tickets abiertos (${openOrders.length})`}
+      />
+      {posLayoutPrefs.enableSeatSelection ? (
+        <Menu.Item
+          leadingIcon={({ color }) => <Users size={17} color={color} />}
+          onPress={() => {
+            closeMenu();
+            setSeatBarExpanded((prev) => !prev);
+          }}
+          title={showSeatStrip ? 'Ocultar platos' : 'Dividir por platos'}
+        />
+      ) : null}
+      <Menu.Item
+        disabled={!activeOrder || rootItems.length === 0}
+        leadingIcon={({ color }) => <ShoppingBag size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          if (activeOrder) {
+            setThermalPreview({
+              order: activeOrder,
+              kind: 'PREBILL',
+              payment: null,
+            });
+          }
+        }}
+        title="Pre-cuenta / Imprimir"
+      />
+      <Menu.Item
+        leadingIcon={({ color }) => <RefreshCw size={17} color={color} />}
+        onPress={() => {
+          closeMenu();
+          void triggerManualSync().then(() =>
+            setSnackMsg(
+              lanConnectionState === 'CONNECTED'
+                ? 'Sincronizado con el Hub LAN'
+                : 'Catálogo y cuentas sincronizados'
+            )
+          );
+        }}
+        title="Sincronizar"
+      />
+      {!isWide && !isBasicPosMode ? (
+        <Menu.Item
+          leadingIcon={({ color }) => <ChefHat size={17} color={color} />}
+          onPress={() => {
+            closeMenu();
+            router.push('/kds');
+          }}
+          title="Ir a Cocina (KDS)"
+        />
+      ) : null}
+      <Divider />
+      <Menu.Item
+        disabled={!activeOrder}
+        leadingIcon={() => <Trash2 size={17} color={colors.danger} />}
+        titleStyle={{ color: colors.danger }}
+        onPress={() => {
+          closeMenu();
+          if (activeOrder) {
+            setConfirmCancelTicketOpen(true);
+          }
+        }}
+        title="Eliminar ticket"
+      />
+    </>
+  );
+
   const renderTicketPane = () => (
     <View
       style={[
         styles.ticketPane,
+        !isWide && styles.ticketPaneMobile,
         { backgroundColor: colors.surface, borderLeftColor: colors.border },
       ]}>
       <View style={[styles.ticketHeader, { borderBottomColor: colors.border }]}>
-        <View style={styles.ticketTitleRow}>
-          <Pressable onPress={openCustomizeTicketModal} style={styles.ticketTitleLeft}>
-            <View style={styles.ticketTitleInline}>
-              <Text style={[styles.ticketTitle, { color: colors.ink }]} numberOfLines={1}>
-                {activeTicketDisplayTitle}
-              </Text>
-              {activeOrder ? (
-                <Text style={[styles.folioPill, { color: colors.inkMuted }]}>
-                  #{activeOrder.displayNumber}
+        {isWide ? (
+          <View style={styles.ticketTitleRow}>
+            <Pressable onPress={openCustomizeTicketModal} style={styles.ticketTitleLeft}>
+              <View style={styles.ticketTitleInline}>
+                <Text style={[styles.ticketTitle, { color: colors.ink }]} numberOfLines={1}>
+                  {activeTicketDisplayTitle}
                 </Text>
-              ) : null}
-              <Pencil size={13} color={colors.inkMuted} />
-            </View>
-          </Pressable>
-
-          <View style={styles.ticketHeaderBtns}>
-            <Pressable
-              onPress={() => setCustomerModalOpen(true)}
-              style={[
-                styles.smallIconBtn,
-                {
-                  backgroundColor: activeCustomer
-                    ? colors.primarySoft
-                    : colors.surfaceSubtle,
-                  borderColor: activeCustomer ? colors.primaryBorder : colors.border,
-                },
-              ]}>
-              <UserPlus
-                size={16}
-                color={activeCustomer ? colors.primary : colors.inkSecondary}
-              />
+                {activeOrder ? (
+                  <Text style={[styles.folioPill, { color: colors.inkMuted }]}>
+                    #{activeOrder.displayNumber}
+                  </Text>
+                ) : null}
+                <Pencil size={13} color={colors.inkMuted} />
+              </View>
             </Pressable>
 
-            <Menu
-              visible={ticketMenuVisible}
-              onDismiss={() => setTicketMenuVisible(false)}
-              anchor={
-                <Pressable
-                  onPress={() => setTicketMenuVisible(true)}
-                  style={[
-                    styles.smallIconBtn,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  <MoreVertical size={16} color={colors.inkSecondary} />
-                </Pressable>
-              }>
-              <Menu.Item
-                onPress={openCustomizeTicketModal}
-                title="Personalizar ticket / mesa"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  setCustomerModalOpen(true);
-                }}
-                title="Asignar / crear cliente"
-              />
-              <Menu.Item
-                disabled={!activeOrder}
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  setMoveTableOpen(true);
-                }}
-                title="Mover o unir mesa"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  setOpenOrdersOpen(true);
-                }}
-                title="Unir / ver tickets abiertos"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  startNewOrder();
-                  setSnackMsg('Nueva venta en mostrador lista');
-                }}
-                title="Nuevo pedido (Mostrador)"
-              />
-              <Menu.Item
-                disabled={!activeOrder || rootItems.length === 0}
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  if (activeOrder) {
-                    setThermalPreview({
-                      order: activeOrder,
-                      kind: 'PREBILL',
-                      payment: null,
-                    });
-                  }
-                }}
-                title="Pre-cuenta / Imprimir"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  router.push('/receipts');
-                }}
-                title="Ver recibos cobrados"
-              />
-              <Divider />
-              {draftItemsCount > 0 ? (
-                <Menu.Item
-                  onPress={() => {
-                    setTicketMenuVisible(false);
-                    void clearDraftItems();
-                    setSnackMsg('Borrador despejado');
-                  }}
-                  title="Despejar borrador"
+            <View style={styles.ticketHeaderBtns}>
+              <Pressable
+                onPress={() => setCustomerModalOpen(true)}
+                style={[
+                  styles.smallIconBtn,
+                  {
+                    backgroundColor: activeCustomer
+                      ? colors.primarySoft
+                      : colors.surfaceSubtle,
+                    borderColor: activeCustomer ? colors.primaryBorder : colors.border,
+                  },
+                ]}>
+                <UserPlus
+                  size={16}
+                  color={activeCustomer ? colors.primary : colors.inkSecondary}
                 />
-              ) : null}
-              <Menu.Item
-                disabled={!activeOrder}
-                titleStyle={{ color: colors.danger }}
-                onPress={() => {
-                  setTicketMenuVisible(false);
-                  if (activeOrder) {
-                    setConfirmCancelTicketOpen(true);
-                  }
-                }}
-                title="Eliminar / cancelar ticket"
-              />
-            </Menu>
+              </Pressable>
+
+              <Menu
+                visible={ticketMenuVisible}
+                onDismiss={() => setTicketMenuVisible(false)}
+                anchor={
+                  <Pressable
+                    onPress={() => setTicketMenuVisible(true)}
+                    style={[
+                      styles.smallIconBtn,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <MoreVertical size={16} color={colors.inkSecondary} />
+                  </Pressable>
+                }>
+                {renderTicketMenuItems(() => setTicketMenuVisible(false))}
+              </Menu>
+            </View>
           </View>
-        </View>
+        ) : null}
 
         {activeCustomer || activeTicketNotes ? (
           <View style={styles.ticketBadgesRow}>
@@ -1357,8 +1463,8 @@ export default function PosScreen() {
           </Pressable>
         </View>
 
-        {/* Compact Plato / Persona selector (0 extra modifier taps!) */}
-        {posLayoutPrefs.enableSeatSelection ? (
+        {/* Compact Plato / Persona selector (hidden until expanded or multi-plate!) */}
+        {showSeatStrip ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -1556,10 +1662,10 @@ export default function PosScreen() {
                 style={({ pressed }) => [
                   styles.lineCard,
                   {
-                    borderColor: colors.border,
-                    backgroundColor: colors.surfaceSubtle,
+                    borderBottomColor: colors.border,
+                    backgroundColor: colors.surface,
                   },
-                  pressed && { backgroundColor: colors.surfaceMuted },
+                  pressed && { backgroundColor: colors.surfaceSubtle },
                   isVoided && styles.voidedCard,
                 ]}>
                 <View style={styles.lineTop}>
@@ -1655,6 +1761,23 @@ export default function PosScreen() {
                           <Plus size={13} color={colors.primary} />
                         </Pressable>
                       </View>
+                    ) : item.prepStatus === 'DRAFT' && isCombo ? (
+                      <Pressable
+                        hitSlop={8}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          void removeDraftItem(item.id);
+                          setSnackMsg('Combo quitado');
+                        }}
+                        style={[
+                          styles.comboQuickDeleteBtn,
+                          {
+                            backgroundColor: colors.dangerSoft,
+                            borderColor: colors.dangerBorder,
+                          },
+                        ]}>
+                        <Trash2 size={13} color={colors.danger} />
+                      </Pressable>
                     ) : null}
                   </View>
                 </View>
@@ -1806,99 +1929,192 @@ export default function PosScreen() {
     </View>
   );
 
-  return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
-      <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
-        <View style={styles.topLeft}>
-          <Pressable
-            onPress={() => setSidebarOpen(true)}
-            style={({ pressed }) => [
-              styles.menuBtn,
-              pressed && { backgroundColor: 'rgba(255,255,255,0.2)' },
-            ]}
-            hitSlop={8}>
-            <MenuIcon size={22} color="#FFFFFF" />
-          </Pressable>
-          <View style={styles.topTitleWrap}>
-            <Text style={styles.topTitle} numberOfLines={1}>
-              Ventas
-            </Text>
-            <Text style={styles.topSub} numberOfLines={1}>
-              {catalog.storeName}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.topActions}>
-          <Pressable
-            onPress={() => setOpenOrdersOpen(true)}
-            style={[
-              styles.topActionBtn,
-              readyAlertsCount > 0 && { backgroundColor: colors.success },
-            ]}>
-            <Ticket size={15} color="#FFFFFF" />
-            <Text style={styles.topActionText}>
-              {isPhone
-                ? `${openOrders.length}${readyAlertsCount > 0 ? ` · ${readyAlertsCount}!` : ''}`
-                : `Abiertos (${openOrders.length})${readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}`}
-            </Text>
-          </Pressable>
-
-          {!isBasicPosMode ? (
-            <Pressable
-              onPress={() => router.push('/kds')}
-              style={isPhone ? styles.topIconOnlyBtn : styles.topActionBtn}
-              hitSlop={6}>
-              <ChefHat size={16} color="#FFFFFF" />
-              {!isPhone ? <Text style={styles.topActionText}>Cocina</Text> : null}
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-
-      {!isWide ? (
+  const renderLoyverseSplitBar = (compact = false) => {
+    const hasDrafts = draftItemsCount > 0;
+    const canCharge = Boolean(activeOrder && activeOrder.totalCents > 0);
+    return (
+      <View
+        style={[
+          styles.loyverseSplitWrap,
+          compact && styles.loyverseSplitWrapCompact,
+          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        ]}>
         <View
           style={[
-            styles.mobileSwitchBar,
-            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+            styles.loyverseSplitPill,
+            { backgroundColor: colors.primary },
           ]}>
           <Pressable
-            onPress={() => setMobilePane('MENU')}
-            style={[
-              styles.mobileTab,
-              mobilePane === 'MENU' && { borderBottomColor: colors.primary },
+            onPress={() => {
+              if (hasDrafts) {
+                handleSaveButtonPress();
+              } else {
+                setOpenOrdersOpen(true);
+              }
+            }}
+            style={({ pressed }) => [
+              styles.loyverseSplitHalf,
+              !hasDrafts &&
+                readyAlertsCount > 0 && { backgroundColor: colors.success },
+              pressed && { opacity: 0.85 },
             ]}>
-            <Text
-              style={[
-                styles.mobileTabText,
-                {
-                  color:
-                    mobilePane === 'MENU' ? colors.primary : colors.inkSecondary,
-                },
-              ]}>
-              Menú
+            <Text style={styles.loyverseSplitPrimaryText}>
+              {hasDrafts
+                ? 'GUARDAR'
+                : openOrders.length > 0
+                  ? `ABIERTOS (${openOrders.length})`
+                  : 'ABIERTOS'}
             </Text>
+            {!hasDrafts && readyAlertsCount > 0 ? (
+              <Text style={styles.loyverseSplitSubText}>
+                {readyAlertsCount} listo
+              </Text>
+            ) : null}
           </Pressable>
+
+          <View style={styles.loyverseSplitDivider} />
+
           <Pressable
-            onPress={() => setMobilePane('TICKET')}
-            style={[
-              styles.mobileTab,
-              mobilePane === 'TICKET' && { borderBottomColor: colors.primary },
+            disabled={!canCharge}
+            onPress={() => {
+              if (activeOrder) setCheckoutOrder(activeOrder);
+            }}
+            style={({ pressed }) => [
+              styles.loyverseSplitHalf,
+              !canCharge && { opacity: 0.55 },
+              pressed && canCharge && { backgroundColor: colors.primaryPressed },
             ]}>
-            <Text
-              style={[
-                styles.mobileTabText,
-                {
-                  color:
-                    mobilePane === 'TICKET' ? colors.primary : colors.inkSecondary,
-                },
-              ]}>
-              Cuenta ({rootItems.length}) ·{' '}
+            <Text style={styles.loyverseSplitPrimaryText}>COBRAR</Text>
+            <Text style={styles.loyverseSplitSubText}>
               {formatCurrencyCents(activeOrder?.totalCents ?? 0)}
             </Text>
           </Pressable>
         </View>
-      ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
+      {isWide ? (
+        <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
+          <View style={styles.topLeft}>
+            <Pressable
+              onPress={() => setSidebarOpen(true)}
+              style={({ pressed }) => [
+                styles.menuBtn,
+                pressed && { backgroundColor: 'rgba(255,255,255,0.2)' },
+              ]}
+              hitSlop={8}>
+              <MenuIcon size={22} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.topTitleWrap}>
+              <Text style={styles.topTitle} numberOfLines={1}>
+                Ventas
+              </Text>
+              <Text style={styles.topSub} numberOfLines={1}>
+                {catalog.storeName}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => setOpenOrdersOpen(true)}
+              style={[
+                styles.topActionBtn,
+                readyAlertsCount > 0 && { backgroundColor: colors.success },
+              ]}>
+              <Ticket size={15} color="#FFFFFF" />
+              <Text style={styles.topActionText}>
+                Abiertos ({openOrders.length})
+                {readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}
+              </Text>
+            </Pressable>
+
+            {!isBasicPosMode ? (
+              <Pressable
+                onPress={() => router.push('/kds')}
+                style={styles.topActionBtn}
+                hitSlop={6}>
+                <ChefHat size={16} color="#FFFFFF" />
+                <Text style={styles.topActionText}>Cocina</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : (
+        <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
+          <View style={styles.topLeft}>
+            <Pressable
+              onPress={() => {
+                if (mobilePane === 'TICKET') {
+                  setMobilePane('MENU');
+                } else {
+                  setSidebarOpen(true);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.menuBtn,
+                pressed && { backgroundColor: 'rgba(255,255,255,0.2)' },
+              ]}
+              hitSlop={8}>
+              {mobilePane === 'TICKET' ? (
+                <ArrowLeft size={21} color="#FFFFFF" />
+              ) : (
+                <MenuIcon size={21} color="#FFFFFF" />
+              )}
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                if (mobilePane === 'MENU') {
+                  setMobilePane('TICKET');
+                } else {
+                  openCustomizeTicketModal();
+                }
+              }}
+              style={styles.mobileTicketTrigger}>
+              <Text style={styles.mobileHeaderTitle} numberOfLines={1}>
+                {activeTicketDisplayTitle === 'Mostrador'
+                  ? 'Ticket'
+                  : activeTicketDisplayTitle}
+              </Text>
+              <View style={styles.ticketCountSquare}>
+                <Text style={styles.ticketCountSquareText}>{totalCartUnits}</Text>
+              </View>
+            </Pressable>
+          </View>
+
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => setCustomerModalOpen(true)}
+              style={[
+                styles.topIconOnlyBtn,
+                activeCustomer && { backgroundColor: 'rgba(255,255,255,0.32)' },
+              ]}
+              hitSlop={6}>
+              <UserPlus size={18} color="#FFFFFF" />
+            </Pressable>
+
+            <Menu
+              visible={headerTicketMenuVisible}
+              onDismiss={() => setHeaderTicketMenuVisible(false)}
+              anchor={
+                <Pressable
+                  onPress={() => setHeaderTicketMenuVisible(true)}
+                  style={styles.topIconOnlyBtn}
+                  hitSlop={6}>
+                  <MoreVertical size={18} color="#FFFFFF" />
+                </Pressable>
+              }>
+              {renderTicketMenuItems(() => setHeaderTicketMenuVisible(false))}
+            </Menu>
+          </View>
+        </View>
+      )}
+
+      {!isWide && mobilePane === 'MENU' ? renderLoyverseSplitBar(true) : null}
 
       <View style={styles.workspace}>
         {isWide ? (
@@ -1907,49 +2123,7 @@ export default function PosScreen() {
             {renderTicketPane()}
           </>
         ) : mobilePane === 'MENU' ? (
-          <View style={styles.mobileMenuContainer}>
-            {renderCatalogPane()}
-            {activeOrder && totalCartUnits > 0 ? (
-              <View
-                style={[
-                  styles.mobileQuickPayBar,
-                  {
-                    backgroundColor: colors.surface,
-                    borderTopColor: colors.border,
-                  },
-                ]}>
-                <Pressable
-                  onPress={() => setMobilePane('TICKET')}
-                  style={[
-                    styles.mobileViewTicketBtn,
-                    {
-                      backgroundColor: colors.primarySoft,
-                      borderColor: colors.primaryBorder,
-                    },
-                  ]}>
-                  <ShoppingBag size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.mobileViewTicketText,
-                      { color: colors.primary },
-                    ]}>
-                    Cuenta ({totalCartUnits})
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setCheckoutOrder(activeOrder)}
-                  style={[
-                    styles.mobileChargeCtaBtn,
-                    { backgroundColor: colors.primary },
-                  ]}>
-                  <Text style={styles.mobileChargeCtaText}>
-                    Cobrar {formatCurrencyCents(activeOrder.totalCents)}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
+          renderCatalogPane()
         ) : (
           renderTicketPane()
         )}
@@ -2488,6 +2662,90 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
+  mobileTicketTrigger: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+    paddingVertical: 4,
+  },
+  mobileHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    flexShrink: 1,
+  },
+  ticketCountSquare: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 5,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ticketCountSquareText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  loyverseSplitWrap: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  loyverseSplitWrapCompact: {
+    paddingVertical: 8,
+  },
+  loyverseSplitPill: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderRadius: 10,
+    overflow: 'hidden',
+    minHeight: 54,
+  },
+  loyverseSplitHalf: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    gap: 1,
+  },
+  loyverseSplitDivider: {
+    width: 1,
+    backgroundColor: 'rgba(255,255,255,0.26)',
+  },
+  loyverseSplitPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  loyverseSplitSubText: {
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  categoryDropdownMobile: {
+    flex: 1,
+    maxWidth: undefined,
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+  },
+  ticketPaneMobile: {
+    borderLeftWidth: 0,
+  },
+  comboQuickDeleteBtn: {
+    width: 30,
+    height: 28,
+    borderRadius: 7,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2867,15 +3125,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   plateGroup: {
-    gap: 8,
+    gap: 0,
   },
   plateDividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
   },
   plateDividerText: {
     fontSize: 11,
@@ -2910,8 +3167,7 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
   ticketItemsList: {
-    padding: 14,
-    gap: 10,
+    paddingVertical: 4,
     flexGrow: 1,
   },
   emptyTicket: {
@@ -2939,10 +3195,10 @@ const styles = StyleSheet.create({
     maxWidth: 270,
   },
   lineCard: {
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 6,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    gap: 4,
   },
   voidedCard: {
     opacity: 0.55,

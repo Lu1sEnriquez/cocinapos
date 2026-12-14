@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Minus, Plus, Users, UtensilsCrossed, X } from 'lucide-react-native';
+import { Minus, Plus, UtensilsCrossed, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   Modal,
@@ -90,10 +90,6 @@ function SingleItemModalContent({
     () => (variants.find((v) => v.isDefault) ?? variants[0])?.id ?? ''
   );
   const [quantity, setQuantity] = useState(1);
-  const [seatNumber, setSeatNumber] = useState(defaultSeatNumber);
-  const [visibleSeats, setVisibleSeats] = useState(() =>
-    Math.max(4, defaultSeatNumber)
-  );
   const [selections, setSelections] = useState<SelectedModifiersMap>(() =>
     buildInitialModifierSelection(
       attachedGroupIds,
@@ -135,16 +131,17 @@ function SingleItemModalContent({
         selections,
         catalog.modifiers
       );
+      const effectiveSeat = enableSeatSelection ? defaultSeatNumber : 1;
       await onConfirm({
         productId: productMeta.product.id,
         variantId: activeVariant.id,
         quantity,
         modifierInputs,
         notes: notes.trim() || null,
-        seatNumber: enableSeatSelection ? seatNumber : 1,
+        seatNumber: effectiveSeat,
       });
       if (enableSeatSelection && onChangeActiveSeat) {
-        onChangeActiveSeat(seatNumber);
+        onChangeActiveSeat(effectiveSeat);
       }
       onClose();
     } catch (err) {
@@ -189,83 +186,6 @@ function SingleItemModalContent({
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
-        {enableSeatSelection ? (
-          <View
-            style={[
-              styles.sectionCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={styles.sectionHeader}>
-              <View style={styles.seatLabelRow}>
-                <Users size={15} color={colors.primary} />
-                <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                  ¿Para qué plato / persona?
-                </Text>
-              </View>
-              <Text style={[styles.seatHint, { color: colors.inkMuted }]}>
-                Opcional
-              </Text>
-            </View>
-            <View style={styles.seatsWrap}>
-              {Array.from({ length: visibleSeats }, (_, i) => i + 1).map((s) => {
-                const active = seatNumber === s;
-                return (
-                  <Pressable
-                    key={s}
-                    onPress={() => setSeatNumber(s)}
-                    style={[
-                      styles.seatBtn,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primary : colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.seatBtnText,
-                        { color: active ? '#FFFFFF' : colors.ink },
-                      ]}>
-                      Plato {s}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              <Pressable
-                onPress={() => setSeatNumber(0)}
-                style={[
-                  styles.seatBtn,
-                  {
-                    borderColor: seatNumber === 0 ? colors.primary : colors.borderStrong,
-                    backgroundColor:
-                      seatNumber === 0 ? colors.primary : colors.surfaceSubtle,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.seatBtnText,
-                    { color: seatNumber === 0 ? '#FFFFFF' : colors.ink },
-                  ]}>
-                  Centro
-                </Text>
-              </Pressable>
-              {visibleSeats < 10 ? (
-                <Pressable
-                  onPress={() => {
-                    const next = visibleSeats + 1;
-                    setVisibleSeats(next);
-                    setSeatNumber(next);
-                  }}
-                  style={[
-                    styles.seatPlusBtn,
-                    { borderColor: colors.borderStrong, backgroundColor: colors.surface },
-                  ]}>
-                  <Plus size={14} color={colors.inkSecondary} />
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-
         {variants.length > 1 ? (
           <View
             style={[

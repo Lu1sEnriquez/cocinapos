@@ -140,7 +140,7 @@ export interface PosLayoutPrefs {
 
 export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   operationMode: 'RESTAURANT',
-  mobileColumns: 2,
+  mobileColumns: 3,
   tabletColumns: 4,
   tileStyle: 'MODERN_PHOTO',
   tileRadius: 'SOFT',

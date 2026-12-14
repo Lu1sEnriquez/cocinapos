@@ -21,6 +21,7 @@ interface ProductTileProps {
   tileRadius?: TileBorderRadiusPreset;
   tileBorderWidth?: 0 | 1 | 2;
   tileWidth?: number;
+  cartQty?: number;
   onPress: () => void;
 }
 
@@ -51,6 +52,7 @@ export function ProductTile({
   tileRadius = 'SOFT',
   tileBorderWidth = 1,
   tileWidth,
+  cartQty = 0,
   onPress,
 }: ProductTileProps) {
   const { colors } = useAppTheme();
@@ -121,9 +123,20 @@ export function ProductTile({
             <Text style={styles.soldOutText}>AGOTADO 86</Text>
           </View>
         ) : (
-          <Text style={[styles.listPrice, { color: colors.ink }]}>
-            {formatCurrencyCents(priceCents)}
-          </Text>
+          <View style={styles.listRightCol}>
+            {cartQty > 0 ? (
+              <View
+                style={[
+                  styles.listQtyBadge,
+                  { backgroundColor: colors.primary },
+                ]}>
+                <Text style={styles.cartQtyBadgeText}>{cartQty}×</Text>
+              </View>
+            ) : null}
+            <Text style={[styles.listPrice, { color: colors.ink }]}>
+              {formatCurrencyCents(priceCents)}
+            </Text>
+          </View>
         )}
       </Pressable>
     );
@@ -175,10 +188,27 @@ export function ProductTile({
             </View>
           )}
 
-          {isCombo ? (
-            <View style={[styles.topBadge, { backgroundColor: colors.primary }]}>
-              <Sparkles size={10} color="#FFFFFF" />
-              <Text style={styles.topBadgeText}>COMBO</Text>
+          {isCombo || cartQty > 0 ? (
+            <View style={styles.topLeftBadgesRow}>
+              {cartQty > 0 ? (
+                <View
+                  style={[
+                    styles.cartQtyBadge,
+                    { backgroundColor: colors.success },
+                  ]}>
+                  <Text style={styles.cartQtyBadgeText}>{cartQty}×</Text>
+                </View>
+              ) : null}
+              {isCombo ? (
+                <View
+                  style={[
+                    styles.topBadgeInline,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Sparkles size={10} color="#FFFFFF" />
+                  <Text style={styles.topBadgeText}>COMBO</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -238,10 +268,27 @@ export function ProductTile({
             onError={() => setImageFailed(true)}
           />
 
-          {isCombo ? (
-            <View style={[styles.topBadge, { backgroundColor: colors.primary }]}>
-              <Sparkles size={10} color="#FFFFFF" />
-              <Text style={styles.topBadgeText}>COMBO</Text>
+          {isCombo || cartQty > 0 ? (
+            <View style={styles.topLeftBadgesRow}>
+              {cartQty > 0 ? (
+                <View
+                  style={[
+                    styles.cartQtyBadge,
+                    { backgroundColor: colors.success },
+                  ]}>
+                  <Text style={styles.cartQtyBadgeText}>{cartQty}×</Text>
+                </View>
+              ) : null}
+              {isCombo ? (
+                <View
+                  style={[
+                    styles.topBadgeInline,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Sparkles size={10} color="#FFFFFF" />
+                  <Text style={styles.topBadgeText}>COMBO</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
 
@@ -261,10 +308,27 @@ export function ProductTile({
         </>
       ) : (
         <View style={styles.solidTileContent}>
-          {isCombo ? (
-            <View style={[styles.topBadge, { backgroundColor: 'rgba(0,0,0,0.28)' }]}>
-              <Sparkles size={10} color="#FFFFFF" />
-              <Text style={styles.topBadgeText}>COMBO</Text>
+          {isCombo || cartQty > 0 ? (
+            <View style={styles.topLeftBadgesRow}>
+              {cartQty > 0 ? (
+                <View
+                  style={[
+                    styles.cartQtyBadge,
+                    { backgroundColor: colors.success },
+                  ]}>
+                  <Text style={styles.cartQtyBadgeText}>{cartQty}×</Text>
+                </View>
+              ) : null}
+              {isCombo ? (
+                <View
+                  style={[
+                    styles.topBadgeInline,
+                    { backgroundColor: 'rgba(0,0,0,0.28)' },
+                  ]}>
+                  <Sparkles size={10} color="#FFFFFF" />
+                  <Text style={styles.topBadgeText}>COMBO</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
           <Text
@@ -363,6 +427,44 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   fallbackCircle: {
+    borderRadius: 999,
+  },
+  topLeftBadgesRow: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  topBadgeInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  cartQtyBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.85)',
+  },
+  cartQtyBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  listRightCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  listQtyBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 999,
   },
   topBadge: {

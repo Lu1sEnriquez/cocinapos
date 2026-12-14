@@ -5,7 +5,6 @@ import {
   Minus,
   Plus,
   Sparkles,
-  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react-native';
@@ -175,10 +174,6 @@ function ComboBuilderContent({
     buildInitialSlotDrafts(catalog, comboProductId)
   );
   const [quantity, setQuantity] = useState(1);
-  const [seatNumber, setSeatNumber] = useState(defaultSeatNumber);
-  const [visibleSeats, setVisibleSeats] = useState(() =>
-    Math.max(4, defaultSeatNumber)
-  );
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -342,16 +337,17 @@ function ComboBuilderContent({
         };
       });
 
+      const effectiveSeat = enableSeatSelection ? defaultSeatNumber : 1;
       await onConfirm({
         comboProductId: comboMeta.product.id,
         comboVariantId: comboVariant.id,
         slotSelections,
         quantity,
         notes: notes.trim() || null,
-        seatNumber: enableSeatSelection ? seatNumber : 1,
+        seatNumber: effectiveSeat,
       });
       if (enableSeatSelection && onChangeActiveSeat) {
-        onChangeActiveSeat(seatNumber);
+        onChangeActiveSeat(effectiveSeat);
       }
       onClose();
     } catch (err) {
@@ -423,83 +419,6 @@ function ComboBuilderContent({
       </View>
 
       <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
-        {enableSeatSelection ? (
-          <View
-            style={[
-              styles.slotCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <View style={styles.slotHeader}>
-              <View style={styles.slotTitleRow}>
-                <Users size={15} color={colors.primary} />
-                <Text style={[styles.slotTitle, { color: colors.ink }]}>
-                  ¿Para qué plato / persona?
-                </Text>
-              </View>
-              <Text style={[styles.priceMeta, { color: colors.inkMuted }]}>
-                Opcional
-              </Text>
-            </View>
-            <View style={styles.seatsWrap}>
-              {Array.from({ length: visibleSeats }, (_, i) => i + 1).map((s) => {
-                const active = seatNumber === s;
-                return (
-                  <Pressable
-                    key={s}
-                    onPress={() => setSeatNumber(s)}
-                    style={[
-                      styles.seatBtn,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primary : colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.seatBtnText,
-                        { color: active ? '#FFFFFF' : colors.ink },
-                      ]}>
-                      Plato {s}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              <Pressable
-                onPress={() => setSeatNumber(0)}
-                style={[
-                  styles.seatBtn,
-                  {
-                    borderColor: seatNumber === 0 ? colors.primary : colors.borderStrong,
-                    backgroundColor:
-                      seatNumber === 0 ? colors.primary : colors.surfaceSubtle,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.seatBtnText,
-                    { color: seatNumber === 0 ? '#FFFFFF' : colors.ink },
-                  ]}>
-                  Centro
-                </Text>
-              </Pressable>
-              {visibleSeats < 10 ? (
-                <Pressable
-                  onPress={() => {
-                    const next = visibleSeats + 1;
-                    setVisibleSeats(next);
-                    setSeatNumber(next);
-                  }}
-                  style={[
-                    styles.seatPlusBtn,
-                    { borderColor: colors.borderStrong, backgroundColor: colors.surface },
-                  ]}>
-                  <Plus size={14} color={colors.inkSecondary} />
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-
         {slots.map((slot, slotIdx) => {
           const draft = slotDrafts[slot.id];
           if (!draft) return null;
