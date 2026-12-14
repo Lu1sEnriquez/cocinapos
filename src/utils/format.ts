@@ -14,7 +14,7 @@ export function formatElapsedMinutes(fromIso: string, nowMs: number = Date.now()
 } {
   const startedMs = Date.parse(fromIso);
   if (Number.isNaN(startedMs)) {
-    return { minutes: 0, label: '0m' };
+    return { minutes: 0, label: '0s' };
   }
   const diffSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000));
   const minutes = Math.floor(diffSec / 60);
@@ -22,7 +22,23 @@ export function formatElapsedMinutes(fromIso: string, nowMs: number = Date.now()
   if (minutes === 0) {
     return { minutes: 0, label: `${seconds}s` };
   }
-  return { minutes, label: `${minutes}m ${seconds.toString().padStart(2, '0')}s` };
+  if (minutes < 60) {
+    return { minutes, label: `${minutes}m ${seconds.toString().padStart(2, '0')}s` };
+  }
+  const totalHours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  if (totalHours < 24) {
+    return {
+      minutes,
+      label: remMinutes > 0 ? `${totalHours}h ${remMinutes}m` : `${totalHours}h`,
+    };
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return {
+    minutes,
+    label: remHours > 0 ? `${days}d ${remHours}h` : `${days}d`,
+  };
 }
 
 export function getLocalBusinessDate(date: Date = new Date()): string {

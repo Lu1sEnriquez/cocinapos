@@ -8,19 +8,24 @@ import {
   ChefHat,
   Clock,
   Layers,
+  MoreVertical,
   RotateCcw,
   ShoppingBag,
+  X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { Divider, Menu } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { buildAllDaySummary } from '@/domain/kitchen/kds';
 import { PinPadModal } from '@/features/auth/PinPadModal';
@@ -36,6 +41,10 @@ const SLA_DANGER_MINUTES = 15;
 
 export default function KdsScreen() {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isWideKds = width >= 900;
+  const isCompactHeader = width < 820;
+  const isPhone = width < 680;
   const {
     isReady,
     isLoading,
@@ -58,11 +67,13 @@ export default function KdsScreen() {
   } = usePosStore();
 
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
-  const [showAllDay, setShowAllDay] = useState(true);
+  const [allDayPref, setAllDayPref] = useState<boolean | null>(null);
+  const [kdsMenuOpen, setKdsMenuOpen] = useState(false);
   const [modal86Open, setModal86Open] = useState(false);
   const [recallOpen, setRecallOpen] = useState(false);
   const [exitPinOpen, setExitPinOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const showAllDay = allDayPref ?? isWideKds;
 
   useEffect(() => {
     void bootstrap();
@@ -147,6 +158,49 @@ export default function KdsScreen() {
     );
   }
 
+  const allDayTotalUnits = allDayRows.reduce((s, r) => s + r.totalQuantity, 0);
+
+  const renderAllDayItems = () => (
+    <ScrollView contentContainerStyle={styles.allDayList}>
+      {allDayRows.length === 0 ? (
+        <Text style={[styles.allDayEmpty, { color: colors.inkMuted }]}>
+          Todo al día
+        </Text>
+      ) : (
+        allDayRows.map((row) => (
+          <View
+            key={row.key}
+            style={[
+              styles.allDayRow,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <Text style={[styles.allDayQty, { color: colors.primary }]}>
+              {row.totalQuantity}×
+            </Text>
+            <View style={styles.allDayBody}>
+              <Text style={[styles.allDayName, { color: colors.ink }]}>
+                {row.productName}
+                {row.variantName ? ` (${row.variantName})` : ''}
+              </Text>
+              {row.modifierSummary ? (
+                <Text
+                  style={[
+                    styles.allDayMods,
+                    { color: colors.inkSecondary },
+                  ]}>
+                  {row.modifierSummary}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
@@ -160,62 +214,70 @@ export default function KdsScreen() {
               setLockedDeviceMode(null);
               router.back();
             }}
-            style={styles.topActionBtn}
+            style={styles.topIconBtn}
             hitSlop={8}>
             <ArrowLeft size={18} color="#FFFFFF" />
           </Pressable>
           <ChefHat size={20} color="#FFFFFF" />
-          <View>
-            <Text style={styles.title}>Cocina (KDS)</Text>
-            <Text style={styles.subTitle}>{catalog.storeName}</Text>
+          <View style={styles.topTitleWrap}>
+            <Text style={styles.title} numberOfLines={1}>
+              {isPhone ? 'Cocina' : 'Cocina (KDS)'}
+            </Text>
+            <Text style={styles.subTitle} numberOfLines={1}>
+              {catalog.storeName}
+            </Text>
           </View>
         </View>
 
         <View style={styles.topRight}>
           <Pressable
-            onPress={() =>
-              setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP')
-            }
-            style={styles.topActionBtn}>
-            <Text style={styles.topActionText}>
-              {kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setShowAllDay((v) => !v)}
+            onPress={() => setAllDayPref(!showAllDay)}
             style={[
               styles.topActionBtn,
               showAllDay && { backgroundColor: 'rgba(255,255,255,0.28)' },
             ]}>
             <Layers size={15} color="#FFFFFF" />
             <Text style={styles.topActionText}>
-              Consolidado ({allDayRows.reduce((s, r) => s + r.totalQuantity, 0)})
+              {isPhone ? `Total (${allDayTotalUnits})` : `Consolidado (${allDayTotalUnits})`}
             </Text>
           </Pressable>
 
-          <Pressable
-            onPress={() => setRecallOpen(true)}
-            style={styles.topActionBtn}>
-            <RotateCcw size={15} color="#FFFFFF" />
-            <Text style={styles.topActionText}>Recuperar</Text>
-          </Pressable>
+          {!isCompactHeader ? (
+            <>
+              <Pressable
+                onPress={() =>
+                  setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP')
+                }
+                style={styles.topActionBtn}>
+                <Text style={styles.topActionText}>
+                  {kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'}
+                </Text>
+              </Pressable>
 
-          <Pressable
-            onPress={() => setModal86Open(true)}
-            style={[styles.topActionBtn, { backgroundColor: colors.danger }]}>
-            <Ban size={15} color="#FFFFFF" />
-            <Text style={styles.topActionText}>Agotados (86)</Text>
-          </Pressable>
+              <Pressable
+                onPress={() => setRecallOpen(true)}
+                style={styles.topActionBtn}>
+                <RotateCcw size={15} color="#FFFFFF" />
+                <Text style={styles.topActionText}>Recuperar</Text>
+              </Pressable>
 
-          <Pressable
-            onPress={() => router.push('/pos')}
-            style={[styles.topActionBtn, { backgroundColor: colors.surface }]}>
-            <ShoppingBag size={15} color={colors.primary} />
-            <Text style={[styles.topActionText, { color: colors.primary }]}>
-              Ventas
-            </Text>
-          </Pressable>
+              <Pressable
+                onPress={() => setModal86Open(true)}
+                style={[styles.topActionBtn, { backgroundColor: colors.danger }]}>
+                <Ban size={15} color="#FFFFFF" />
+                <Text style={styles.topActionText}>Agotados (86)</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push('/pos')}
+                style={[styles.topActionBtn, { backgroundColor: colors.surface }]}>
+                <ShoppingBag size={15} color={colors.primary} />
+                <Text style={[styles.topActionText, { color: colors.primary }]}>
+                  Ventas
+                </Text>
+              </Pressable>
+            </>
+          ) : null}
 
           <View style={styles.lanBadge}>
             <View
@@ -229,18 +291,68 @@ export default function KdsScreen() {
                 },
               ]}
             />
-            <Text style={styles.lanBadgeText}>
-              {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
-            </Text>
+            {!isPhone ? (
+              <Text style={styles.lanBadgeText}>
+                {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+              </Text>
+            ) : null}
           </View>
+
+          {isCompactHeader ? (
+            <Menu
+              visible={kdsMenuOpen}
+              onDismiss={() => setKdsMenuOpen(false)}
+              anchor={
+                <Pressable
+                  onPress={() => setKdsMenuOpen(true)}
+                  style={styles.topIconBtn}
+                  hitSlop={8}>
+                  <MoreVertical size={18} color="#FFFFFF" />
+                </Pressable>
+              }>
+              <Menu.Item
+                onPress={() => {
+                  setKdsMenuOpen(false);
+                  setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP');
+                }}
+                title={`Modo: ${kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'} (cambiar)`}
+              />
+              <Menu.Item
+                onPress={() => {
+                  setKdsMenuOpen(false);
+                  setRecallOpen(true);
+                }}
+                title="Recuperar comandas"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setKdsMenuOpen(false);
+                  setModal86Open(true);
+                }}
+                title="Agotados (86)"
+              />
+              <Divider />
+              <Menu.Item
+                onPress={() => {
+                  setKdsMenuOpen(false);
+                  router.push('/pos');
+                }}
+                title="Ir a Ventas (TPV)"
+              />
+            </Menu>
+          ) : null}
         </View>
       </View>
 
       <View
         style={[
-          styles.stationBar,
+          styles.stationBarWrap,
           { backgroundColor: colors.surface, borderBottomColor: colors.border },
         ]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.stationBar}>
         <Pressable
           onPress={() => setSelectedStationId(null)}
           style={[
@@ -287,6 +399,7 @@ export default function KdsScreen() {
             </Pressable>
           );
         })}
+        </ScrollView>
       </View>
 
       <View style={styles.body}>
@@ -344,6 +457,7 @@ export default function KdsScreen() {
                     key={order.id}
                     style={[
                       styles.ticketCard,
+                      isPhone && styles.ticketCardPhone,
                       {
                         backgroundColor: colors.surface,
                         borderColor: colors.borderStrong,
@@ -617,7 +731,7 @@ export default function KdsScreen() {
           )}
         </ScrollView>
 
-        {showAllDay ? (
+        {showAllDay && isWideKds ? (
           <View
             style={[
               styles.allDayPanel,
@@ -632,47 +746,49 @@ export default function KdsScreen() {
             <Text style={[styles.allDaySub, { color: colors.inkMuted }]}>
               Total activo por preparar
             </Text>
-            <ScrollView contentContainerStyle={styles.allDayList}>
-              {allDayRows.length === 0 ? (
-                <Text style={[styles.allDayEmpty, { color: colors.inkMuted }]}>
-                  Todo al día
-                </Text>
-              ) : (
-                allDayRows.map((row) => (
-                  <View
-                    key={row.key}
-                    style={[
-                      styles.allDayRow,
-                      {
-                        backgroundColor: colors.surfaceSubtle,
-                        borderColor: colors.border,
-                      },
-                    ]}>
-                    <Text style={[styles.allDayQty, { color: colors.primary }]}>
-                      {row.totalQuantity}×
-                    </Text>
-                    <View style={styles.allDayBody}>
-                      <Text style={[styles.allDayName, { color: colors.ink }]}>
-                        {row.productName}
-                        {row.variantName ? ` (${row.variantName})` : ''}
-                      </Text>
-                      {row.modifierSummary ? (
-                        <Text
-                          style={[
-                            styles.allDayMods,
-                            { color: colors.inkSecondary },
-                          ]}>
-                          {row.modifierSummary}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                ))
-              )}
-            </ScrollView>
+            {renderAllDayItems()}
           </View>
         ) : null}
       </View>
+
+      <Modal
+        visible={showAllDay && !isWideKds}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAllDayPref(false)}>
+        <View style={styles.allDayModalBackdrop}>
+          <Pressable
+            style={styles.allDayModalSpacer}
+            onPress={() => setAllDayPref(false)}
+          />
+          <View
+            style={[
+              styles.allDayModalSheet,
+              { backgroundColor: colors.surface, borderTopColor: colors.border },
+            ]}>
+            <View style={styles.allDayModalHeader}>
+              <View>
+                <Text style={[styles.allDayTitle, { color: colors.ink }]}>
+                  Vista Consolidada ({allDayTotalUnits})
+                </Text>
+                <Text style={[styles.allDaySub, { color: colors.inkMuted }]}>
+                  Total activo por preparar
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setAllDayPref(false)}
+                style={[
+                  styles.allDayCloseBtn,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}
+                hitSlop={8}>
+                <X size={18} color={colors.ink} />
+              </Pressable>
+            </View>
+            {renderAllDayItems()}
+          </View>
+        </View>
+      </Modal>
 
       <Availability86Modal
         visible={modal86Open}
@@ -722,38 +838,52 @@ const styles = StyleSheet.create({
   },
   topBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
+    gap: 8,
+    paddingHorizontal: 12,
     paddingVertical: 10,
   },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  topTitleWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: '#FFFFFF',
   },
   subTitle: {
-    fontSize: 12,
+    fontSize: 11,
     color: 'rgba(255,255,255,0.8)',
   },
   topRight: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  topIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   topActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
     borderRadius: 9,
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
@@ -781,13 +911,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FFFFFF',
   },
+  stationBarWrap: {
+    borderBottomWidth: 1,
+  },
   stationBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   stationPill: {
     paddingVertical: 7,
@@ -841,6 +973,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     overflow: 'hidden',
     borderWidth: 1,
+  },
+  ticketCardPhone: {
+    width: '100%',
   },
   ticketHeader: {
     flexDirection: 'row',
@@ -993,10 +1128,39 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   allDayPanel: {
-    width: 256,
+    width: 268,
     borderLeftWidth: 1,
     padding: 14,
     gap: 6,
+  },
+  allDayModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 30, 0.48)',
+    justifyContent: 'flex-end',
+  },
+  allDayModalSpacer: {
+    flex: 1,
+  },
+  allDayModalSheet: {
+    maxHeight: '78%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: 1,
+    padding: 16,
+    gap: 8,
+  },
+  allDayModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  allDayCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   allDayTitle: {
     fontSize: 16,

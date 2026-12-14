@@ -128,6 +128,7 @@ export interface PosLayoutPrefs {
   showPriceOnGrid: boolean;
   showTableZoneAndCapacity: boolean;
   enableSeatSelection: boolean;
+  enableCourses: boolean;
   enableCardTips: boolean;
   enableSounds: boolean;
   thermalPaperWidth: ThermalPaperWidth;
@@ -144,6 +145,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   showPriceOnGrid: true,
   showTableZoneAndCapacity: false,
   enableSeatSelection: true,
+  enableCourses: false,
   enableCardTips: true,
   enableSounds: true,
   thermalPaperWidth: 80,

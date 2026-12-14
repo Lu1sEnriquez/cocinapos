@@ -1012,6 +1012,32 @@ export default function StoreSettingsScreen() {
                   color={colors.primary}
                 />
               </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Tiempos de cocina (T1 / T2 / T3) en Modo Mesero
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Útil en restaurantes formales (entradas, plato fuerte, postre). En
+                    taquerías y servicio rápido déjalo apagado para menos botones.
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.enableCourses}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ enableCourses: v });
+                    setToast(
+                      v
+                        ? 'Tiempos de cocina activados en Mesero'
+                        : 'Tiempos de cocina ocultos (modo rápido)'
+                    );
+                  }}
+                  color={colors.primary}
+                />
+              </View>
             </View>
 
             <View

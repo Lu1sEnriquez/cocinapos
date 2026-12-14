@@ -172,7 +172,7 @@ export default function PosScreen() {
   } | null>(null);
   const [openOrdersOpen, setOpenOrdersOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
-  const [visibleSeatCount, setVisibleSeatCount] = useState(3);
+  const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
   const [pinPrompt, setPinPrompt] = useState<{
     title: string;
@@ -325,11 +325,24 @@ export default function PosScreen() {
     distinctSeatsInTicket.length > 1 ||
     distinctSeatsInTicket.some((s) => s !== 1) ||
     activeSeatNumber !== 1;
+  const activeDistinctSeats = Array.from(
+    new Set(
+      rootItems
+        .filter((i) => i.prepStatus !== 'VOIDED')
+        .map((i) => i.seatNumber)
+    )
+  );
+  const highestOccupiedSeat = activeDistinctSeats.reduce(
+    (max, s) => (s > max ? s : max),
+    0
+  );
   const maxSeatShown = Math.max(
+    1,
     visibleSeatCount,
     activeSeatNumber,
-    ...distinctSeatsInTicket.filter((s) => s > 0)
+    highestOccupiedSeat
   );
+  const canRemoveSeat = maxSeatShown > Math.max(1, highestOccupiedSeat);
 
   const editingItem =
     editingItemId && activeOrder
@@ -861,6 +874,23 @@ export default function PosScreen() {
                 Centro
               </Text>
             </Pressable>
+            {canRemoveSeat ? (
+              <Pressable
+                onPress={() => {
+                  const next = maxSeatShown - 1;
+                  setVisibleSeatCount(next);
+                  if (activeSeatNumber > next) {
+                    setActiveSeatNumber(next);
+                  }
+                }}
+                style={[
+                  styles.seatAddChip,
+                  { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                ]}
+                hitSlop={4}>
+                <Minus size={12} color={colors.inkSecondary} />
+              </Pressable>
+            ) : null}
             {maxSeatShown < 10 ? (
               <Pressable
                 onPress={() => {
@@ -1325,6 +1355,23 @@ export default function PosScreen() {
                 Centro
               </Text>
             </Pressable>
+            {canRemoveSeat ? (
+              <Pressable
+                onPress={() => {
+                  const next = maxSeatShown - 1;
+                  setVisibleSeatCount(next);
+                  if (activeSeatNumber > next) {
+                    setActiveSeatNumber(next);
+                  }
+                }}
+                style={[
+                  styles.seatAddChip,
+                  { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                ]}
+                hitSlop={4}>
+                <Minus size={12} color={colors.inkSecondary} />
+              </Pressable>
+            ) : null}
             {maxSeatShown < 10 ? (
               <Pressable
                 onPress={() => {

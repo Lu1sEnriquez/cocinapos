@@ -9,6 +9,8 @@ import {
   ClipboardList,
   Clock,
   Flame,
+  Minus,
+  MoreVertical,
   Plus,
   Printer,
   ReceiptText,
@@ -30,6 +32,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { Divider, Menu } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
@@ -226,6 +229,8 @@ export default function WaiterScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [visibleSeatCount, setVisibleSeatCount] = useState(2);
+  const [waiterMenuOpen, setWaiterMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const [singleModalProductId, setSingleModalProductId] = useState<string | null>(null);
@@ -378,6 +383,7 @@ export default function WaiterScreen() {
 
   const handleOpenTable = (tableId: string | null) => {
     openWaiterTable(tableId);
+    setVisibleSeatCount(2);
     setHasActiveSelection(true);
     setView('COMANDA');
     setMobilePane('MENU');
@@ -385,6 +391,7 @@ export default function WaiterScreen() {
 
   const handleOpenExistingOrder = (orderId: string) => {
     selectOpenOrder(orderId);
+    setVisibleSeatCount(2);
     setHasActiveSelection(true);
     setView('COMANDA');
     setMobilePane('COMANDA');
@@ -406,15 +413,26 @@ export default function WaiterScreen() {
 
     if (productVariants.length === 1 && attachedGroups.length === 0) {
       const onlyVariant = productVariants[0];
+      const effectiveCourse = posLayoutPrefs.enableCourses ? activeCourseNumber : 1;
       void addSingleItem({
         productId,
         variantId: onlyVariant.id,
         quantity: 1,
+        courseNumber: effectiveCourse,
       })
         .then(() => {
           playPosSound('TAP', posLayoutPrefs.enableSounds);
+          const seatSuffix = posLayoutPrefs.enableSeatSelection
+            ? getSeatLabel(activeSeatNumber)
+            : '';
+          const courseSuffix = posLayoutPrefs.enableCourses
+            ? getCourseLabel(effectiveCourse)
+            : '';
+          const metaTag = [seatSuffix, courseSuffix].filter(Boolean).join(' · ');
           setToast(
-            `+1 ${meta.product.name} (${getSeatLabel(activeSeatNumber)} · ${getCourseLabel(activeCourseNumber)})`
+            metaTag
+              ? `+1 ${meta.product.name} (${metaTag})`
+              : `+1 ${meta.product.name}`
           );
         })
         .catch((err) =>
@@ -530,16 +548,21 @@ export default function WaiterScreen() {
       (selectedZone === 'ALL' || selectedZone === ZONE_TAKEOUT) &&
       noTableOpenOrders.length > 0;
 
+    const showCoursesKpi = posLayoutPrefs.enableCourses || heldTablesCount > 0;
+    const kpiItems = [
+      { label: 'Libres', value: freeTablesCount, tone: colors.inkSecondary },
+      { label: 'Ocupadas', value: occupiedTablesCount, tone: colors.primary },
+      { label: 'Listos', value: readyAlerts.length, tone: colors.success },
+      ...(showCoursesKpi
+        ? [{ label: 'En espera', value: heldTablesCount, tone: colors.warning }]
+        : []),
+    ];
+
     return (
       <ScrollView contentContainerStyle={styles.mapContainer}>
-        {/* KPI Strip */}
+        {/* Compact 1-row KPI Strip */}
         <View style={styles.kpiRow}>
-          {[
-            { label: 'Libres', value: freeTablesCount, tone: colors.inkSecondary },
-            { label: 'Ocupadas', value: occupiedTablesCount, tone: colors.primary },
-            { label: 'Platillos listos', value: readyAlerts.length, tone: colors.success },
-            { label: 'Tiempos espera', value: heldTablesCount, tone: colors.warning },
-          ].map((kpi) => (
+          {kpiItems.map((kpi) => (
             <View
               key={kpi.label}
               style={[
@@ -547,7 +570,9 @@ export default function WaiterScreen() {
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[styles.kpiValue, { color: kpi.tone }]}>{kpi.value}</Text>
-              <Text style={[styles.kpiLabel, { color: colors.inkSecondary }]}>
+              <Text
+                style={[styles.kpiLabel, { color: colors.inkSecondary }]}
+                numberOfLines={1}>
                 {kpi.label}
               </Text>
             </View>
@@ -559,6 +584,7 @@ export default function WaiterScreen() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.flex1}
             contentContainerStyle={styles.zoneScroll}>
             <Pressable
               onPress={() => setSelectedZone('ALL')}
@@ -708,12 +734,16 @@ export default function WaiterScreen() {
                         { borderTopColor: colors.border },
                       ]}>
                       <View style={styles.tableFooterRow}>
-                        <Text style={[styles.tableFolio, { color: colors.inkSecondary }]}>
+                        <Text
+                          style={[styles.tableFolio, { color: colors.inkSecondary }]}
+                          numberOfLines={1}>
                           #{openOrder.displayNumber}
-                          {roundCount > 0 ? ` · Ronda ${roundCount}` : ''}
+                          {roundCount > 0 ? ` · R${roundCount}` : ''}
                         </Text>
                         {elapsed ? (
-                          <Text style={[styles.tableElapsed, { color: colors.inkMuted }]}>
+                          <Text
+                            style={[styles.tableElapsed, { color: colors.inkMuted }]}
+                            numberOfLines={1}>
                             {elapsed.label}
                           </Text>
                         ) : null}
@@ -1059,7 +1089,7 @@ export default function WaiterScreen() {
               <Text style={[styles.roundTitle, { color: colors.ink }]}>
                 Nueva ronda (borrador · {draftItems.length})
               </Text>
-              {draftItems.length > 0 ? (
+              {draftItems.length > 0 && posLayoutPrefs.enableCourses ? (
                 <Text style={[styles.roundHint, { color: colors.inkMuted }]}>
                   Toca T1/T2/T3 para cambiar tiempo
                 </Text>
@@ -1151,37 +1181,39 @@ export default function WaiterScreen() {
                           </Text>
                         </View>
 
-                        <Pressable
-                          onPress={() => void handleCycleDraftCourse(item)}
-                          hitSlop={6}
-                          style={[
-                            styles.miniPill,
-                            {
-                              backgroundColor:
-                                item.courseNumber > 1
-                                  ? colors.warningSoft
-                                  : colors.surfaceMuted,
-                              borderColor:
-                                item.courseNumber > 1
-                                  ? colors.warningBorder
-                                  : colors.borderStrong,
-                              borderWidth: 1,
-                            },
-                          ]}>
-                          <Text
+                        {posLayoutPrefs.enableCourses || item.courseNumber > 1 ? (
+                          <Pressable
+                            onPress={() => void handleCycleDraftCourse(item)}
+                            hitSlop={6}
                             style={[
-                              styles.miniPillText,
+                              styles.miniPill,
                               {
-                                color:
+                                backgroundColor:
                                   item.courseNumber > 1
-                                    ? colors.warning
-                                    : colors.ink,
+                                    ? colors.warningSoft
+                                    : colors.surfaceMuted,
+                                borderColor:
+                                  item.courseNumber > 1
+                                    ? colors.warningBorder
+                                    : colors.borderStrong,
+                                borderWidth: 1,
                               },
                             ]}>
-                            T{item.courseNumber}
-                            {item.courseNumber > 1 ? ' (Espera)' : ''}
-                          </Text>
-                        </Pressable>
+                            <Text
+                              style={[
+                                styles.miniPillText,
+                                {
+                                  color:
+                                    item.courseNumber > 1
+                                      ? colors.warning
+                                      : colors.ink,
+                                },
+                              ]}>
+                              T{item.courseNumber}
+                              {item.courseNumber > 1 ? ' (Espera)' : ''}
+                            </Text>
+                          </Pressable>
+                        ) : null}
                       </View>
                     </View>
 
@@ -1393,9 +1425,23 @@ export default function WaiterScreen() {
   };
 
   const renderComandaView = () => {
-    const topLevelItemsCount = (activeOrder?.items ?? []).filter(
+    const activeRootItems = (activeOrder?.items ?? []).filter(
       (i) => i.parentItemId === null && i.prepStatus !== 'VOIDED'
-    ).length;
+    );
+    const topLevelItemsCount = activeRootItems.length;
+    const highestUsedSeat = activeRootItems.reduce(
+      (max, item) => (item.seatNumber > max ? item.seatNumber : max),
+      0
+    );
+    const maxSeatShown = Math.max(
+      1,
+      visibleSeatCount,
+      activeSeatNumber,
+      highestUsedSeat
+    );
+    const canRemoveSeat = maxSeatShown > Math.max(1, highestUsedSeat);
+    const showPacingBar =
+      posLayoutPrefs.enableSeatSelection || posLayoutPrefs.enableCourses;
 
     return (
       <View style={styles.flex1}>
@@ -1471,92 +1517,168 @@ export default function WaiterScreen() {
           </View>
         </View>
 
-        {/* Seat & Course Pacing Bar */}
-        <View
-          style={[
-            styles.pacingBar,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              borderBottomColor: colors.border,
-            },
-          ]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.pacingScroll}>
-            <View style={styles.pacingGroup}>
-              <Users size={14} color={colors.primary} />
-              {[1, 2, 3, 4, 0].map((seat) => {
-                const active = activeSeatNumber === seat;
-                return (
+        {/* Seat & Optional Course Pacing Bar */}
+        {showPacingBar ? (
+          <View
+            style={[
+              styles.pacingBar,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderBottomColor: colors.border,
+              },
+            ]}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.pacingScroll}>
+              {posLayoutPrefs.enableSeatSelection ? (
+                <View style={styles.pacingGroup}>
+                  <Users size={14} color={colors.primary} />
+                  {Array.from({ length: maxSeatShown }, (_, idx) => idx + 1).map(
+                    (seat) => {
+                      const active = activeSeatNumber === seat;
+                      return (
+                        <Pressable
+                          key={seat}
+                          onPress={() => setActiveSeatNumber(seat)}
+                          style={[
+                            styles.pacingPill,
+                            {
+                              borderColor: active
+                                ? colors.primary
+                                : colors.borderStrong,
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.surface,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.pacingPillText,
+                              { color: active ? '#FFFFFF' : colors.ink },
+                            ]}>
+                            {getSeatLabel(seat)}
+                          </Text>
+                        </Pressable>
+                      );
+                    }
+                  )}
                   <Pressable
-                    key={seat}
-                    onPress={() => setActiveSeatNumber(seat)}
+                    onPress={() => setActiveSeatNumber(0)}
                     style={[
                       styles.pacingPill,
                       {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primary : colors.surface,
+                        borderColor:
+                          activeSeatNumber === 0
+                            ? colors.primary
+                            : colors.borderStrong,
+                        backgroundColor:
+                          activeSeatNumber === 0 ? colors.primary : colors.surface,
                       },
                     ]}>
                     <Text
                       style={[
                         styles.pacingPillText,
-                        { color: active ? '#FFFFFF' : colors.ink },
+                        { color: activeSeatNumber === 0 ? '#FFFFFF' : colors.ink },
                       ]}>
-                      {getSeatLabel(seat)}
+                      Centro
                     </Text>
                   </Pressable>
-                );
-              })}
-            </View>
-
-            <View
-              style={[styles.pacingDivider, { backgroundColor: colors.borderStrong }]}
-            />
-
-            <View style={styles.pacingGroup}>
-              <Clock size={14} color={colors.warning} />
-              {(
-                [
-                  { id: 1, label: 'T1 · Inmediato' },
-                  { id: 2, label: 'T2 · 2º Tiempo' },
-                  { id: 3, label: 'T3 · 3er Tiempo' },
-                ] as const
-              ).map((course) => {
-                const active = activeCourseNumber === course.id;
-                return (
-                  <Pressable
-                    key={course.id}
-                    onPress={() => setActiveCourseNumber(course.id)}
-                    style={[
-                      styles.pacingPill,
-                      {
-                        borderColor: active
-                          ? course.id > 1
-                            ? colors.warning
-                            : colors.primary
-                          : colors.borderStrong,
-                        backgroundColor: active
-                          ? course.id > 1
-                            ? colors.warning
-                            : colors.primary
-                          : colors.surface,
-                      },
-                    ]}>
-                    <Text
+                  {canRemoveSeat ? (
+                    <Pressable
+                      onPress={() => {
+                        const next = maxSeatShown - 1;
+                        setVisibleSeatCount(next);
+                        if (activeSeatNumber > next) {
+                          setActiveSeatNumber(next);
+                        }
+                      }}
                       style={[
-                        styles.pacingPillText,
-                        { color: active ? '#FFFFFF' : colors.ink },
-                      ]}>
-                      {course.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ScrollView>
-        </View>
+                        styles.seatStepBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                        },
+                      ]}
+                      hitSlop={4}>
+                      <Minus size={12} color={colors.inkSecondary} />
+                    </Pressable>
+                  ) : null}
+                  {maxSeatShown < 10 ? (
+                    <Pressable
+                      onPress={() => {
+                        const next = maxSeatShown + 1;
+                        setVisibleSeatCount(next);
+                        setActiveSeatNumber(next);
+                      }}
+                      style={[
+                        styles.seatStepBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                        },
+                      ]}
+                      hitSlop={4}>
+                      <Plus size={12} color={colors.inkSecondary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {posLayoutPrefs.enableSeatSelection && posLayoutPrefs.enableCourses ? (
+                <View
+                  style={[
+                    styles.pacingDivider,
+                    { backgroundColor: colors.borderStrong },
+                  ]}
+                />
+              ) : null}
+
+              {posLayoutPrefs.enableCourses ? (
+                <View style={styles.pacingGroup}>
+                  <Clock size={14} color={colors.warning} />
+                  {(
+                    [
+                      { id: 1, label: 'T1 · Ya' },
+                      { id: 2, label: 'T2' },
+                      { id: 3, label: 'T3' },
+                    ] as const
+                  ).map((course) => {
+                    const active = activeCourseNumber === course.id;
+                    return (
+                      <Pressable
+                        key={course.id}
+                        onPress={() => setActiveCourseNumber(course.id)}
+                        style={[
+                          styles.pacingPill,
+                          {
+                            borderColor: active
+                              ? course.id > 1
+                                ? colors.warning
+                                : colors.primary
+                              : colors.borderStrong,
+                            backgroundColor: active
+                              ? course.id > 1
+                                ? colors.warning
+                                : colors.primary
+                              : colors.surface,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.pacingPillText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {course.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Mobile pane switcher */}
         {!isWide ? (
@@ -1654,59 +1776,65 @@ export default function WaiterScreen() {
             <ArrowLeft size={18} color="#FFFFFF" />
           </Pressable>
           <ClipboardList size={20} color="#FFFFFF" />
-          <View>
-            <Text style={styles.topTitle}>Modo Mesero</Text>
-            <Text style={styles.topSubtitle}>
+          <View style={styles.topTitleWrap}>
+            <Text style={styles.topTitle} numberOfLines={1}>
+              {isPhone ? 'Mesero' : 'Modo Mesero'}
+            </Text>
+            <Text style={styles.topSubtitle} numberOfLines={1}>
               {storeProfile.storeName}
             </Text>
           </View>
         </View>
 
         <View style={styles.topRight}>
-          <Pressable
-            onPress={() => setView('MAP')}
-            style={[
-              styles.topActionBtn,
-              view === 'MAP' && styles.topActionActive,
-            ]}>
-            <Utensils size={15} color="#FFFFFF" />
-            <Text style={styles.topActionText}>Mesas</Text>
-          </Pressable>
+          {!isPhone ? (
+            <>
+              <Pressable
+                onPress={() => setView('MAP')}
+                style={[
+                  styles.topActionBtn,
+                  view === 'MAP' && styles.topActionActive,
+                ]}>
+                <Utensils size={15} color="#FFFFFF" />
+                <Text style={styles.topActionText}>Mesas</Text>
+              </Pressable>
 
-          {hasActiveSelection || activeOrder ? (
-            <Pressable
-              onPress={() => setView('COMANDA')}
-              style={[
-                styles.topActionBtn,
-                view === 'COMANDA' && styles.topActionActive,
-              ]}>
-              <ReceiptText size={15} color="#FFFFFF" />
-              <Text style={styles.topActionText}>Comanda</Text>
-            </Pressable>
+              {hasActiveSelection || activeOrder ? (
+                <Pressable
+                  onPress={() => setView('COMANDA')}
+                  style={[
+                    styles.topActionBtn,
+                    view === 'COMANDA' && styles.topActionActive,
+                  ]}>
+                  <ReceiptText size={15} color="#FFFFFF" />
+                  <Text style={styles.topActionText}>Comanda</Text>
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                onPress={() => {
+                  if (
+                    pinSecurity.pinLockEnabled &&
+                    (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
+                  ) {
+                    setPinPrompt({
+                      title: 'Acceso a Cocina (KDS)',
+                      subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
+                      requiredAction: 'OPEN_MODE_KDS',
+                      onAuthorized: () => {
+                        router.push('/kds');
+                      },
+                    });
+                    return;
+                  }
+                  router.push('/kds');
+                }}
+                style={styles.topActionBtn}>
+                <ChefHat size={15} color="#FFFFFF" />
+                <Text style={styles.topActionText}>KDS</Text>
+              </Pressable>
+            </>
           ) : null}
-
-          <Pressable
-            onPress={() => {
-              if (
-                pinSecurity.pinLockEnabled &&
-                (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
-              ) {
-                setPinPrompt({
-                  title: 'Acceso a Cocina (KDS)',
-                  subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
-                  requiredAction: 'OPEN_MODE_KDS',
-                  onAuthorized: () => {
-                    router.push('/kds');
-                  },
-                });
-                return;
-              }
-              router.push('/kds');
-            }}
-            style={styles.topActionBtn}>
-            <ChefHat size={15} color="#FFFFFF" />
-            {!isPhone ? <Text style={styles.topActionText}>KDS</Text> : null}
-          </Pressable>
 
           {readyAlerts.length > 0 ? (
             <View style={[styles.topAlertBadge, { backgroundColor: colors.success }]}>
@@ -1733,6 +1861,67 @@ export default function WaiterScreen() {
               </Text>
             ) : null}
           </View>
+
+          {isPhone ? (
+            <Menu
+              visible={waiterMenuOpen}
+              onDismiss={() => setWaiterMenuOpen(false)}
+              anchor={
+                <Pressable
+                  onPress={() => setWaiterMenuOpen(true)}
+                  style={styles.topIconBtn}
+                  hitSlop={8}>
+                  <MoreVertical size={18} color="#FFFFFF" />
+                </Pressable>
+              }>
+              {view === 'COMANDA' ? (
+                <Menu.Item
+                  onPress={() => {
+                    setWaiterMenuOpen(false);
+                    setView('MAP');
+                  }}
+                  title="Ver mapa de mesas"
+                />
+              ) : hasActiveSelection || activeOrder ? (
+                <Menu.Item
+                  onPress={() => {
+                    setWaiterMenuOpen(false);
+                    setView('COMANDA');
+                  }}
+                  title="Volver a comanda activa"
+                />
+              ) : null}
+              <Menu.Item
+                onPress={() => {
+                  setWaiterMenuOpen(false);
+                  if (
+                    pinSecurity.pinLockEnabled &&
+                    (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
+                  ) {
+                    setPinPrompt({
+                      title: 'Acceso a Cocina (KDS)',
+                      subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
+                      requiredAction: 'OPEN_MODE_KDS',
+                      onAuthorized: () => {
+                        router.push('/kds');
+                      },
+                    });
+                    return;
+                  }
+                  router.push('/kds');
+                }}
+                title="Abrir Cocina (KDS)"
+              />
+              <Divider />
+              <Menu.Item
+                onPress={() => {
+                  setWaiterMenuOpen(false);
+                  router.push('/pos');
+                }}
+                title="Ir a Ventas (TPV)"
+              />
+            </Menu>
+          ) : null}
         </View>
       </View>
 
@@ -1950,23 +2139,37 @@ const styles = StyleSheet.create({
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     flex: 1,
+    minWidth: 0,
+  },
+  topTitleWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   topTitle: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
   },
   topSubtitle: {
     color: 'rgba(255, 255, 255, 0.82)',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '500',
   },
   topRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
+  },
+  topIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
   topActionBtn: {
     flexDirection: 'row',
@@ -2053,24 +2256,23 @@ const styles = StyleSheet.create({
   },
   kpiRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
   },
   kpiCard: {
     flex: 1,
-    minWidth: 110,
+    minWidth: 0,
     borderRadius: 12,
     borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    gap: 2,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    gap: 1,
   },
   kpiValue: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
   },
   kpiLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
   },
   zoneBar: {
@@ -2096,9 +2298,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 10,
+    flexShrink: 0,
   },
   takeoutBtnText: {
     color: '#FFFFFF',
@@ -2166,14 +2369,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   tableFolio: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   tableElapsed: {
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 0,
   },
   tableTotal: {
     fontSize: 16,
@@ -2289,6 +2495,14 @@ const styles = StyleSheet.create({
   pacingPillText: {
     fontSize: 12,
     fontWeight: '800',
+  },
+  seatStepBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pacingDivider: {
     width: 1,
