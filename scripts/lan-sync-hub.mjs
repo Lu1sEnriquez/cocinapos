@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -212,6 +213,73 @@ const server = http.createServer((req, res) => {
       } catch {
         sendJson(res, 400, { ok: false, error: 'Invalid JSON payload' });
       }
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && reqUrl === '/print/tcp') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 2 * 1024 * 1024) {
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      let parsed;
+      try {
+        parsed = JSON.parse(body || '{}');
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Payload JSON inválido' });
+        return;
+      }
+
+      const host = typeof parsed.host === 'string' ? parsed.host.trim() : '';
+      const port = Number(parsed.port || 9100);
+      const payloadBase64 =
+        typeof parsed.payloadBase64 === 'string' ? parsed.payloadBase64 : '';
+      const timeoutMs = Math.max(1000, Math.min(10000, Number(parsed.timeoutMs || 4000)));
+
+      if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !payloadBase64) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'Se requiere host, puerto válido y payloadBase64.',
+        });
+        return;
+      }
+
+      const rawBuffer = Buffer.from(payloadBase64, 'base64');
+      let finished = false;
+      const sock = net.createConnection({ host, port });
+      sock.setTimeout(timeoutMs);
+
+      const finish = (status, data) => {
+        if (finished) return;
+        finished = true;
+        sock.destroy();
+        sendJson(res, status, data);
+      };
+
+      sock.on('connect', () => {
+        sock.write(rawBuffer, () => {
+          sock.end();
+          finish(200, { ok: true, bytesSent: rawBuffer.length });
+        });
+      });
+
+      sock.on('timeout', () => {
+        finish(502, {
+          ok: false,
+          error: `Tiempo agotado al conectar con impresora ${host}:${port}`,
+        });
+      });
+
+      sock.on('error', (err) => {
+        finish(502, {
+          ok: false,
+          error: `No se pudo imprimir en ${host}:${port} (${err.message})`,
+        });
+      });
     });
     return;
   }

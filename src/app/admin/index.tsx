@@ -11,6 +11,7 @@ import {
   Lock,
   Palette,
   Plus,
+  Printer,
   RefreshCw,
   Store,
   Trash2,
@@ -30,6 +31,7 @@ import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
+import { PrintersPanel } from '@/features/admin/PrintersPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
   usePosStore,
@@ -53,7 +55,7 @@ const TABLE_COLORS = [
   '#475569',
 ];
 
-type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM' | 'LAN';
+type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM' | 'LAN' | 'PRINTERS';
 
 export default function StoreSettingsScreen() {
   const { colors } = useAppTheme();
@@ -72,6 +74,8 @@ export default function StoreSettingsScreen() {
     lanConnectionState,
     lanLastError,
     lastSyncedAt,
+    printers,
+    autoPrintKitchenOnSend,
     bootstrap,
     setBrandTheme,
     setShowProductImages,
@@ -84,6 +88,11 @@ export default function StoreSettingsScreen() {
     updateLanConfig,
     reconnectLanHub,
     triggerManualSync,
+    setAutoPrintKitchenOnSend,
+    addPrinter,
+    updatePrinter,
+    deletePrinter,
+    testPrinter,
     addStaffMember,
     updateStaffMember,
     addTable,
@@ -178,6 +187,7 @@ export default function StoreSettingsScreen() {
             { id: 'TABLES', label: 'Mesas y KDS', icon: Utensils },
             { id: 'TEAM', label: 'Equipo y PIN', icon: Lock },
             { id: 'LAN', label: 'Red Local', icon: RefreshCw },
+            { id: 'PRINTERS', label: 'Impresoras', icon: Printer },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1351,6 +1361,20 @@ export default function StoreSettingsScreen() {
             onUpdateConfig={updateLanConfig}
             onReconnect={reconnectLanHub}
             onSyncNow={triggerManualSync}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {activeTab === 'PRINTERS' ? (
+          <PrintersPanel
+            printers={printers}
+            stations={catalog.stations}
+            autoPrintKitchenOnSend={autoPrintKitchenOnSend}
+            onToggleAutoPrintKitchen={setAutoPrintKitchenOnSend}
+            onAddPrinter={addPrinter}
+            onUpdatePrinter={updatePrinter}
+            onDeletePrinter={deletePrinter}
+            onTestPrinter={testPrinter}
             onToast={setToast}
           />
         ) : null}

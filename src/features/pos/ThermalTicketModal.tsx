@@ -19,7 +19,7 @@ import {
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
-import type { StoreProfile } from '@/store/usePosStore';
+import { usePosStore, type StoreProfile } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface ThermalTicketModalProps {
@@ -105,9 +105,12 @@ export function ThermalTicketModal({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
+  const { printers, printOrderTicketLan } = usePosStore();
 
   const [kind, setKind] = useState<ThermalTicketKind>(initialKind);
   const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(defaultPaperWidth);
+  const [selectedPrinterId, setSelectedPrinterId] = useState<string | null>(null);
+  const [printingLan, setPrintingLan] = useState(false);
   const [printNote, setPrintNote] = useState<string | null>(null);
 
   const lines = useMemo(() => {
@@ -124,7 +127,42 @@ export function ThermalTicketModal({
 
   const escPosBytes = useMemo(() => buildEscPosPayload(lines).length, [lines]);
 
+  const matchingLanPrinters = useMemo(() => {
+    const enabled = printers.filter(
+      (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
+    );
+    const filtered = enabled.filter((p) =>
+      kind === 'KITCHEN' ? p.printsKitchen : p.printsReceipts
+    );
+    return filtered.length > 0 ? filtered : enabled;
+  }, [printers, kind]);
+
+  const activeLanPrinter =
+    matchingLanPrinters.find((p) => p.id === selectedPrinterId) ??
+    matchingLanPrinters[0] ??
+    null;
+
   if (!visible || !order) return null;
+
+  const handleLanPrint = async () => {
+    if (!activeLanPrinter) return;
+    setPrintingLan(true);
+    try {
+      const res = await printOrderTicketLan({
+        order,
+        kind,
+        payment,
+        printerId: activeLanPrinter.id,
+      });
+      setPrintNote(
+        res.ok
+          ? `Impreso en ${res.printerName ?? activeLanPrinter.name} (${activeLanPrinter.address}:${activeLanPrinter.port}).`
+          : (res.error ?? 'No se pudo imprimir en la red LAN.')
+      );
+    } finally {
+      setPrintingLan(false);
+    }
+  };
 
   const handlePaperSelect = (w: ThermalPaperWidth) => {
     setPaperWidth(w);
@@ -239,6 +277,36 @@ export function ThermalTicketModal({
                 );
               })}
             </View>
+
+            {matchingLanPrinters.length > 1 ? (
+              <View style={styles.pillsGroup}>
+                {matchingLanPrinters.map((pr) => {
+                  const active = activeLanPrinter?.id === pr.id;
+                  return (
+                    <Pressable
+                      key={pr.id}
+                      onPress={() => setSelectedPrinterId(pr.id)}
+                      style={[
+                        styles.pill,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.pillText,
+                          { color: active ? colors.primary : colors.inkSecondary },
+                        ]}>
+                        {pr.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
 
           {/* Realistic Thermal Paper Preview */}
@@ -298,6 +366,22 @@ export function ThermalTicketModal({
                 Cerrar
               </Text>
             </Pressable>
+
+            {activeLanPrinter ? (
+              <Pressable
+                disabled={printingLan}
+                onPress={() => void handleLanPrint()}
+                style={({ pressed }) => [
+                  styles.printBtn,
+                  { backgroundColor: colors.success },
+                  pressed && { opacity: 0.85 },
+                ]}>
+                <Printer size={17} color="#FFFFFF" />
+                <Text style={styles.printBtnText}>
+                  {printingLan ? 'Enviando...' : 'Imprimir en red LAN'}
+                </Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={handlePrint}

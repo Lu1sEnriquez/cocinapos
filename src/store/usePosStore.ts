@@ -1,7 +1,12 @@
 import { create } from 'zustand';
 import { getPosRepository } from '@/data';
+import { printViaLanHub } from '@/data/printing/thermalPrintService';
 import { lanSyncClient } from '@/data/sync/lanSyncClient';
-import type { DeviceMode, PosViewMode } from '@/data/device-config/schemas';
+import type {
+  DeviceMode,
+  PosViewMode,
+  PrinterConfig,
+} from '@/data/device-config/schemas';
 import {
   buildDefaultStaffMembers,
   DEFAULT_PIN_SECURITY_SETTINGS,
@@ -52,10 +57,19 @@ import {
   calculateOrderTotals,
   resolveVariantConfig,
 } from '@/domain/pricing/calculator';
-import type {
-  ThermalPaperWidth,
-  ThermalTicketPaymentInfo,
+import {
+  buildEscPosPayload,
+  buildThermalTicketLines,
+  encodeEscPosPayloadBase64,
+  type ThermalPaperWidth,
+  type ThermalTicketKind,
+  type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import {
+  buildKitchenPrintJobs,
+  buildTestTicketLines,
+  validatePrinterInput,
+} from '@/domain/printing/printerRouter';
 import {
   computeShiftSummary,
   type CashMovementRecord,
@@ -187,6 +201,8 @@ interface PosStoreState {
   activeStaffId: string | null;
   pinSecurity: PinSecuritySettings;
   lockedDeviceMode: DeviceMode | null;
+  printers: PrinterConfig[];
+  autoPrintKitchenOnSend: boolean;
   shifts: ShiftRecord[];
   refunds: RefundRecord[];
   paymentInfoByOrderId: Record<string, ThermalTicketPaymentInfo>;
@@ -208,6 +224,18 @@ interface PosStoreState {
   updatePinSecurity: (patch: Partial<PinSecuritySettings>) => void;
   updateLanConfig: (patch: Partial<LanDeviceConfig>) => void;
   reconnectLanHub: () => void;
+  setAutoPrintKitchenOnSend: (enabled: boolean) => void;
+  addPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
+  updatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
+  deletePrinter: (id: string) => void;
+  testPrinter: (printerId: string) => Promise<{ ok: boolean; error?: string }>;
+  printOrderTicketLan: (params: {
+    order: PersistedOrderRecord;
+    kind: ThermalTicketKind;
+    payment?: ThermalTicketPaymentInfo | null;
+    printerId?: string;
+    openCashDrawer?: boolean;
+  }) => Promise<{ ok: boolean; printerName?: string; error?: string }>;
   addStaffMember: (input: {
     name: string;
     role: StaffRole;
@@ -437,6 +465,8 @@ interface StoredUiPrefs {
   customers?: SeedCustomer[];
   staffMembers?: StaffMember[];
   pinSecurity?: Partial<PinSecuritySettings>;
+  printers?: PrinterConfig[];
+  autoPrintKitchenOnSend?: boolean;
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
@@ -607,6 +637,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customers: state.customers,
       staffMembers: state.staffMembers,
       pinSecurity: state.pinSecurity,
+      printers: state.printers,
+      autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
     };
   }
 
@@ -673,6 +705,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers: overlay.customers,
           staffMembers: overlay.staffMembers,
           pinSecurity: overlay.pinSecurity,
+          printers: overlay.printers ?? get().printers,
+          autoPrintKitchenOnSend:
+            overlay.autoPrintKitchenOnSend ?? get().autoPrintKitchenOnSend,
           catalogUpdatedAt: overlay.updatedAt,
           lastSyncedAt: new Date().toISOString(),
         });
@@ -696,6 +731,35 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       });
   }
 
+  function dispatchAutoKitchenPrints(
+    order: PersistedOrderRecord,
+    batchId: string
+  ): void {
+    const { autoPrintKitchenOnSend, printers, catalog, storeProfile, lanConfig } =
+      get();
+    if (!autoPrintKitchenOnSend || !catalog || printers.length === 0) return;
+
+    const diningOptionName = catalog.diningOptions.find(
+      (d) => d.id === order.diningOptionId
+    )?.name;
+    const jobs = buildKitchenPrintJobs({
+      printers,
+      order,
+      stations: catalog.stations,
+      store: storeProfile,
+      diningOptionName,
+      batchId,
+    });
+    for (const job of jobs) {
+      void printViaLanHub({
+        hubWsUrl: lanConfig.hubUrl,
+        host: job.printer.address,
+        port: job.printer.port,
+        payloadBase64: job.payloadBase64,
+      });
+    }
+  }
+
   function persistUiPrefs(): void {
     const {
       brandThemeId,
@@ -707,6 +771,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customers,
       staffMembers,
       pinSecurity,
+      printers,
+      autoPrintKitchenOnSend,
       catalogUpdatedAt,
       shifts,
       refunds,
@@ -724,6 +790,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customers,
       staffMembers,
       pinSecurity,
+      printers,
+      autoPrintKitchenOnSend,
       shifts,
       refunds,
       paymentInfoByOrderId,
@@ -778,6 +846,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     activeStaffId: null,
     pinSecurity: DEFAULT_PIN_SECURITY_SETTINGS,
     lockedDeviceMode: null,
+    printers: [],
+    autoPrintKitchenOnSend: false,
     shifts: [],
     refunds: [],
     paymentInfoByOrderId: {},
@@ -1027,6 +1097,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers,
           staffMembers,
           pinSecurity,
+          printers: Array.isArray(prefs.printers) ? prefs.printers : [],
+          autoPrintKitchenOnSend: prefs.autoPrintKitchenOnSend ?? false,
           shifts: Array.isArray(prefs.shifts) ? prefs.shifts : [],
           refunds: Array.isArray(prefs.refunds) ? prefs.refunds : [],
           paymentInfoByOrderId: prefs.paymentInfoByOrderId ?? {},
@@ -1161,6 +1233,125 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     reconnectLanHub: () => {
       lanSyncClient.reconnect();
+    },
+
+    setAutoPrintKitchenOnSend: (autoPrintKitchenOnSend) => {
+      set({ autoPrintKitchenOnSend });
+      broadcastSharedCatalogUpdate();
+    },
+
+    addPrinter: (input) => {
+      const validated = validatePrinterInput(input);
+      const printer: PrinterConfig = {
+        ...input,
+        id: createUuid(),
+        name: validated.name,
+        address: validated.address,
+        port: validated.port,
+      };
+      set((prev) => ({ printers: [...prev.printers, printer] }));
+      broadcastSharedCatalogUpdate();
+      return printer;
+    },
+
+    updatePrinter: (id, patch) => {
+      const current = get().printers.find((p) => p.id === id);
+      if (!current) return;
+      const merged: PrinterConfig = { ...current, ...patch };
+      const validated = validatePrinterInput(merged);
+      const updated: PrinterConfig = {
+        ...merged,
+        name: validated.name,
+        address: validated.address,
+        port: validated.port,
+      };
+      set((prev) => ({
+        printers: prev.printers.map((p) => (p.id === id ? updated : p)),
+      }));
+      broadcastSharedCatalogUpdate();
+    },
+
+    deletePrinter: (id) => {
+      set((prev) => ({
+        printers: prev.printers.filter((p) => p.id !== id),
+      }));
+      broadcastSharedCatalogUpdate();
+    },
+
+    testPrinter: async (printerId) => {
+      const { printers, storeProfile, lanConfig } = get();
+      const printer = printers.find((p) => p.id === printerId);
+      if (!printer) {
+        return { ok: false, error: 'Impresora no encontrada.' };
+      }
+      if (printer.connectionType !== 'TCP_LAN') {
+        return {
+          ok: false,
+          error: 'Impresión Bluetooth requiere compilación nativa (APK).',
+        };
+      }
+      const lines = buildTestTicketLines(printer, storeProfile.organizationName);
+      const payload = buildEscPosPayload(lines, {
+        openCashDrawer: printer.opensCashDrawer,
+      });
+      const payloadBase64 = encodeEscPosPayloadBase64(payload);
+      return printViaLanHub({
+        hubWsUrl: lanConfig.hubUrl,
+        host: printer.address,
+        port: printer.port,
+        payloadBase64,
+      });
+    },
+
+    printOrderTicketLan: async ({
+      order,
+      kind,
+      payment = null,
+      printerId,
+      openCashDrawer,
+    }) => {
+      const { printers, catalog, storeProfile, lanConfig } = get();
+      const enabledLan = printers.filter(
+        (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
+      );
+      const target =
+        (printerId ? enabledLan.find((p) => p.id === printerId) : undefined) ??
+        (kind === 'KITCHEN'
+          ? enabledLan.find((p) => p.printsKitchen)
+          : enabledLan.find((p) => p.printsReceipts)) ??
+        enabledLan[0];
+
+      if (!target) {
+        return {
+          ok: false,
+          error:
+            'No hay impresoras TCP/LAN habilitadas. Configúrala en Administración > Impresoras.',
+        };
+      }
+
+      const diningOptionName = catalog?.diningOptions.find(
+        (d) => d.id === order.diningOptionId
+      )?.name;
+      const lines = buildThermalTicketLines({
+        kind,
+        paperWidth: target.paperWidthMm,
+        order,
+        store: storeProfile,
+        diningOptionName,
+        payment,
+      });
+      const payload = buildEscPosPayload(lines, {
+        openCashDrawer:
+          openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
+      });
+      const payloadBase64 = encodeEscPosPayloadBase64(payload);
+      const res = await printViaLanHub({
+        hubWsUrl: lanConfig.hubUrl,
+        host: target.address,
+        port: target.port,
+        payloadBase64,
+      });
+      return { ...res, printerName: target.name };
     },
 
     addStaffMember: ({ name, role, pin }) => {
@@ -1596,6 +1787,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       const finalName = orderName.trim() || autoName;
       let events: KitchenEvent[] = [];
+      let dispatchedBatchId: string | null = null;
 
       order = {
         ...order,
@@ -1624,9 +1816,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           batches: [...order.batches, dispatched.batch],
         };
         events = dispatched.events;
+        dispatchedBatchId = dispatched.batch.id;
       }
 
       await persistUpdatedOrder(order, events);
+      if (dispatchedBatchId) {
+        dispatchAutoKitchenPrints(order, dispatchedBatchId);
+      }
 
       if (clearActiveAfterSave) {
         const defaultDining =
@@ -2227,6 +2423,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       await persistUpdatedOrder(updatedOrder, dispatched.events);
+      dispatchAutoKitchenPrints(updatedOrder, dispatched.batch.id);
     },
 
     sendWaiterRoundToKitchen: async (orderId) => {
@@ -2267,6 +2464,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       await persistUpdatedOrder(updatedOrder, dispatched.events);
+      dispatchAutoKitchenPrints(updatedOrder, dispatched.batch.id);
 
       const comboParentIds = new Set(
         dispatched.updatedItems
@@ -2350,6 +2548,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       const nowIso = new Date().toISOString();
       const pendingEvents: KitchenEvent[] = [];
+      let dispatchedBatchId: string | null = null;
 
       // Auto-send any remaining DRAFT items to kitchen on checkout so nothing is lost
       if (order.items.some((i) => i.prepStatus === 'DRAFT')) {
@@ -2369,6 +2568,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           items: dispatched.updatedItems,
         };
         pendingEvents.push(...dispatched.events);
+        dispatchedBatchId = dispatched.batch.id;
       }
 
       const additionalTipCents = Math.max(0, Math.round(tipCents));
@@ -2461,6 +2661,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       });
       persistUiPrefs();
       lanSyncClient.publishOrder(updatedOrder);
+      if (dispatchedBatchId) {
+        dispatchAutoKitchenPrints(updatedOrder, dispatchedBatchId);
+      }
 
       return {
         changeCents: cashResult.changeCents,

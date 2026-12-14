@@ -5,6 +5,8 @@ import { formatCurrencyCents } from '../../utils/format';
 export type ThermalPaperWidth = 58 | 80;
 export type ThermalTicketKind = 'RECEIPT' | 'PREBILL' | 'KITCHEN';
 
+export const ESC_POS_CASH_DRAWER_KICK = '\x1B\x70\x00\x19\xFA';
+
 export interface ThermalTicketPaymentInfo {
   methodName: string;
   tenderedCents: number;
@@ -43,6 +45,151 @@ function leftRight(left: string, right: string, width: number): string {
   return `${clippedLeft}${' '.repeat(spaces)}${right}`;
 }
 
+function formatKitchenTicketLines(params: {
+  order: PersistedOrderRecord;
+  paperWidth: ThermalPaperWidth;
+  diningOptionName?: string;
+  headerTitle: string;
+  dateStr: string;
+  printableItems: PersistedOrderRecord['items'];
+}): string[] {
+  const { order, paperWidth, diningOptionName, headerTitle, dateStr, printableItems } =
+    params;
+  const w = getCharsPerLine(paperWidth);
+  const lines: string[] = [];
+
+  lines.push(centerText(headerTitle, w));
+  lines.push(centerText(order.orderName ?? `#${order.displayNumber}`, w));
+  lines.push(
+    centerText(
+      `#${order.displayNumber} · ${diningOptionName ?? 'Aquí'} · ${dateStr}`,
+      w
+    )
+  );
+  lines.push(divider(w, '='));
+
+  const seats = Array.from(new Set(printableItems.map((i) => i.seatNumber))).sort(
+    (a, b) => {
+      if (a === 0) return 1;
+      if (b === 0) return -1;
+      return a - b;
+    }
+  );
+  const groupByPlate = seats.length > 1 || seats.some((s) => s !== 1);
+
+  for (const seat of groupByPlate ? seats : [null]) {
+    const subset =
+      seat === null
+        ? printableItems
+        : printableItems.filter((i) => i.seatNumber === seat);
+
+    if (seat !== null) {
+      lines.push(
+        centerText(
+          seat === 0 ? '-- CENTRO / COMPARTIR --' : `-- PLATO ${seat} --`,
+          w
+        )
+      );
+    }
+
+    for (const item of subset) {
+      const variantSuffix = item.variantNameSnapshot
+        ? ` (${item.variantNameSnapshot})`
+        : '';
+      const courseSuffix =
+        item.courseNumber > 1 ? ` [T${item.courseNumber}]` : '';
+      lines.push(
+        `${item.quantity}x ${item.productNameSnapshot}${variantSuffix}${courseSuffix}`
+      );
+      for (const mod of item.modifiers) {
+        lines.push(
+          mod.isAllergy
+            ? `  !! ALERGIA: ${mod.modifierNameSnapshot}`
+            : `  - ${mod.modifierNameSnapshot}`
+        );
+      }
+      if (item.notes) {
+        lines.push(`  NOTA: ${item.notes}`);
+      }
+    }
+  }
+
+  if (order.notes) {
+    lines.push(divider(w));
+    lines.push(`NOTA TICKET: ${order.notes}`);
+  }
+  lines.push(divider(w, '='));
+  return lines;
+}
+
+export function buildStationKitchenTicketLines(params: {
+  order: PersistedOrderRecord;
+  store: StoreProfile;
+  paperWidth: ThermalPaperWidth;
+  diningOptionName?: string;
+  stationId?: string | null;
+  stationIds?: readonly string[];
+  stationName?: string | null;
+  batchId?: string | null;
+}): string[] {
+  const {
+    order,
+    paperWidth,
+    diningOptionName,
+    stationId = null,
+    stationIds,
+    stationName = null,
+    batchId = null,
+  } = params;
+
+  const targetStationIds =
+    stationIds && stationIds.length > 0
+      ? stationIds
+      : stationId
+        ? [stationId]
+        : [];
+
+  const comboParentIds = new Set(
+    order.items
+      .map((i) => i.parentItemId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  const printableItems = order.items.filter((i) => {
+    if (comboParentIds.has(i.id) || i.prepStatus === 'VOIDED') return false;
+    if (batchId && i.kitchenBatchId !== batchId) return false;
+    if (targetStationIds.length > 0) {
+      if (!i.stationId || !targetStationIds.includes(i.stationId)) return false;
+    }
+    return true;
+  });
+
+  if (printableItems.length === 0) {
+    return [];
+  }
+
+  const dateStr = new Date(order.updatedAt).toLocaleString([], {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const headerTitle = stationName
+    ? `*** COMANDA ${stationName.toUpperCase()} ***`
+    : '*** COMANDA COCINA ***';
+
+  return formatKitchenTicketLines({
+    order,
+    paperWidth,
+    diningOptionName,
+    headerTitle,
+    dateStr,
+    printableItems,
+  });
+}
+
 export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[] {
   const { kind, paperWidth, order, store, diningOptionName, payment } = input;
   const w = getCharsPerLine(paperWidth);
@@ -57,16 +204,6 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
   });
 
   if (kind === 'KITCHEN') {
-    lines.push(centerText('*** COMANDA COCINA ***', w));
-    lines.push(centerText(order.orderName ?? `#${order.displayNumber}`, w));
-    lines.push(
-      centerText(
-        `#${order.displayNumber} · ${diningOptionName ?? 'Aquí'} · ${dateStr}`,
-        w
-      )
-    );
-    lines.push(divider(w, '='));
-
     const comboParentIds = new Set(
       order.items
         .map((i) => i.parentItemId)
@@ -75,55 +212,14 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
     const printableItems = order.items.filter(
       (i) => !comboParentIds.has(i.id) && i.prepStatus !== 'VOIDED'
     );
-
-    const seats = Array.from(new Set(printableItems.map((i) => i.seatNumber))).sort(
-      (a, b) => {
-        if (a === 0) return 1;
-        if (b === 0) return -1;
-        return a - b;
-      }
-    );
-    const groupByPlate = seats.length > 1 || seats.some((s) => s !== 1);
-
-    for (const seat of groupByPlate ? seats : [null]) {
-      const subset =
-        seat === null
-          ? printableItems
-          : printableItems.filter((i) => i.seatNumber === seat);
-
-      if (seat !== null) {
-        lines.push(
-          centerText(
-            seat === 0 ? '-- CENTRO / COMPARTIR --' : `-- PLATO ${seat} --`,
-            w
-          )
-        );
-      }
-
-      for (const item of subset) {
-        const variantSuffix = item.variantNameSnapshot
-          ? ` (${item.variantNameSnapshot})`
-          : '';
-        lines.push(`${item.quantity}x ${item.productNameSnapshot}${variantSuffix}`);
-        for (const mod of item.modifiers) {
-          lines.push(
-            mod.isAllergy
-              ? `  !! ALERGIA: ${mod.modifierNameSnapshot}`
-              : `  - ${mod.modifierNameSnapshot}`
-          );
-        }
-        if (item.notes) {
-          lines.push(`  NOTA: ${item.notes}`);
-        }
-      }
-    }
-
-    if (order.notes) {
-      lines.push(divider(w));
-      lines.push(`NOTA TICKET: ${order.notes}`);
-    }
-    lines.push(divider(w, '='));
-    return lines;
+    return formatKitchenTicketLines({
+      order,
+      paperWidth,
+      diningOptionName,
+      headerTitle: '*** COMANDA COCINA ***',
+      dateStr,
+      printableItems,
+    });
   }
 
   // Customer Receipt or Pre-bill
@@ -227,12 +323,84 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
   return lines;
 }
 
+const ASCII_TRANSLIT: Readonly<Record<string, string>> = {
+  á: 'a',
+  é: 'e',
+  í: 'i',
+  ó: 'o',
+  ú: 'u',
+  ü: 'u',
+  ñ: 'n',
+  Á: 'A',
+  É: 'E',
+  Í: 'I',
+  Ó: 'O',
+  Ú: 'U',
+  Ü: 'U',
+  Ñ: 'N',
+  '¡': '!',
+  '¿': '?',
+  '·': '-',
+  '×': 'x',
+  'º': 'o',
+  'ª': 'a',
+};
+
+function sanitizeEscPosLine(line: string): string {
+  let out = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    const mapped = ASCII_TRANSLIT[ch];
+    if (mapped !== undefined) {
+      out += mapped;
+    } else {
+      out += line.charCodeAt(i) <= 0x7f ? ch : '?';
+    }
+  }
+  return out;
+}
+
 /**
- * Generates standard ESC/POS command payload (ESC @ init + UTF-8 lines + GS V partial cut)
+ * Generates standard ESC/POS command payload (ESC @ init + optional drawer kick + lines + GS V partial cut)
  * ready for Bluetooth / LAN 58mm & 80mm thermal printers.
  */
-export function buildEscPosPayload(lines: readonly string[]): string {
+export function buildEscPosPayload(
+  lines: readonly string[],
+  options?: { openCashDrawer?: boolean }
+): string {
   const ESC_INIT = '\x1B\x40';
+  const drawerKick = options?.openCashDrawer ? ESC_POS_CASH_DRAWER_KICK : '';
   const FEED_AND_CUT = '\n\n\n\x1D\x56\x41\x03';
-  return `${ESC_INIT}${lines.join('\n')}${FEED_AND_CUT}`;
+  const cleanLines = lines.map(sanitizeEscPosLine).join('\n');
+  return `${ESC_INIT}${drawerKick}${cleanLines}${FEED_AND_CUT}`;
+}
+
+const BASE64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/**
+ * Encodes a binary ESC/POS command string (bytes 0..255) to standard Base64.
+ */
+export function encodeEscPosPayloadBase64(payload: string): string {
+  const bytes = new Uint8Array(payload.length);
+  for (let i = 0; i < payload.length; i += 1) {
+    const code = payload.charCodeAt(i);
+    bytes[i] = code <= 0xff ? code : 0x3f;
+  }
+
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1] : 0;
+    const b2 = hasB2 ? bytes[i + 2] : 0;
+
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_ALPHABET[(triplet >> 18) & 0x3f];
+    out += BASE64_ALPHABET[(triplet >> 12) & 0x3f];
+    out += hasB1 ? BASE64_ALPHABET[(triplet >> 6) & 0x3f] : '=';
+    out += hasB2 ? BASE64_ALPHABET[triplet & 0x3f] : '=';
+  }
+  return out;
 }

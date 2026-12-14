@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import type { PrinterConfig } from '../../data/device-config/schemas';
+import type { PersistedOrderRecord } from '../../data/repository';
+import type { OrderItemDraft } from '../types';
+import {
+  buildEscPosPayload,
+  encodeEscPosPayloadBase64,
+  ESC_POS_CASH_DRAWER_KICK,
+} from './escpos';
+import {
+  buildKitchenPrintJobs,
+  buildTestTicketLines,
+  validatePrinterInput,
+} from './printerRouter';
+
+function makeOrderItem(
+  id: string,
+  stationId: string | null,
+  name: string,
+  kitchenBatchId: string | null = 'b1'
+): OrderItemDraft {
+  return {
+    id,
+    orderId: 'o1',
+    kitchenBatchId,
+    parentItemId: null,
+    comboSlotId: null,
+    productId: 'p1',
+    variantId: 'v1',
+    stationId,
+    productNameSnapshot: name,
+    variantNameSnapshot: null,
+    seatNumber: 1,
+    courseNumber: 1,
+    quantity: 1,
+    unitPriceCents: 2500,
+    allocatedPriceCents: 2500,
+    unitCostCents: 800,
+    discountCents: 0,
+    taxCents: 0,
+    totalCents: 2500,
+    prepMinutes: 5,
+    prepStatus: 'COOKING',
+    fireAt: null,
+    startedAt: null,
+    readyAt: null,
+    servedAt: null,
+    notes: null,
+    hasAllergy: false,
+    voidReason: null,
+    voidedBy: null,
+    voidedAt: null,
+    modifiers: [],
+  };
+}
+
+const BASE_ORDER: PersistedOrderRecord = {
+  id: 'o1',
+  storeId: 's1',
+  deviceId: 'd1',
+  businessDate: '2026-12-14',
+  displayNumber: 'A-001',
+  source: 'POS',
+  approvalStatus: 'APPROVED',
+  status: 'OPEN',
+  diningOptionId: 'do1',
+  tableId: null,
+  orderName: 'Mesa 3',
+  subtotalCents: 5000,
+  discountCents: 0,
+  taxCents: 0,
+  tipCents: 0,
+  totalCents: 5000,
+  paidCents: 0,
+  notes: null,
+  createdBy: 'u1',
+  createdAt: '2026-12-14T10:00:00.000Z',
+  updatedAt: '2026-12-14T10:00:00.000Z',
+  closedAt: null,
+  batches: [{ id: 'b1', orderId: 'o1', batchNumber: 1, sentBy: 'u1', sentAt: '2026-12-14T10:00:00.000Z', recallCount: 0 }],
+  items: [
+    makeOrderItem('i1', 'st-plancha', 'Taco al Pastor', 'b1'),
+    makeOrderItem('i2', 'st-plancha', 'Gringa de Asada', 'b2'),
+  ],
+};
+
+describe('printerRouter and ESC/POS binary encoding', () => {
+  it('preserves cash drawer kick raw bytes 0x1B 0x70 0x00 0x19 0xFA through Base64 encoding', () => {
+    const payload = buildEscPosPayload(['¡Gracias! Peña'], { openCashDrawer: true });
+    const b64 = encodeEscPosPayloadBase64(payload);
+    const decoded = atob(b64);
+
+    // Starts with ESC @ (0x1B 0x40) followed by drawer kick bytes
+    expect(decoded.charCodeAt(0)).toBe(0x1b);
+    expect(decoded.charCodeAt(1)).toBe(0x40);
+    expect(decoded.slice(2, 2 + ESC_POS_CASH_DRAWER_KICK.length)).toBe(
+      ESC_POS_CASH_DRAWER_KICK
+    );
+    expect(decoded).toContain('!Gracias! Pena');
+  });
+
+  it('routes kitchen tickets to matching stations and skips printers with zero matching items', () => {
+    const printers: PrinterConfig[] = [
+      {
+        id: 'pr-plancha',
+        name: 'Tiquetera Plancha',
+        connectionType: 'TCP_LAN',
+        address: '192.168.1.201',
+        port: 9100,
+        paperWidthMm: 80,
+        printsReceipts: false,
+        printsKitchen: true,
+        opensCashDrawer: false,
+        stationIds: ['st-plancha'],
+        isEnabled: true,
+      },
+      {
+        id: 'pr-barra',
+        name: 'Tiquetera Barra',
+        connectionType: 'TCP_LAN',
+        address: '192.168.1.202',
+        port: 9100,
+        paperWidthMm: 58,
+        printsReceipts: false,
+        printsKitchen: true,
+        opensCashDrawer: false,
+        stationIds: ['st-barra'],
+        isEnabled: true,
+      },
+    ];
+
+    const jobs = buildKitchenPrintJobs({
+      printers,
+      order: BASE_ORDER,
+      stations: [
+        { id: 'st-plancha', name: 'Plancha' },
+        { id: 'st-barra', name: 'Barra' },
+      ],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b1',
+    });
+
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.printer.id).toBe('pr-plancha');
+    expect(jobs[0]?.lines.join('\n')).toContain('Taco al Pastor');
+    expect(jobs[0]?.lines.join('\n')).not.toContain('Gringa de Asada');
+  });
+
+  it('validates printer input and builds test ticket lines', () => {
+    expect(() =>
+      validatePrinterInput({ name: '  ', address: '192.168.1.200', port: 9100 })
+    ).toThrow(/nombre/i);
+    expect(() =>
+      validatePrinterInput({ name: 'Caja', address: '192.168.1.200', port: 70000 })
+    ).toThrow(/puerto/i);
+
+    const valid = validatePrinterInput({
+      name: ' Caja ',
+      address: ' 192.168.1.200 ',
+      port: 9100,
+    });
+    expect(valid).toEqual({ name: 'Caja', address: '192.168.1.200', port: 9100 });
+
+    const lines = buildTestTicketLines(
+      {
+        id: 'p1',
+        name: 'Caja',
+        connectionType: 'TCP_LAN',
+        address: '192.168.1.200',
+        port: 9100,
+        paperWidthMm: 58,
+        printsReceipts: true,
+        printsKitchen: false,
+        opensCashDrawer: true,
+        stationIds: [],
+        isEnabled: true,
+      },
+      'Sucursal Centro'
+    );
+    expect(lines.join('\n')).toContain('192.168.1.200:9100');
+  });
+});

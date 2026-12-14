@@ -1,3 +1,4 @@
+import type { PrinterConfig } from '@/data/device-config/schemas';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   SeedCategory,
@@ -53,6 +54,8 @@ export interface SharedCatalogOverlay {
   customers: SeedCustomer[];
   staffMembers: StaffMember[];
   pinSecurity: PinSecuritySettings;
+  printers?: PrinterConfig[];
+  autoPrintKitchenOnSend?: boolean;
 }
 
 export interface LanSyncEnvelope {
