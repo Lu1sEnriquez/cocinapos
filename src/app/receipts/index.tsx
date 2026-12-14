@@ -21,6 +21,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PersistedOrderRecord } from '@/data/repository';
+import { canRolePerformAction } from '@/domain/auth/pinAuth';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -62,6 +64,9 @@ export default function ReceiptsScreen() {
     paymentInfoByOrderId,
     storeProfile,
     posLayoutPrefs,
+    staffMembers,
+    activeStaffId,
+    pinSecurity,
     bootstrap,
     refundOrder,
     updatePosLayoutPrefs,
@@ -77,6 +82,7 @@ export default function ReceiptsScreen() {
   const [refundItemIds, setRefundItemIds] = useState<string[]>([]);
   const [refundMethod, setRefundMethod] = useState<'CASH' | 'CARD' | 'TRANSFER'>('CASH');
   const [refundReason, setRefundReason] = useState('');
+  const [refundPinOpen, setRefundPinOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -327,7 +333,10 @@ export default function ReceiptsScreen() {
       );
     };
 
-    const handleConfirmRefund = () => {
+    const activeStaff =
+      staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
+
+    const executeRefund = () => {
       try {
         refundOrder({
           orderId: activeOrder.id,
@@ -345,6 +354,18 @@ export default function ReceiptsScreen() {
       } catch (err) {
         setToast(err instanceof Error ? err.message : 'No se pudo reembolsar');
       }
+    };
+
+    const handleConfirmRefund = () => {
+      if (
+        pinSecurity.pinLockEnabled &&
+        pinSecurity.requirePinForVoidAndRefund &&
+        (!activeStaff || !canRolePerformAction(activeStaff.role, 'ISSUE_REFUND'))
+      ) {
+        setRefundPinOpen(true);
+        return;
+      }
+      executeRefund();
     };
 
     return (
@@ -687,6 +708,61 @@ export default function ReceiptsScreen() {
           </View>
         </View>
       ) : null}
+
+      <PinPadModal
+        visible={refundPinOpen}
+        title="Autorizar reembolso"
+        subtitle="Ingresa PIN de Dueño o Gerente para confirmar la devolución."
+        requiredAction="ISSUE_REFUND"
+        staffMembers={staffMembers}
+        onClose={() => setRefundPinOpen(false)}
+        onAuthorized={() => {
+          setRefundPinOpen(false);
+          if (!activeOrder) return;
+          try {
+            const orderRefunds = refunds.filter((r) => r.orderId === activeOrder.id);
+            const totalRefunded = orderRefunds.reduce((s, r) => s + r.amountCents, 0);
+            const remainingRefundable = Math.max(0, activeOrder.totalCents - totalRefunded);
+            const rootItems = activeOrder.items.filter(
+              (i) => i.parentItemId === null && i.prepStatus !== 'VOIDED'
+            );
+            const getRootTotal = (itemId: string) => {
+              const item = rootItems.find((i) => i.id === itemId);
+              if (!item) return 0;
+              const children = activeOrder.items.filter(
+                (c) => c.parentItemId === item.id && c.prepStatus !== 'VOIDED'
+              );
+              if (children.length === 0) return item.totalCents;
+              return Math.max(
+                0,
+                item.unitPriceCents * item.quantity -
+                  item.discountCents +
+                  children.reduce((s, c) => s + c.totalCents, 0)
+              );
+            };
+            const amt =
+              refundItemIds.length === 0
+                ? remainingRefundable
+                : Math.min(
+                    remainingRefundable,
+                    refundItemIds.reduce((s, id) => s + getRootTotal(id), 0)
+                  );
+            refundOrder({
+              orderId: activeOrder.id,
+              amountCents: amt,
+              reason: refundReason.trim() || 'Reembolso a cliente',
+              itemIds: refundItemIds,
+              methodType: refundMethod,
+            });
+            setRefundMode(false);
+            setRefundItemIds([]);
+            setRefundReason('');
+            setToast(`Reembolso de ${formatCurrencyCents(amt)} registrado`);
+          } catch (err) {
+            setToast(err instanceof Error ? err.message : 'No se pudo reembolsar');
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }

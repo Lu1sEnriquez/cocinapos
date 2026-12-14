@@ -44,6 +44,11 @@ import type {
   ThermalTicketKind,
   ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import {
+  canRolePerformAction,
+  type ProtectedAction,
+} from '@/domain/auth/pinAuth';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { CheckoutModal } from '@/features/pos/CheckoutModal';
 import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
 import { CustomerModal } from '@/features/pos/CustomerModal';
@@ -98,7 +103,11 @@ export default function PosScreen() {
     draftOrderName,
     draftNotes,
     activeSeatNumber,
+    staffMembers,
+    activeStaffId,
+    pinSecurity,
     bootstrap,
+    setLockedDeviceMode,
     openShift,
     dismissShiftPrompt,
     updatePosLayoutPrefs,
@@ -163,6 +172,12 @@ export default function PosScreen() {
   const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
   const [visibleSeatCount, setVisibleSeatCount] = useState(3);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<{
+    title: string;
+    subtitle: string;
+    requiredAction: ProtectedAction;
+    onAuthorized: () => void | Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
     void bootstrap();
@@ -178,6 +193,9 @@ export default function PosScreen() {
     () => orders.find((o) => o.id === activeOrderId) ?? null,
     [orders, activeOrderId]
   );
+
+  const activeStaff =
+    staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
 
   // Only count real saved open tickets (never an unsaved Mostrador draft currently being typed)
   const openOrders = useMemo(
@@ -394,6 +412,27 @@ export default function PosScreen() {
   };
 
   const handleSidebarNavigate = (dest: SidebarDestination) => {
+    const requirePermission = (
+      action: ProtectedAction,
+      title: string,
+      subtitle: string,
+      proceed: () => void
+    ) => {
+      if (
+        pinSecurity.pinLockEnabled &&
+        (!activeStaff || !canRolePerformAction(activeStaff.role, action))
+      ) {
+        setPinPrompt({
+          title,
+          subtitle,
+          requiredAction: action,
+          onAuthorized: proceed,
+        });
+        return;
+      }
+      proceed();
+    };
+
     switch (dest) {
       case 'SALES':
         return;
@@ -404,15 +443,43 @@ export default function PosScreen() {
         router.push('/receipts');
         return;
       case 'KDS':
-        router.push('/kds');
+        requirePermission(
+          'OPEN_MODE_KDS',
+          'Acceso a Cocina (KDS)',
+          'Ingresa un PIN autorizado para abrir Cocina.',
+          () => router.push('/kds')
+        );
         return;
       case 'APPEARANCE':
-        router.push('/admin');
+        requirePermission(
+          'OPEN_MODE_ADMIN',
+          'Acceso a Administración',
+          'Ingresa PIN de Dueño o Gerente para abrir Configuración.',
+          () => router.push('/admin')
+        );
         return;
       case 'ITEMS':
-        router.push('/items');
+        requirePermission(
+          'OPEN_MODE_ADMIN',
+          'Acceso a Artículos y Combos',
+          'Ingresa PIN de Dueño o Gerente para editar el catálogo.',
+          () => router.push('/items')
+        );
         return;
       case 'SWITCH_MODE':
+        if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+          requirePermission(
+            'SWITCH_DEVICE_MODE',
+            'Cambiar modo de dispositivo',
+            'Ingresa PIN de Dueño o Gerente para cambiar de modo.',
+            () => {
+              setLockedDeviceMode(null);
+              router.push('/');
+            }
+          );
+          return;
+        }
+        setLockedDeviceMode(null);
         router.push('/');
         return;
       case 'SHIFT':
@@ -1814,6 +1881,25 @@ export default function PosScreen() {
         }}
         onVoidSent={async (reason) => {
           if (!activeOrder || !editingItem) return;
+          if (
+            pinSecurity.pinLockEnabled &&
+            pinSecurity.requirePinForVoidAndRefund &&
+            (!activeStaff || !canRolePerformAction(activeStaff.role, 'VOID_SENT_ITEM'))
+          ) {
+            const targetOrderId = activeOrder.id;
+            const targetItemId = editingItem.id;
+            setPinPrompt({
+              title: 'Autorizar anulación en cocina',
+              subtitle:
+                'Se requiere PIN de Dueño o Gerente para anular un artículo ya enviado.',
+              requiredAction: 'VOID_SENT_ITEM',
+              onAuthorized: async () => {
+                await voidSentItem(targetOrderId, targetItemId, reason);
+                setSnackMsg('Artículo anulado y notificado a cocina');
+              },
+            });
+            return;
+          }
           await voidSentItem(activeOrder.id, editingItem.id, reason);
           setSnackMsg('Artículo anulado y notificado a cocina');
         }}
@@ -2112,6 +2198,22 @@ export default function PosScreen() {
           </View>
         </View>
       ) : null}
+
+      <PinPadModal
+        visible={Boolean(pinPrompt)}
+        title={pinPrompt?.title ?? 'Autorización'}
+        subtitle={pinPrompt?.subtitle}
+        requiredAction={pinPrompt?.requiredAction}
+        staffMembers={staffMembers}
+        onClose={() => setPinPrompt(null)}
+        onAuthorized={() => {
+          const action = pinPrompt?.onAuthorized;
+          setPinPrompt(null);
+          if (action) {
+            void action();
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }

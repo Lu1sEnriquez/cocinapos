@@ -25,6 +25,7 @@ import {
   buildDeliveryBoard,
   type DeliveryChannelFilter,
 } from '@/domain/kitchen/deliveryBoard';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatElapsedMinutes } from '@/utils/format';
@@ -45,12 +46,16 @@ export default function DeliveryDisplayScreen() {
     orders,
     storeProfile,
     posLayoutPrefs,
+    staffMembers,
+    pinSecurity,
     bootstrap,
+    setLockedDeviceMode,
     markOrderItemsServed,
   } = usePosStore();
 
   const [channelFilter, setChannelFilter] = useState<DeliveryChannelFilter>('ALL');
   const [displayMode, setDisplayMode] = useState<DisplayMode>('COUNTER');
+  const [exitPinOpen, setExitPinOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const prevReadyIdsRef = useRef<Set<string> | null>(null);
 
@@ -124,7 +129,14 @@ export default function DeliveryDisplayScreen() {
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
         <View style={styles.topLeft}>
           <Pressable
-            onPress={() => router.push('/')}
+            onPress={() => {
+              if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                setExitPinOpen(true);
+                return;
+              }
+              setLockedDeviceMode(null);
+              router.push('/');
+            }}
             style={styles.topActionBtn}
             hitSlop={8}>
             <ArrowLeft size={18} color="#FFFFFF" />
@@ -421,6 +433,20 @@ export default function DeliveryDisplayScreen() {
           </ScrollView>
         </View>
       </View>
+
+      <PinPadModal
+        visible={exitPinOpen}
+        title="Salir de Pantalla de Entrega"
+        subtitle="Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo."
+        requiredAction="SWITCH_DEVICE_MODE"
+        staffMembers={staffMembers}
+        onClose={() => setExitPinOpen(false)}
+        onAuthorized={() => {
+          setExitPinOpen(false);
+          setLockedDeviceMode(null);
+          router.push('/');
+        }}
+      />
     </SafeAreaView>
   );
 }

@@ -8,6 +8,7 @@ import {
   ImagePlus,
   LayoutGrid,
   List,
+  Lock,
   Palette,
   Plus,
   Store,
@@ -27,6 +28,7 @@ import {
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
+import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
   usePosStore,
   type ModifierControlStyle,
@@ -49,7 +51,7 @@ const TABLE_COLORS = [
   '#475569',
 ];
 
-type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES';
+type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM';
 
 export default function StoreSettingsScreen() {
   const { colors } = useAppTheme();
@@ -62,6 +64,8 @@ export default function StoreSettingsScreen() {
     kdsMode,
     storeProfile,
     posLayoutPrefs,
+    staffMembers,
+    pinSecurity,
     bootstrap,
     setBrandTheme,
     setShowProductImages,
@@ -70,6 +74,9 @@ export default function StoreSettingsScreen() {
     updateStoreProfile,
     updatePosLayoutPrefs,
     applyOperationMode,
+    updatePinSecurity,
+    addStaffMember,
+    updateStaffMember,
     addTable,
     updateTable,
     moveTableOrder,
@@ -160,6 +167,7 @@ export default function StoreSettingsScreen() {
             { id: 'STORE', label: 'Tienda', icon: Store },
             { id: 'APPEARANCE', label: 'Apariencia POS', icon: Palette },
             { id: 'TABLES', label: 'Mesas y KDS', icon: Utensils },
+            { id: 'TEAM', label: 'Equipo y PIN', icon: Lock },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1283,6 +1291,24 @@ export default function StoreSettingsScreen() {
               })}
             </View>
           </View>
+        ) : null}
+
+        {activeTab === 'TEAM' ? (
+          <TeamPinPanel
+            staffMembers={staffMembers}
+            pinSecurity={pinSecurity}
+            onUpdateSecurity={(patch) => {
+              updatePinSecurity(patch);
+              setToast('Política de seguridad actualizada');
+            }}
+            onAddStaff={(input) => {
+              addStaffMember(input);
+            }}
+            onUpdateStaff={(id, patch) => {
+              updateStaffMember(id, patch);
+            }}
+            onToast={setToast}
+          />
         ) : null}
       </ScrollView>
 

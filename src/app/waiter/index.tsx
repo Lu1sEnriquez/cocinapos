@@ -44,6 +44,11 @@ import type {
   ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
 import type { OrderItemDraft, PrepStatus } from '@/domain/types';
+import {
+  canRolePerformAction,
+  type ProtectedAction,
+} from '@/domain/auth/pinAuth';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { CheckoutModal } from '@/features/pos/CheckoutModal';
 import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
 import { EditOrderItemModal } from '@/features/pos/EditOrderItemModal';
@@ -190,7 +195,11 @@ export default function WaiterScreen() {
     draftOrderName,
     activeSeatNumber,
     activeCourseNumber,
+    staffMembers,
+    activeStaffId,
+    pinSecurity,
     bootstrap,
+    setLockedDeviceMode,
     setActiveSeatNumber,
     setActiveCourseNumber,
     openWaiterTable,
@@ -223,6 +232,12 @@ export default function WaiterScreen() {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [moveTableOpen, setMoveTableOpen] = useState(false);
   const [checkoutOrder, setCheckoutOrder] = useState<PersistedOrderRecord | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<{
+    title: string;
+    subtitle: string;
+    requiredAction: ProtectedAction;
+    onAuthorized: () => void | Promise<void>;
+  } | null>(null);
   const [thermalPreview, setThermalPreview] = useState<{
     order: PersistedOrderRecord;
     kind: ThermalTicketKind;
@@ -250,6 +265,9 @@ export default function WaiterScreen() {
     () => orders.find((o) => o.id === activeOrderId) ?? null,
     [orders, activeOrderId]
   );
+
+  const activeStaff =
+    staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
 
   const openOrders = useMemo(
     () => orders.filter((o) => o.status === 'OPEN'),
@@ -1613,7 +1631,23 @@ export default function WaiterScreen() {
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
         <View style={styles.topLeft}>
           <Pressable
-            onPress={() => router.push('/')}
+            onPress={() => {
+              if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                setPinPrompt({
+                  title: 'Salir de Modo Mesero',
+                  subtitle:
+                    'Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo.',
+                  requiredAction: 'SWITCH_DEVICE_MODE',
+                  onAuthorized: () => {
+                    setLockedDeviceMode(null);
+                    router.push('/');
+                  },
+                });
+                return;
+              }
+              setLockedDeviceMode(null);
+              router.push('/');
+            }}
             style={styles.topActionBtn}
             hitSlop={8}>
             <ArrowLeft size={18} color="#FFFFFF" />
@@ -1651,7 +1685,23 @@ export default function WaiterScreen() {
           ) : null}
 
           <Pressable
-            onPress={() => router.push('/kds')}
+            onPress={() => {
+              if (
+                pinSecurity.pinLockEnabled &&
+                (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
+              ) {
+                setPinPrompt({
+                  title: 'Acceso a Cocina (KDS)',
+                  subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
+                  requiredAction: 'OPEN_MODE_KDS',
+                  onAuthorized: () => {
+                    router.push('/kds');
+                  },
+                });
+                return;
+              }
+              router.push('/kds');
+            }}
             style={styles.topActionBtn}>
             <ChefHat size={15} color="#FFFFFF" />
             {!isPhone ? <Text style={styles.topActionText}>KDS</Text> : null}
@@ -1732,6 +1782,25 @@ export default function WaiterScreen() {
         }}
         onVoidSent={async (reason) => {
           if (!activeOrder || !editingItem) return;
+          if (
+            pinSecurity.pinLockEnabled &&
+            pinSecurity.requirePinForVoidAndRefund &&
+            (!activeStaff || !canRolePerformAction(activeStaff.role, 'VOID_SENT_ITEM'))
+          ) {
+            const targetOrderId = activeOrder.id;
+            const targetItemId = editingItem.id;
+            setPinPrompt({
+              title: 'Autorizar anulación en cocina',
+              subtitle:
+                'Se requiere PIN de Dueño o Gerente para anular un platillo ya enviado.',
+              requiredAction: 'VOID_SENT_ITEM',
+              onAuthorized: async () => {
+                await voidSentItem(targetOrderId, targetItemId, reason);
+                setToast('Platillo anulado y notificado a cocina');
+              },
+            });
+            return;
+          }
           await voidSentItem(activeOrder.id, editingItem.id, reason);
           setToast('Platillo anulado y notificado a cocina');
         }}
@@ -1806,6 +1875,22 @@ export default function WaiterScreen() {
           if (closedAfterReceipt) {
             setHasActiveSelection(false);
             setView('MAP');
+          }
+        }}
+      />
+
+      <PinPadModal
+        visible={Boolean(pinPrompt)}
+        title={pinPrompt?.title ?? 'Autorización'}
+        subtitle={pinPrompt?.subtitle}
+        requiredAction={pinPrompt?.requiredAction}
+        staffMembers={staffMembers}
+        onClose={() => setPinPrompt(null)}
+        onAuthorized={() => {
+          const action = pinPrompt?.onAuthorized;
+          setPinPrompt(null);
+          if (action) {
+            void action();
           }
         }}
       />

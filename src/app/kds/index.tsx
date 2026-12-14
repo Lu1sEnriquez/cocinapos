@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { buildAllDaySummary } from '@/domain/kitchen/kds';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { Availability86Modal } from '@/features/kds/Availability86Modal';
 import { RecallModal } from '@/features/kds/RecallModal';
 import { usePosStore } from '@/store/usePosStore';
@@ -43,7 +44,10 @@ export default function KdsScreen() {
     orders,
     kdsMode,
     posLayoutPrefs,
+    staffMembers,
+    pinSecurity,
     bootstrap,
+    setLockedDeviceMode,
     setKdsMode,
     advanceKitchenItem,
     completeKitchenTicket,
@@ -56,6 +60,7 @@ export default function KdsScreen() {
   const [showAllDay, setShowAllDay] = useState(true);
   const [modal86Open, setModal86Open] = useState(false);
   const [recallOpen, setRecallOpen] = useState(false);
+  const [exitPinOpen, setExitPinOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -146,7 +151,14 @@ export default function KdsScreen() {
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
         <View style={styles.topLeft}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => {
+              if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                setExitPinOpen(true);
+                return;
+              }
+              setLockedDeviceMode(null);
+              router.back();
+            }}
             style={styles.topActionBtn}
             hitSlop={8}>
             <ArrowLeft size={18} color="#FFFFFF" />
@@ -658,6 +670,20 @@ export default function KdsScreen() {
         onClose={() => setRecallOpen(false)}
         onRecallTicket={(orderId) => recallKitchenTicket(orderId, selectedStationId)}
         onRecallItem={recallKitchenItem}
+      />
+
+      <PinPadModal
+        visible={exitPinOpen}
+        title="Salir de Cocina (KDS)"
+        subtitle="Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo."
+        requiredAction="SWITCH_DEVICE_MODE"
+        staffMembers={staffMembers}
+        onClose={() => setExitPinOpen(false)}
+        onAuthorized={() => {
+          setExitPinOpen(false);
+          setLockedDeviceMode(null);
+          router.push('/');
+        }}
       />
     </SafeAreaView>
   );

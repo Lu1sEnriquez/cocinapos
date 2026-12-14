@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 import { getPosRepository } from '@/data';
-import type { PosViewMode } from '@/data/device-config/schemas';
+import type { DeviceMode, PosViewMode } from '@/data/device-config/schemas';
+import {
+  buildDefaultStaffMembers,
+  DEFAULT_PIN_SECURITY_SETTINGS,
+  isValidPinFormat,
+  type PinSecuritySettings,
+  type StaffMember,
+  type StaffRole,
+} from '@/domain/auth/pinAuth';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   PosPageConfig,
@@ -152,6 +160,10 @@ interface PosStoreState {
   activePageId: string;
   lastSyncedAt: string | null;
   customers: SeedCustomer[];
+  staffMembers: StaffMember[];
+  activeStaffId: string | null;
+  pinSecurity: PinSecuritySettings;
+  lockedDeviceMode: DeviceMode | null;
   shifts: ShiftRecord[];
   refunds: RefundRecord[];
   paymentInfoByOrderId: Record<string, ThermalTicketPaymentInfo>;
@@ -168,6 +180,23 @@ interface PosStoreState {
   bootstrap: () => Promise<void>;
   setActiveSeatNumber: (seatNumber: number) => void;
   setActiveCourseNumber: (courseNumber: number) => void;
+  setActiveStaff: (staffId: string | null) => void;
+  setLockedDeviceMode: (mode: DeviceMode | null) => void;
+  updatePinSecurity: (patch: Partial<PinSecuritySettings>) => void;
+  addStaffMember: (input: {
+    name: string;
+    role: StaffRole;
+    pin: string;
+  }) => StaffMember;
+  updateStaffMember: (
+    id: string,
+    patch: {
+      name?: string;
+      role?: StaffRole;
+      pin?: string;
+      isActive?: boolean;
+    }
+  ) => void;
   openWaiterTable: (tableId: string | null) => void;
   setPosViewMode: (mode: PosViewMode) => void;
   setKdsMode: (mode: KdsMode) => void;
@@ -364,6 +393,8 @@ interface StoredUiPrefs {
   posLayoutPrefs?: Partial<PosLayoutPrefs>;
   posPages?: PosPageConfig[];
   customers?: SeedCustomer[];
+  staffMembers?: StaffMember[];
+  pinSecurity?: Partial<PinSecuritySettings>;
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
@@ -518,6 +549,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       posLayoutPrefs,
       posPages,
       customers,
+      staffMembers,
+      pinSecurity,
       shifts,
       refunds,
       paymentInfoByOrderId,
@@ -531,6 +564,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       posLayoutPrefs,
       posPages,
       customers,
+      staffMembers,
+      pinSecurity,
       shifts,
       refunds,
       paymentInfoByOrderId,
@@ -575,6 +610,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     activePageId: 'page-1',
     lastSyncedAt: null,
     customers: [],
+    staffMembers: buildDefaultStaffMembers(),
+    activeStaffId: null,
+    pinSecurity: DEFAULT_PIN_SECURITY_SETTINGS,
+    lockedDeviceMode: null,
     shifts: [],
     refunds: [],
     paymentInfoByOrderId: {},
@@ -720,6 +759,16 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             ? prefs.customers
             : catalog.customers;
 
+        const staffMembers =
+          prefs.staffMembers && prefs.staffMembers.length > 0
+            ? prefs.staffMembers
+            : buildDefaultStaffMembers();
+
+        const pinSecurity: PinSecuritySettings = {
+          ...DEFAULT_PIN_SECURITY_SETTINGS,
+          ...prefs.pinSecurity,
+        };
+
         const storeProfile: StoreProfile = {
           organizationName:
             prefs.storeProfile?.organizationName?.trim() || catalog.organizationName,
@@ -777,6 +826,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           catalog: hydratedCatalog,
           orders,
           customers,
+          staffMembers,
+          pinSecurity,
           shifts: Array.isArray(prefs.shifts) ? prefs.shifts : [],
           refunds: Array.isArray(prefs.refunds) ? prefs.refunds : [],
           paymentInfoByOrderId: prefs.paymentInfoByOrderId ?? {},
@@ -860,17 +911,112 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       persistUiPrefs();
     },
 
+    setActiveStaff: (activeStaffId) => set({ activeStaffId }),
+
+    setLockedDeviceMode: (lockedDeviceMode) => set({ lockedDeviceMode }),
+
+    updatePinSecurity: (patch) => {
+      set((prev) => ({
+        pinSecurity: { ...prev.pinSecurity, ...patch },
+      }));
+      persistUiPrefs();
+    },
+
+    addStaffMember: ({ name, role, pin }) => {
+      const trimmedName = name.trim();
+      const cleanPin = pin.trim();
+      if (!trimmedName) {
+        throw new Error('Escribe el nombre del integrante.');
+      }
+      if (!isValidPinFormat(cleanPin)) {
+        throw new Error('El PIN debe tener entre 4 y 6 dígitos numéricos.');
+      }
+      const existing = get().staffMembers;
+      if (existing.some((m) => m.isActive && m.pin === cleanPin)) {
+        throw new Error('Ese PIN ya está asignado a otro integrante activo.');
+      }
+      const member: StaffMember = {
+        id: createUuid(),
+        name: trimmedName,
+        role,
+        pin: cleanPin,
+        isActive: true,
+        updatedAt: new Date().toISOString(),
+      };
+      set({ staffMembers: [...existing, member] });
+      persistUiPrefs();
+      return member;
+    },
+
+    updateStaffMember: (id, patch) => {
+      const staff = get().staffMembers;
+      const target = staff.find((m) => m.id === id);
+      if (!target) return;
+
+      const nextName = patch.name !== undefined ? patch.name.trim() : target.name;
+      if (!nextName) {
+        throw new Error('El nombre no puede quedar vacío.');
+      }
+      const nextPin = patch.pin !== undefined ? patch.pin.trim() : target.pin;
+      if (!isValidPinFormat(nextPin)) {
+        throw new Error('El PIN debe tener entre 4 y 6 dígitos numéricos.');
+      }
+      const nextRole = patch.role !== undefined ? patch.role : target.role;
+      const nextActive =
+        patch.isActive !== undefined ? patch.isActive : target.isActive;
+
+      if (
+        nextActive &&
+        staff.some((m) => m.id !== id && m.isActive && m.pin === nextPin)
+      ) {
+        throw new Error('Ese PIN ya pertenece a otro integrante activo.');
+      }
+
+      const activeOwnersAfter = staff.filter((m) => {
+        if (m.id === id) {
+          return nextActive && m.role === 'OWNER' && nextRole === 'OWNER';
+        }
+        return m.isActive && m.role === 'OWNER';
+      });
+      if (target.role === 'OWNER' && activeOwnersAfter.length === 0) {
+        throw new Error('Debe permanecer al menos un Dueño / Admin activo.');
+      }
+
+      const nowIso = new Date().toISOString();
+      set({
+        staffMembers: staff.map((m) =>
+          m.id === id
+            ? {
+                ...m,
+                name: nextName,
+                role: nextRole,
+                pin: nextPin,
+                isActive: nextActive,
+                updatedAt: nowIso,
+              }
+            : m
+        ),
+      });
+      persistUiPrefs();
+    },
+
     openShift: (openingCashCents, openedByName) => {
-      const { shifts, catalog } = get();
+      const { shifts, catalog, staffMembers, activeStaffId } = get();
       if (shifts.some((s) => s.status === 'OPEN')) {
         throw new Error('Ya existe un turno abierto.');
       }
+      const activeOperatorName = staffMembers.find(
+        (m) => m.id === activeStaffId
+      )?.name;
       const safeOpening = Math.max(0, Math.round(openingCashCents));
       const newShift: ShiftRecord = {
         id: createUuid(),
         storeId: catalog?.storeId ?? 'store-local',
         openedByName:
-          openedByName?.trim() || catalog?.defaultUserName || 'Caja Principal',
+          openedByName?.trim() ||
+          activeOperatorName ||
+          catalog?.defaultUserName ||
+          'Caja Principal',
         closedByName: null,
         openingCashCents: safeOpening,
         status: 'OPEN',
