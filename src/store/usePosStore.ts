@@ -38,6 +38,10 @@ import {
   type GroupModifierInput,
 } from '@/domain/combos/builder';
 import {
+  buildValidatedComboCatalogEntries,
+  type SaveComboProductInput,
+} from '@/domain/combos/comboCatalog';
+import {
   dispatchKitchenBatch,
   fireCourse,
   transitionPrepStatus,
@@ -60,6 +64,8 @@ import {
   type ShiftRecord,
 } from '@/domain/shifts/shift';
 import type {
+  ComboSlot,
+  ComboSlotOption,
   KdsMode,
   KitchenEvent,
   Modifier,
@@ -298,6 +304,8 @@ interface PosStoreState {
     imageUrl: string | null;
     attachedModifierGroupIds?: string[];
   }) => void;
+  saveComboProduct: (input: SaveComboProductInput) => string;
+  deleteComboProduct: (comboProductId: string) => void;
   updateProductAppearance: (
     productId: string,
     patch: {
@@ -445,6 +453,8 @@ interface StoredUiPrefs {
     modifierGroupId: string;
     sortOrder: number;
   }[];
+  comboSlots?: ComboSlot[];
+  comboSlotOptions?: ComboSlotOption[];
 }
 
 function loadStoredUiPrefs(): StoredUiPrefs {
@@ -592,6 +602,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       modifierGroups: state.catalog.modifierGroups,
       modifiers: state.catalog.modifiers,
       productModifierGroups: state.catalog.productModifierGroups,
+      comboSlots: state.catalog.comboSlots,
+      comboSlotOptions: state.catalog.comboSlotOptions,
       customers: state.customers,
       staffMembers: state.staffMembers,
       pinSecurity: state.pinSecurity,
@@ -652,6 +664,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             modifierGroups: overlay.modifierGroups,
             modifiers: overlay.modifiers,
             productModifierGroups: overlay.productModifierGroups,
+            comboSlots: overlay.comboSlots ?? currentCatalog.comboSlots,
+            comboSlotOptions:
+              overlay.comboSlotOptions ?? currentCatalog.comboSlotOptions,
           },
           storeProfile: overlay.storeProfile,
           kdsMode: overlay.kdsMode,
@@ -720,6 +735,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       modifierGroups: catalog?.modifierGroups,
       modifiers: catalog?.modifiers,
       productModifierGroups: catalog?.productModifierGroups,
+      comboSlots: catalog?.comboSlots,
+      comboSlotOptions: catalog?.comboSlotOptions,
     };
     saveStoredUiPrefs(payload);
     void getPosRepository()
@@ -993,6 +1010,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             prefs.productModifierGroups && prefs.productModifierGroups.length > 0
               ? prefs.productModifierGroups
               : catalog.productModifierGroups,
+          comboSlots:
+            prefs.comboSlots && prefs.comboSlots.length > 0
+              ? prefs.comboSlots
+              : catalog.comboSlots,
+          comboSlotOptions:
+            prefs.comboSlotOptions && prefs.comboSlotOptions.length > 0
+              ? prefs.comboSlotOptions
+              : catalog.comboSlotOptions,
         };
 
         // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
@@ -2713,6 +2738,107 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           variants: [...catalog.variants, newVariant],
           overrides: [...catalog.overrides, newOverride],
           productModifierGroups: [...catalog.productModifierGroups, ...newLinks],
+        },
+        posPages: nextPages,
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    saveComboProduct: (input) => {
+      const catalog = get().catalog;
+      if (!catalog) {
+        throw new Error('Catálogo no disponible.');
+      }
+      const isNew = !input.productId;
+      const updated = buildValidatedComboCatalogEntries({
+        input,
+        catalog,
+        idGenerator: createUuid,
+      });
+
+      let nextPages = get().posPages;
+      if (isNew) {
+        const combosPageIndex = nextPages.findIndex(
+          (p) => p.id === 'page-combos' || p.name.toLowerCase().includes('combo')
+        );
+        const targetIdx = combosPageIndex >= 0 ? combosPageIndex : 0;
+        nextPages = nextPages.map((page, idx) => {
+          if (idx !== targetIdx) return page;
+          const totalSlots = page.columns * page.rows;
+          for (let slot = 0; slot < totalSlots; slot += 1) {
+            if (!page.slots[slot]) {
+              return {
+                ...page,
+                slots: { ...page.slots, [slot]: updated.savedProductId },
+              };
+            }
+          }
+          return page;
+        });
+      }
+
+      set({
+        catalog: {
+          ...catalog,
+          products: updated.products,
+          variants: updated.variants,
+          overrides: updated.overrides,
+          comboSlots: updated.comboSlots,
+          comboSlotOptions: updated.comboSlotOptions,
+        },
+        posPages: nextPages,
+      });
+      broadcastSharedCatalogUpdate();
+      return updated.savedProductId;
+    },
+
+    deleteComboProduct: (comboProductId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const targetMeta = catalog.products.find(
+        (m) => m.product.id === comboProductId && m.product.productType === 'COMBO'
+      );
+      if (!targetMeta) return;
+
+      const removedVariantIds = new Set(
+        catalog.variants
+          .filter((v) => v.productId === comboProductId)
+          .map((v) => v.id)
+      );
+      const removedSlotIds = new Set(
+        catalog.comboSlots
+          .filter((s) => s.comboProductId === comboProductId)
+          .map((s) => s.id)
+      );
+
+      const nextPages = get().posPages.map((page) => {
+        const nextSlots: Record<number, string> = {};
+        for (const [k, pid] of Object.entries(page.slots)) {
+          if (pid !== comboProductId) {
+            nextSlots[Number(k)] = pid;
+          }
+        }
+        return { ...page, slots: nextSlots };
+      });
+
+      set({
+        catalog: {
+          ...catalog,
+          products: catalog.products.filter(
+            (m) => m.product.id !== comboProductId
+          ),
+          variants: catalog.variants.filter(
+            (v) => v.productId !== comboProductId
+          ),
+          overrides: catalog.overrides.filter(
+            (o) => !removedVariantIds.has(o.variantId)
+          ),
+          comboSlots: catalog.comboSlots.filter(
+            (s) => s.comboProductId !== comboProductId
+          ),
+          comboSlotOptions: catalog.comboSlotOptions.filter(
+            (o) => !removedSlotIds.has(o.slotId)
+          ),
         },
         posPages: nextPages,
       });

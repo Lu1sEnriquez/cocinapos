@@ -7,6 +7,8 @@ import type {
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
 import type {
+  ComboSlot,
+  ComboSlotOption,
   KdsMode,
   Modifier,
   ModifierGroup,
@@ -46,6 +48,8 @@ export interface SharedCatalogOverlay {
     modifierGroupId: string;
     sortOrder: number;
   }[];
+  comboSlots?: ComboSlot[];
+  comboSlotOptions?: ComboSlotOption[];
   customers: SeedCustomer[];
   staffMembers: StaffMember[];
   pinSecurity: PinSecuritySettings;

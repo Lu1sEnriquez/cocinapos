@@ -25,13 +25,14 @@ import {
 } from 'react-native';
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ComboCatalogPanel } from '@/features/items/ComboCatalogPanel';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 
-type ItemsTab = 'PRODUCTS' | 'CATEGORIES' | 'MODIFIERS';
+type ItemsTab = 'PRODUCTS' | 'COMBOS' | 'CATEGORIES' | 'MODIFIERS';
 
 const CATEGORY_SWATCHES = [
   '#0F4C5C',
@@ -64,6 +65,8 @@ export default function ItemsCatalogScreen() {
     updateCategory,
     addProduct,
     updateProductAppearance,
+    saveComboProduct,
+    deleteComboProduct,
     addVariant,
     updateVariant,
     deleteVariant,
@@ -231,6 +234,7 @@ export default function ItemsCatalogScreen() {
         {(
           [
             { id: 'PRODUCTS', label: 'Productos', icon: Package },
+            { id: 'COMBOS', label: 'Combos', icon: Layers },
             { id: 'CATEGORIES', label: 'Categorías', icon: Tag },
             { id: 'MODIFIERS', label: 'Modificadores', icon: SlidersHorizontal },
           ] as const
@@ -955,6 +959,16 @@ export default function ItemsCatalogScreen() {
               })}
             </View>
           </View>
+        ) : null}
+
+        {activeTab === 'COMBOS' ? (
+          <ComboCatalogPanel
+            catalog={catalog}
+            tileSwatches={TILE_SWATCHES}
+            onSaveCombo={saveComboProduct}
+            onDeleteCombo={deleteComboProduct}
+            onToast={setToast}
+          />
         ) : null}
 
         {activeTab === 'CATEGORIES' ? (
