@@ -1,5 +1,5 @@
-import { CheckCircle2, Printer, X } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { CheckCircle2, Printer, Users, X } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
   Modal,
@@ -14,6 +14,10 @@ import {
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedPaymentMethod } from '@/data/seed/taqueriaSeed';
 import { calculateCashChange } from '@/domain/pricing/calculator';
+import {
+  buildSeatBreakdown,
+  computeOptionalTipCents,
+} from '@/domain/pricing/seatSplit';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -24,6 +28,7 @@ interface CheckoutModalProps {
   order: PersistedOrderRecord | null;
   paymentMethods: readonly SeedPaymentMethod[];
   enableSounds?: boolean;
+  enableCardTips?: boolean;
   onClose: () => void;
   onOpenTicketPreview?: (
     order: PersistedOrderRecord,
@@ -43,11 +48,13 @@ interface CheckoutModalProps {
 }
 
 const QUICK_CASH_BILLS = [10000, 20000, 50000, 100000];
+type TipSelectionMode = 'NONE' | 'PCT_10' | 'PCT_15' | 'CUSTOM';
 
 interface CheckoutModalContentProps {
   order: PersistedOrderRecord;
   paymentMethods: readonly SeedPaymentMethod[];
   enableSounds: boolean;
+  enableCardTips: boolean;
   onClose: () => void;
   onOpenTicketPreview?: CheckoutModalProps['onOpenTicketPreview'];
   onPay: CheckoutModalProps['onPay'];
@@ -69,6 +76,7 @@ function CheckoutModalContent({
   order,
   paymentMethods,
   enableSounds,
+  enableCardTips,
   onClose,
   onOpenTicketPreview,
   onPay,
@@ -76,14 +84,27 @@ function CheckoutModalContent({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
-  const balanceDueCents = Math.max(0, order.totalCents - order.paidCents);
 
+  const [currentOrder, setCurrentOrder] = useState<PersistedOrderRecord>(order);
+  const balanceDueCents = Math.max(
+    0,
+    currentOrder.totalCents - currentOrder.paidCents
+  );
+
+  const seatBreakdown = useMemo(
+    () => buildSeatBreakdown(currentOrder.items),
+    [currentOrder.items]
+  );
+
+  const [selectedSeat, setSelectedSeat] = useState<'FULL' | number>('FULL');
   const [selectedMethodId, setSelectedMethodId] = useState<string>(
     () => paymentMethods[0]?.id ?? ''
   );
   const [amountInput, setAmountInput] = useState<string>(() =>
     (balanceDueCents / 100).toFixed(2)
   );
+  const [tipMode, setTipMode] = useState<TipSelectionMode>('NONE');
+  const [customTipInput, setCustomTipInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receiptFeedback, setReceiptFeedback] = useState<{
     changeCents: number;
@@ -117,17 +138,49 @@ function CheckoutModalContent({
 
   const activeMethod =
     paymentMethods.find((m) => m.id === selectedMethodId) ?? paymentMethods[0];
+  const isCash = activeMethod?.methodType === 'CASH';
+  const showTipControls = enableCardTips && !isCash;
+
   const parsedPesos = Number.parseFloat(amountInput.replace(',', '.'));
-  const tenderedCents =
+  const baseTenderedCents =
     Number.isFinite(parsedPesos) && parsedPesos >= 0
       ? Math.round(parsedPesos * 100)
       : 0;
 
-  const previewChange = calculateCashChange(balanceDueCents, tenderedCents);
+  const parsedCustomTipPesos = Number.parseFloat(customTipInput.replace(',', '.'));
+  const customTipCents =
+    Number.isFinite(parsedCustomTipPesos) && parsedCustomTipPesos >= 0
+      ? Math.round(parsedCustomTipPesos * 100)
+      : 0;
+
+  const tipBaseCents = Math.min(balanceDueCents, baseTenderedCents);
+  const effectiveTipCents = showTipControls
+    ? tipMode === 'PCT_10'
+      ? computeOptionalTipCents(tipBaseCents, 1000, 0)
+      : tipMode === 'PCT_15'
+        ? computeOptionalTipCents(tipBaseCents, 1500, 0)
+        : tipMode === 'CUSTOM'
+          ? computeOptionalTipCents(tipBaseCents, null, customTipCents)
+          : 0
+    : 0;
+
+  const effectiveTenderedCents = isCash
+    ? baseTenderedCents
+    : baseTenderedCents + effectiveTipCents;
+
+  const previewChange = calculateCashChange(
+    balanceDueCents + effectiveTipCents,
+    effectiveTenderedCents
+  );
+
+  const handleSelectSeat = (seat: 'FULL' | number, cents: number) => {
+    setSelectedSeat(seat);
+    setAmountInput((Math.max(0, cents) / 100).toFixed(2));
+  };
 
   const handleConfirmPayment = async () => {
     if (!activeMethod) return;
-    if (tenderedCents <= 0) {
+    if (baseTenderedCents <= 0) {
       setErrorMsg('Ingresa un monto mayor a $0.00.');
       return;
     }
@@ -135,10 +188,10 @@ function CheckoutModalContent({
     setSubmitting(true);
     try {
       const result = await onPay({
-        orderId: order.id,
+        orderId: currentOrder.id,
         paymentMethodId: activeMethod.id,
-        tenderedCents,
-        tipCents: 0,
+        tenderedCents: effectiveTenderedCents,
+        tipCents: effectiveTipCents,
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
       setReceiptFeedback(result);
@@ -147,6 +200,19 @@ function CheckoutModalContent({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleContinueNextPart = () => {
+    if (!receiptFeedback) return;
+    const nextOrder = receiptFeedback.paidOrder;
+    const nextBalance = Math.max(0, nextOrder.totalCents - nextOrder.paidCents);
+    setCurrentOrder(nextOrder);
+    setReceiptFeedback(null);
+    setSelectedSeat('FULL');
+    setTipMode('NONE');
+    setCustomTipInput('');
+    setAmountInput((nextBalance / 100).toFixed(2));
+    setErrorMsg(null);
   };
 
   return (
@@ -164,7 +230,7 @@ function CheckoutModalContent({
           <Text style={styles.title} numberOfLines={1}>
             {receiptFeedback
               ? 'Pago completado'
-              : `Cobrar · ${getOrderDisplayTitle(order)}`}
+              : `Cobrar · ${getOrderDisplayTitle(currentOrder)}`}
           </Text>
         </View>
       </View>
@@ -189,10 +255,32 @@ function CheckoutModalContent({
 
           <Text style={[styles.paidMeta, { color: colors.inkSecondary }]}>
             {receiptFeedback.paymentInfo.methodName} ·{' '}
-            {formatCurrencyCents(receiptFeedback.paidOrder.totalCents)}
+            {formatCurrencyCents(receiptFeedback.paymentInfo.tenderedCents)}
           </Text>
 
-          {receiptFeedback.changeCents > 0 ? (
+          {!receiptFeedback.closed ? (
+            <View
+              style={[
+                styles.changeBanner,
+                {
+                  backgroundColor: colors.warningSoft,
+                  borderColor: colors.warningBorder,
+                },
+              ]}>
+              <Text style={[styles.changeBannerLabel, { color: colors.warning }]}>
+                Saldo restante en cuenta
+              </Text>
+              <Text style={[styles.changeBig, { color: colors.warning }]}>
+                {formatCurrencyCents(
+                  Math.max(
+                    0,
+                    receiptFeedback.paidOrder.totalCents -
+                      receiptFeedback.paidOrder.paidCents
+                  )
+                )}
+              </Text>
+            </View>
+          ) : receiptFeedback.changeCents > 0 ? (
             <View
               style={[
                 styles.changeBanner,
@@ -215,6 +303,14 @@ function CheckoutModalContent({
           )}
 
           <View style={styles.successActions}>
+            {!receiptFeedback.closed ? (
+              <Pressable
+                onPress={handleContinueNextPart}
+                style={[styles.doneBtn, { backgroundColor: colors.primary }]}>
+                <Text style={styles.doneBtnText}>Cobrar siguiente parte</Text>
+              </Pressable>
+            ) : null}
+
             {onOpenTicketPreview ? (
               <Pressable
                 onPress={() => {
@@ -238,8 +334,23 @@ function CheckoutModalContent({
 
             <Pressable
               onPress={onClose}
-              style={[styles.doneBtn, { backgroundColor: colors.primary }]}>
-              <Text style={styles.doneBtnText}>Nueva venta</Text>
+              style={[
+                receiptFeedback.closed ? styles.doneBtn : styles.printSecondaryBtn,
+                receiptFeedback.closed
+                  ? { backgroundColor: colors.primary }
+                  : {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                    },
+              ]}>
+              <Text
+                style={
+                  receiptFeedback.closed
+                    ? styles.doneBtnText
+                    : [styles.printSecondaryText, { color: colors.inkSecondary }]
+                }>
+                {receiptFeedback.closed ? 'Nueva venta' : 'Cerrar'}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -259,7 +370,7 @@ function CheckoutModalContent({
                   Total cuenta
                 </Text>
                 <Text style={[styles.summaryValue, { color: colors.ink }]}>
-                  {formatCurrencyCents(order.totalCents)}
+                  {formatCurrencyCents(currentOrder.totalCents)}
                 </Text>
               </View>
               <View style={styles.rightAlign}>
@@ -272,6 +383,72 @@ function CheckoutModalContent({
               </View>
             </View>
 
+            {/* Seat quick-split chips (shown ONLY when 2+ seats/plates exist) */}
+            {seatBreakdown.length >= 2 && balanceDueCents > 0 ? (
+              <View style={styles.section}>
+                <View style={styles.sectionTitleRow}>
+                  <Users size={14} color={colors.primary} />
+                  <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+                    Cobrar por plato o cuenta completa
+                  </Text>
+                </View>
+                <View style={styles.rowWrap}>
+                  <Pressable
+                    onPress={() => handleSelectSeat('FULL', balanceDueCents)}
+                    style={[
+                      styles.seatChip,
+                      {
+                        borderColor:
+                          selectedSeat === 'FULL'
+                            ? colors.primary
+                            : colors.borderStrong,
+                        backgroundColor:
+                          selectedSeat === 'FULL'
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.seatChipText,
+                        { color: selectedSeat === 'FULL' ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      Restante completo · {formatCurrencyCents(balanceDueCents)}
+                    </Text>
+                  </Pressable>
+
+                  {seatBreakdown.map((seat) => {
+                    const seatAmount = Math.min(seat.subtotalCents, balanceDueCents);
+                    const active = selectedSeat === seat.seatNumber;
+                    return (
+                      <Pressable
+                        key={seat.seatNumber}
+                        onPress={() => handleSelectSeat(seat.seatNumber, seatAmount)}
+                        style={[
+                          styles.seatChip,
+                          {
+                            borderColor: active
+                              ? colors.primary
+                              : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.seatChipText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {seat.label} · {formatCurrencyCents(seatAmount)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+
             <View style={styles.section}>
               <Text style={[styles.sectionLabel, { color: colors.ink }]}>
                 Método de pago
@@ -282,7 +459,13 @@ function CheckoutModalContent({
                   return (
                     <Pressable
                       key={pm.id}
-                      onPress={() => setSelectedMethodId(pm.id)}
+                      onPress={() => {
+                        setSelectedMethodId(pm.id);
+                        if (pm.methodType === 'CASH') {
+                          setTipMode('NONE');
+                          setCustomTipInput('');
+                        }
+                      }}
                       style={[
                         styles.methodChip,
                         {
@@ -305,13 +488,14 @@ function CheckoutModalContent({
 
             <View style={styles.section}>
               <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                {activeMethod?.methodType === 'CASH'
-                  ? 'Efectivo recibido'
-                  : 'Monto a aplicar'}
+                {isCash ? 'Efectivo recibido' : 'Monto a aplicar'}
               </Text>
               <TextInput
                 value={amountInput}
-                onChangeText={setAmountInput}
+                onChangeText={(txt) => {
+                  setSelectedSeat('FULL');
+                  setAmountInput(txt);
+                }}
                 keyboardType="decimal-pad"
                 style={[
                   styles.amountInput,
@@ -323,7 +507,7 @@ function CheckoutModalContent({
                 ]}
               />
 
-              {activeMethod?.methodType === 'CASH' ? (
+              {isCash ? (
                 <View style={styles.rowWrap}>
                   <Pressable
                     onPress={() => setAmountInput((balanceDueCents / 100).toFixed(2))}
@@ -358,7 +542,74 @@ function CheckoutModalContent({
               ) : null}
             </View>
 
-            {activeMethod?.methodType === 'CASH' ? (
+            {/* Optional quick tip ONLY for non-cash (Card / Transfer), pre-selected to NONE */}
+            {showTipControls ? (
+              <View style={styles.section}>
+                <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+                  Propina opcional (solo {activeMethod?.name})
+                </Text>
+                <View style={styles.rowWrap}>
+                  {(
+                    [
+                      { id: 'NONE', label: 'Sin propina' },
+                      { id: 'PCT_10', label: '+10%' },
+                      { id: 'PCT_15', label: '+15%' },
+                      { id: 'CUSTOM', label: 'Monto' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = tipMode === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => setTipMode(opt.id)}
+                        style={[
+                          styles.quickBill,
+                          {
+                            borderColor: active ? colors.primary : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.quickBillText,
+                            { color: active ? colors.primary : colors.ink },
+                          ]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {tipMode === 'CUSTOM' ? (
+                  <TextInput
+                    value={customTipInput}
+                    onChangeText={setCustomTipInput}
+                    placeholder="Propina ($ MXN)"
+                    placeholderTextColor={colors.inkMuted}
+                    keyboardType="decimal-pad"
+                    style={[
+                      styles.customTipInput,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                ) : null}
+
+                {effectiveTipCents > 0 ? (
+                  <Text style={[styles.tipSummaryHint, { color: colors.success }]}>
+                    Incluye propina de {formatCurrencyCents(effectiveTipCents)}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {isCash ? (
               <View
                 style={[
                   styles.changePreview,
@@ -407,6 +658,7 @@ export function CheckoutModal({
   order,
   paymentMethods,
   enableSounds = true,
+  enableCardTips = true,
   onClose,
   onOpenTicketPreview,
   onPay,
@@ -424,6 +676,7 @@ export function CheckoutModal({
           order={order}
           paymentMethods={paymentMethods}
           enableSounds={enableSounds}
+          enableCardTips={enableCardTips}
           onClose={onClose}
           onOpenTicketPreview={onOpenTicketPreview}
           onPay={onPay}
@@ -511,6 +764,11 @@ const styles = StyleSheet.create({
   section: {
     gap: 8,
   },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   sectionLabel: {
     fontSize: 14,
     fontWeight: '700',
@@ -519,6 +777,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  seatChip: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  seatChipText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   methodChip: {
     paddingVertical: 10,
@@ -545,6 +813,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   quickBillText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  customTipInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  tipSummaryHint: {
     fontSize: 13,
     fontWeight: '700',
   },

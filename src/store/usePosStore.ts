@@ -108,6 +108,7 @@ export interface PosLayoutPrefs {
   showPriceOnGrid: boolean;
   showTableZoneAndCapacity: boolean;
   enableSeatSelection: boolean;
+  enableCardTips: boolean;
   enableSounds: boolean;
   thermalPaperWidth: ThermalPaperWidth;
 }
@@ -123,6 +124,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   showPriceOnGrid: true,
   showTableZoneAndCapacity: false,
   enableSeatSelection: true,
+  enableCardTips: true,
   enableSounds: true,
   thermalPaperWidth: 80,
 };
@@ -2344,9 +2346,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         pendingEvents.push(...dispatched.events);
       }
 
+      const additionalTipCents = Math.max(0, Math.round(tipCents));
+      const cumulativeTipCents = order.tipCents + additionalTipCents;
+
       const totalsBeforePay = calculateOrderTotals({
         items: order.items,
-        tipCents,
+        tipCents: cumulativeTipCents,
         paidCents: order.paidCents,
       });
       const cashResult = calculateCashChange(
@@ -2357,7 +2362,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const closed = newPaidCents >= totalsBeforePay.totalCents;
 
       const updatedOrder: PersistedOrderRecord = {
-        ...recomputeOrderRecord(order, order.items, tipCents, newPaidCents),
+        ...recomputeOrderRecord(order, order.items, cumulativeTipCents, newPaidCents),
         status: closed ? 'PAID' : 'OPEN',
         closedAt: closed ? nowIso : null,
       };
@@ -2376,7 +2381,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           amountCents: cashResult.appliedAmountCents,
           tenderedCents: cashResult.tenderedCents,
           changeCents: cashResult.changeCents,
-          tipCents,
+          tipCents: additionalTipCents,
           createdBy: catalog.defaultUserId,
           createdAt: nowIso,
         },
@@ -2406,7 +2411,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                 amountCents: cashResult.appliedAmountCents,
                 tenderedCents: cashResult.tenderedCents,
                 changeCents: cashResult.changeCents,
-                tipCents,
+                tipCents: additionalTipCents,
                 createdAt: nowIso,
               };
               return { ...s, payments: [entry, ...s.payments] };

@@ -891,6 +891,27 @@ export default function StoreSettingsScreen() {
               <View style={styles.switchRow}>
                 <View style={styles.switchInfo}>
                   <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Propina rápida opcional en Tarjeta o Transferencia
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Efectivo siempre cobra directo en 1 toque; en tarjeta muestra chips
+                    opcionales (+10%, +15%, monto)
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.enableCardTips}
+                  onValueChange={(v) =>
+                    updatePosLayoutPrefs({ enableCardTips: v })
+                  }
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
                     Sonidos de confirmación (cobro, cocina y toques)
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>

@@ -1844,6 +1844,7 @@ export default function WaiterScreen() {
         order={checkoutOrder}
         paymentMethods={catalog.paymentMethods}
         enableSounds={posLayoutPrefs.enableSounds}
+        enableCardTips={posLayoutPrefs.enableCardTips}
         onClose={() => {
           const closedPaid =
             checkoutOrder &&

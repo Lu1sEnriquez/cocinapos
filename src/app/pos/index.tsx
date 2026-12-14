@@ -1969,6 +1969,7 @@ export default function PosScreen() {
         order={checkoutOrder}
         paymentMethods={catalog.paymentMethods}
         enableSounds={posLayoutPrefs.enableSounds}
+        enableCardTips={posLayoutPrefs.enableCardTips}
         onClose={() => setCheckoutOrder(null)}
         onOpenTicketPreview={(paidOrder, paymentInfo) => {
           setCheckoutOrder(null);
