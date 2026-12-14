@@ -2175,6 +2175,7 @@ export default function PosScreen() {
         visible={Boolean(editingItem)}
         item={editingItem}
         childrenItems={editingItemChildren}
+        enableCourses={posLayoutPrefs.enableCourses}
         onClose={() => setEditingItemId(null)}
         onSave={async (patch) => {
           if (!activeOrder || !editingItem) return;

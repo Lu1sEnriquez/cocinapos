@@ -18,6 +18,7 @@ interface EditOrderItemModalProps {
   visible: boolean;
   item: OrderItemDraft | null;
   childrenItems: readonly OrderItemDraft[];
+  enableCourses?: boolean;
   onClose: () => void;
   onSave: (patch: {
     quantity: number;
@@ -33,6 +34,7 @@ interface EditOrderItemModalProps {
 function EditOrderItemContent({
   item,
   childrenItems,
+  enableCourses = false,
   onClose,
   onSave,
   onRemoveDraft,
@@ -154,7 +156,7 @@ function EditOrderItemContent({
             </View>
           </View>
         ) : null}
-        {isDraft ? (
+        {isDraft && (enableCourses || item.courseNumber > 1) ? (
           <View style={styles.section}>
             <Text style={[styles.label, { color: colors.ink }]}>
               Tiempo de cocina
@@ -388,6 +390,7 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
           key={`${props.item.id}:${props.item.quantity}:${props.item.discountCents}:${props.item.seatNumber}`}
           item={props.item}
           childrenItems={props.childrenItems}
+          enableCourses={props.enableCourses}
           onClose={props.onClose}
           onSave={props.onSave}
           onRemoveDraft={props.onRemoveDraft}

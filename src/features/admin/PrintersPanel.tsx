@@ -1,8 +1,19 @@
-import { Check, Plus, Printer, Trash2 } from 'lucide-react-native';
+import { Check, Plus, Printer, Search, Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Switch } from 'react-native-paper';
 import type { PrinterConfig } from '@/data/device-config/schemas';
+import type {
+  DiscoveredLanPrinter,
+  LanDiscoverResult,
+} from '@/data/printing/thermalPrintService';
 import type { SeedStation } from '@/data/seed/taqueriaSeed';
 import { useAppTheme } from '@/ui/useAppTheme';
 
@@ -14,6 +25,7 @@ interface PrintersPanelProps {
   onAddPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   onUpdatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
   onDeletePrinter: (id: string) => void;
+  onDiscoverPrinters?: (port?: number) => Promise<LanDiscoverResult>;
   onTestPrinter: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onToast: (message: string) => void;
 }
@@ -26,6 +38,7 @@ export function PrintersPanel({
   onAddPrinter,
   onUpdatePrinter,
   onDeletePrinter,
+  onDiscoverPrinters,
   onTestPrinter,
   onToast,
 }: PrintersPanelProps) {
@@ -43,6 +56,41 @@ export function PrintersPanel({
   const [opensCashDrawer, setOpensCashDrawer] = useState(false);
   const [selectedStationIds, setSelectedStationIds] = useState<string[]>([]);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [discoveredPrinters, setDiscoveredPrinters] = useState<
+    DiscoveredLanPrinter[]
+  >([]);
+  const [scannedSubnets, setScannedSubnets] = useState<string[]>([]);
+  const [hasScannedOnce, setHasScannedOnce] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+
+  const handleDiscover = async () => {
+    if (!onDiscoverPrinters || scanning) return;
+    setScanning(true);
+    setScanError(null);
+    try {
+      const parsedPort = Number.parseInt(portInput, 10);
+      const targetPort =
+        Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 9100;
+      const res = await onDiscoverPrinters(targetPort);
+      setHasScannedOnce(true);
+      setScannedSubnets(res.scannedSubnets);
+      if (!res.ok) {
+        setDiscoveredPrinters([]);
+        setScanError(res.error ?? 'No se pudo escanear la red.');
+        onToast(res.error ?? 'No se pudo escanear la red.');
+        return;
+      }
+      setDiscoveredPrinters(res.printers);
+      onToast(
+        res.printers.length > 0
+          ? `${res.printers.length} tiquetera(s) encontrada(s) en tu red`
+          : 'Escaneo listo · sin tiqueteras en puerto 9100'
+      );
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const toggleStation = (stationId: string) => {
     setSelectedStationIds((prev) =>
@@ -138,9 +186,122 @@ export function PrintersPanel({
           styles.panel,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
-        <Text style={[styles.panelTitle, { color: colors.ink }]}>
-          Agregar impresora térmica
-        </Text>
+        <View style={styles.discoverHeaderRow}>
+          <Text style={[styles.panelTitle, { color: colors.ink }]}>
+            Agregar impresora térmica
+          </Text>
+          {onDiscoverPrinters && connectionType === 'TCP_LAN' ? (
+            <Pressable
+              disabled={scanning}
+              onPress={() => void handleDiscover()}
+              style={[
+                styles.discoverBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+                scanning && { opacity: 0.7 },
+              ]}>
+              {scanning ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Search size={14} color={colors.primary} />
+              )}
+              <Text style={[styles.discoverBtnText, { color: colors.primary }]}>
+                {scanning ? 'Buscando...' : 'Buscar en red'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {hasScannedOnce || scanError ? (
+          <View
+            style={[
+              styles.discoverResultsBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: scanError ? colors.dangerBorder : colors.border,
+              },
+            ]}>
+            {scanError ? (
+              <Text style={[styles.discoverSubText, { color: colors.danger }]}>
+                {scanError}
+              </Text>
+            ) : discoveredPrinters.length === 0 ? (
+              <Text style={[styles.discoverSubText, { color: colors.inkSecondary }]}>
+                Sin impresoras en puerto {portInput || '9100'}
+                {scannedSubnets.length > 0
+                  ? ` (${scannedSubnets.join(', ')})`
+                  : ''}
+                . Verifica que esté encendida y conectada al mismo router o ingresa su IP manualmente.
+              </Text>
+            ) : (
+              <View style={styles.discoverList}>
+                <Text style={[styles.discoverTitleText, { color: colors.ink }]}>
+                  Detectadas en red ({discoveredPrinters.length})
+                </Text>
+                {discoveredPrinters.map((hit) => {
+                  const alreadyAdded = printers.some(
+                    (p) =>
+                      p.connectionType === 'TCP_LAN' &&
+                      p.address === hit.address &&
+                      p.port === hit.port
+                  );
+                  return (
+                    <View
+                      key={`${hit.address}:${hit.port}`}
+                      style={[
+                        styles.discoverRow,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}>
+                      <View style={styles.discoverInfo}>
+                        <Text style={[styles.discoverIp, { color: colors.ink }]}>
+                          {hit.address}:{hit.port}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.discoverLatency,
+                            { color: colors.inkMuted },
+                          ]}>
+                          Respuesta {hit.latencyMs} ms
+                        </Text>
+                      </View>
+                      {alreadyAdded ? (
+                        <Text
+                          style={[
+                            styles.alreadyTag,
+                            { color: colors.success },
+                          ]}>
+                          Ya agregada
+                        </Text>
+                      ) : (
+                        <Pressable
+                          onPress={() => {
+                            setConnectionType('TCP_LAN');
+                            setAddressInput(hit.address);
+                            setPortInput(String(hit.port));
+                            if (!nameInput.trim()) {
+                              setNameInput(`Tiquetera ${hit.address.split('.').pop()}`);
+                            }
+                            onToast(`IP ${hit.address} cargada en el formulario`);
+                          }}
+                          style={[
+                            styles.useIpBtn,
+                            { backgroundColor: colors.primary },
+                          ]}>
+                          <Text style={styles.useIpBtnText}>Usar IP</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : null}
 
         <TextInput
           value={nameInput}
@@ -477,6 +638,77 @@ const styles = StyleSheet.create({
   },
   panelTitle: {
     fontSize: 16,
+    fontWeight: '800',
+  },
+  discoverHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  discoverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  discoverBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  discoverResultsBox: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+  },
+  discoverTitleText: {
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  discoverSubText: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  discoverList: {
+    gap: 6,
+  },
+  discoverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 8,
+  },
+  discoverInfo: {
+    flex: 1,
+  },
+  discoverIp: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  discoverLatency: {
+    fontSize: 11,
+  },
+  alreadyTag: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  useIpBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 7,
+  },
+  useIpBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '800',
   },
   panelSub: {

@@ -5,10 +5,12 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  History,
   ImagePlus,
   LayoutGrid,
   List,
   Lock,
+  Package,
   Palette,
   Plus,
   Printer,
@@ -25,6 +27,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
@@ -59,6 +62,8 @@ type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM' | 'LAN' | 'PRIN
 
 export default function StoreSettingsScreen() {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isWide = width >= 860;
   const {
     isReady,
     catalog,
@@ -92,6 +97,7 @@ export default function StoreSettingsScreen() {
     addPrinter,
     updatePrinter,
     deletePrinter,
+    discoverLanPrinters,
     testPrinter,
     addStaffMember,
     updateStaffMember,
@@ -101,8 +107,9 @@ export default function StoreSettingsScreen() {
     deleteTable,
   } = usePosStore();
 
-  const [activeTab, setActiveTab] = useState<StoreConfigTab>('STORE');
+  const [selectedSection, setSelectedSection] = useState<StoreConfigTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const activeTab: StoreConfigTab = selectedSection ?? 'STORE';
 
   // Store profile local edits
   const [orgInput, setOrgInput] = useState(storeProfile.organizationName);
@@ -158,74 +165,305 @@ export default function StoreSettingsScreen() {
     }
   };
 
+  const sectionList: {
+    id: StoreConfigTab;
+    title: string;
+    subtitle: string;
+    icon: typeof Store;
+    badge?: string;
+    badgeTone?: 'success' | 'neutral';
+  }[] = [
+    {
+      id: 'STORE',
+      title: 'Tienda y logotipo',
+      subtitle: 'Nombre, sucursal, dirección, teléfono y pie del ticket',
+      icon: Store,
+      badge: storeProfile.logoUrl ? 'Con logo' : undefined,
+      badgeTone: 'success',
+    },
+    {
+      id: 'APPEARANCE',
+      title: 'Apariencia del TPV',
+      subtitle: 'Modo rápido/restaurante, tema, columnas, platos y propinas',
+      icon: Palette,
+      badge:
+        posLayoutPrefs.operationMode === 'BASIC_POS' ? 'Básico' : 'Restaurante',
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'TABLES',
+      title: 'Mesas y Cocina (KDS)',
+      subtitle: 'Modo 1 toque, tiempos T1/T2/T3 y mesas predefinidas',
+      icon: Utensils,
+      badge: `${catalog.tables.length} mesas`,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'TEAM',
+      title: 'Equipo y PIN',
+      subtitle: 'Usuarios, roles y protección por PIN',
+      icon: Lock,
+      badge: pinSecurity.pinLockEnabled ? 'PIN activo' : 'Libre',
+      badgeTone: pinSecurity.pinLockEnabled ? 'success' : 'neutral',
+    },
+    {
+      id: 'LAN',
+      title: 'Red Local (LAN)',
+      subtitle: 'Sincronización en vivo entre caja, mesero y cocina',
+      icon: RefreshCw,
+      badge: lanConnectionState === 'CONNECTED' ? 'Conectada' : 'Local',
+      badgeTone: lanConnectionState === 'CONNECTED' ? 'success' : 'neutral',
+    },
+    {
+      id: 'PRINTERS',
+      title: 'Impresoras térmicas',
+      subtitle: 'Buscador por IP (:9100), estaciones y cajón de dinero',
+      icon: Printer,
+      badge: printers.length > 0 ? `${printers.length} config.` : undefined,
+      badgeTone: 'neutral',
+    },
+  ];
+
+  const activeSectionMeta =
+    sectionList.find((s) => s.id === activeTab) ?? sectionList[0];
+  const showingMobileMenu = !isWide && selectedSection === null;
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
-        <Pressable onPress={handleGoBack} style={styles.backBtn} hitSlop={8}>
-          <ArrowLeft size={19} color="#FFFFFF" />
-          <Text style={styles.backText}>Ventas</Text>
+        <Pressable
+          onPress={() => {
+            if (!isWide && selectedSection !== null) {
+              setSelectedSection(null);
+              return;
+            }
+            handleGoBack();
+          }}
+          style={styles.backBtn}
+          hitSlop={8}>
+          <ArrowLeft size={18} color="#FFFFFF" />
+          <Text style={styles.backText}>
+            {!isWide && selectedSection !== null ? 'Configuración' : 'Ventas'}
+          </Text>
         </Pressable>
-        <Text style={styles.topTitle}>Configuración de tienda</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Pressable
-            onPress={() => router.push('/reports' as Href)}
-            style={styles.backBtn}
-            hitSlop={8}>
-            <Text style={styles.backText}>Reportes</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push('/items')}
-            style={styles.backBtn}
-            hitSlop={8}>
-            <Text style={styles.backText}>Artículos</Text>
-          </Pressable>
-        </View>
+
+        <Text style={styles.topTitle} numberOfLines={1}>
+          {showingMobileMenu
+            ? 'Configuración'
+            : isWide
+              ? 'Configuración de tienda'
+              : activeSectionMeta.title}
+        </Text>
+
+        {!showingMobileMenu ? (
+          <View style={styles.savedStatusChip}>
+            <Check size={13} color="#4ADE80" />
+            <Text style={styles.savedStatusText}>Auto</Text>
+          </View>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
       </View>
 
-      {/* Equal-width non-truncating tabs */}
-      <View
-        style={[
-          styles.tabBar,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
-        ]}>
-        {(
-          [
-            { id: 'STORE', label: 'Tienda', icon: Store },
-            { id: 'APPEARANCE', label: 'Apariencia POS', icon: Palette },
-            { id: 'TABLES', label: 'Mesas y KDS', icon: Utensils },
-            { id: 'TEAM', label: 'Equipo y PIN', icon: Lock },
-            { id: 'LAN', label: 'Red Local', icon: RefreshCw },
-            { id: 'PRINTERS', label: 'Impresoras', icon: Printer },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
+      {showingMobileMenu ? (
+        <ScrollView contentContainerStyle={styles.menuHubContent}>
+          <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
+            CONFIGURACIÓN DE TIENDA
+          </Text>
+
+          <View
+            style={[
+              styles.menuCardGroup,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            {sectionList.map((sec, idx) => {
+              const Icon = sec.icon;
+              return (
+                <Pressable
+                  key={sec.id}
+                  onPress={() => setSelectedSection(sec.id)}
+                  style={({ pressed }) => [
+                    styles.menuHubRow,
+                    idx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: colors.border,
+                    },
+                    pressed && { backgroundColor: colors.surfaceSubtle },
+                  ]}>
+                  <View
+                    style={[
+                      styles.menuIconWrap,
+                      { backgroundColor: colors.primarySoft },
+                    ]}>
+                    <Icon size={19} color={colors.primary} />
+                  </View>
+                  <View style={styles.menuRowTextCol}>
+                    <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+                      {sec.title}
+                    </Text>
+                    <Text
+                      style={[styles.menuRowSub, { color: colors.inkSecondary }]}
+                      numberOfLines={2}>
+                      {sec.subtitle}
+                    </Text>
+                  </View>
+                  {sec.badge ? (
+                    <View
+                      style={[
+                        styles.menuBadge,
+                        {
+                          backgroundColor:
+                            sec.badgeTone === 'success'
+                              ? colors.successSoft
+                              : colors.surfaceMuted,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.menuBadgeText,
+                          {
+                            color:
+                              sec.badgeTone === 'success'
+                                ? colors.success
+                                : colors.inkSecondary,
+                          },
+                        ]}>
+                        {sec.badge}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
+            ACCESOS DIRECTOS
+          </Text>
+
+          <View
+            style={[
+              styles.menuCardGroup,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
             <Pressable
-              key={tab.id}
-              onPress={() => setActiveTab(tab.id)}
-              style={[
-                styles.tabBtn,
-                active && { borderBottomColor: colors.primary },
+              onPress={() => router.push('/items')}
+              style={({ pressed }) => [
+                styles.menuHubRow,
+                pressed && { backgroundColor: colors.surfaceSubtle },
               ]}>
-              <Icon
-                size={15}
-                color={active ? colors.primary : colors.inkSecondary}
-              />
-              <Text
+              <View
                 style={[
-                  styles.tabText,
-                  { color: active ? colors.primary : colors.inkSecondary },
-                ]}
-                numberOfLines={1}>
-                {tab.label}
-              </Text>
+                  styles.menuIconWrap,
+                  { backgroundColor: colors.primarySoft },
+                ]}>
+                <Package size={19} color={colors.primary} />
+              </View>
+              <View style={styles.menuRowTextCol}>
+                <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+                  Artículos y combos
+                </Text>
+                <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]}>
+                  Productos, precios, categorías, modificadores y combos
+                </Text>
+              </View>
             </Pressable>
-          );
-        })}
-      </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+            <Pressable
+              onPress={() => router.push('/reports' as Href)}
+              style={({ pressed }) => [
+                styles.menuHubRow,
+                {
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: colors.border,
+                },
+                pressed && { backgroundColor: colors.surfaceSubtle },
+              ]}>
+              <View
+                style={[
+                  styles.menuIconWrap,
+                  { backgroundColor: colors.primarySoft },
+                ]}>
+                <History size={19} color={colors.primary} />
+              </View>
+              <View style={styles.menuRowTextCol}>
+                <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+                  Reportes de ventas
+                </Text>
+                <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]}>
+                  Ventas diarias, métodos de pago y productos más vendidos
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        </ScrollView>
+      ) : (
+        <View style={styles.adminBodyRow}>
+          {isWide ? (
+            <ScrollView
+              style={[
+                styles.desktopRail,
+                {
+                  backgroundColor: colors.surface,
+                  borderRightColor: colors.border,
+                },
+              ]}
+              contentContainerStyle={styles.desktopRailContent}>
+              <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
+                SECCIONES
+              </Text>
+              {sectionList.map((sec) => {
+                const Icon = sec.icon;
+                const active = activeTab === sec.id;
+                return (
+                  <Pressable
+                    key={sec.id}
+                    onPress={() => setSelectedSection(sec.id)}
+                    style={[
+                      styles.railItem,
+                      active && { backgroundColor: colors.primarySoft },
+                    ]}>
+                    <Icon
+                      size={17}
+                      color={active ? colors.primary : colors.inkSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.railItemText,
+                        { color: active ? colors.primary : colors.ink },
+                      ]}
+                      numberOfLines={1}>
+                      {sec.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+
+              <View
+                style={[styles.railDivider, { backgroundColor: colors.border }]}
+              />
+
+              <Pressable
+                onPress={() => router.push('/items')}
+                style={styles.railItem}>
+                <Package size={17} color={colors.inkSecondary} />
+                <Text style={[styles.railItemText, { color: colors.ink }]}>
+                  Artículos y combos
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push('/reports' as Href)}
+                style={styles.railItem}>
+                <History size={17} color={colors.inkSecondary} />
+                <Text style={[styles.railItemText, { color: colors.ink }]}>
+                  Reportes de ventas
+                </Text>
+              </Pressable>
+            </ScrollView>
+          ) : null}
+
+          <ScrollView style={styles.detailScroll} contentContainerStyle={styles.content}>
         {activeTab === 'STORE' ? (
           <View style={styles.sectionStack}>
             <View
@@ -1408,11 +1646,14 @@ export default function StoreSettingsScreen() {
             onAddPrinter={addPrinter}
             onUpdatePrinter={updatePrinter}
             onDeletePrinter={deletePrinter}
+            onDiscoverPrinters={discoverLanPrinters}
             onTestPrinter={testPrinter}
             onToast={setToast}
           />
         ) : null}
-      </ScrollView>
+          </ScrollView>
+        </View>
+      )}
 
       {toast ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
@@ -1458,8 +1699,114 @@ const styles = StyleSheet.create({
   },
   topTitle: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
+    flex: 1,
+    textAlign: 'center',
+  },
+  headerSpacer: {
+    width: 60,
+  },
+  savedStatusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  savedStatusText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  menuHubContent: {
+    padding: 16,
+    gap: 12,
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  menuGroupLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    paddingHorizontal: 6,
+    marginTop: 4,
+  },
+  menuCardGroup: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  menuHubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  menuIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuRowTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  menuRowTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  menuRowSub: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  menuBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  menuBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  adminBodyRow: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  desktopRail: {
+    width: 248,
+    borderRightWidth: 1,
+  },
+  desktopRailContent: {
+    padding: 12,
+    gap: 4,
+  },
+  railItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  railItemText: {
+    fontSize: 14,
+    fontWeight: '700',
+    flex: 1,
+  },
+  railDivider: {
+    height: 1,
+    marginVertical: 10,
+    marginHorizontal: 6,
+  },
+  detailScroll: {
+    flex: 1,
   },
   tabBar: {
     flexDirection: 'row',

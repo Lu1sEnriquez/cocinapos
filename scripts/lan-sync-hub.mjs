@@ -156,6 +156,91 @@ function getLanUrls() {
   return urls;
 }
 
+function getPrivateLanPrefixes() {
+  const prefixes = new Set();
+  const interfaces = os.networkInterfaces();
+  for (const ifaceList of Object.values(interfaces)) {
+    if (!ifaceList) continue;
+    for (const info of ifaceList) {
+      if (info.family !== 'IPv4' || info.internal) continue;
+      const parts = info.address.split('.');
+      if (parts.length !== 4) continue;
+      const first = Number(parts[0]);
+      const second = Number(parts[1]);
+      // Prioritize standard home/office LAN ranges (192.168.x.x and 10.x.x.x)
+      if (first === 192 && second === 168) {
+        prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+      } else if (first === 10) {
+        prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+      }
+    }
+  }
+  return [...prefixes].slice(0, 3);
+}
+
+function probeTcpPrinter(host, port, timeoutMs = 260) {
+  return new Promise((resolve) => {
+    const startMs = Date.now();
+    let settled = false;
+    const sock = net.createConnection({ host, port });
+    sock.setTimeout(timeoutMs);
+
+    const done = (found) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve(
+        found
+          ? { address: host, port, latencyMs: Math.max(1, Date.now() - startMs) }
+          : null
+      );
+    };
+
+    sock.once('connect', () => done(true));
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+  });
+}
+
+async function discoverLanPrinters(port = 9100) {
+  const prefixes = getPrivateLanPrefixes();
+  const hosts = [];
+  for (const prefix of prefixes) {
+    for (let octet = 1; octet <= 254; octet += 1) {
+      hosts.push(`${prefix}.${octet}`);
+    }
+  }
+
+  const found = [];
+  const concurrency = 48;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < hosts.length) {
+      const idx = cursor;
+      cursor += 1;
+      const hit = await probeTcpPrinter(hosts[idx], port, 260);
+      if (hit) {
+        found.push(hit);
+      }
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, Math.max(1, hosts.length)) },
+    () => worker()
+  );
+  await Promise.all(workers);
+
+  found.sort((a, b) => a.address.localeCompare(b.address, undefined, { numeric: true }));
+  return {
+    ok: true,
+    port,
+    scannedSubnets: prefixes.map((p) => `${p}.0/24`),
+    printers: found,
+  };
+}
+
 function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -214,6 +299,27 @@ const server = http.createServer((req, res) => {
         sendJson(res, 400, { ok: false, error: 'Invalid JSON payload' });
       }
     });
+    return;
+  }
+
+  if (req.method === 'GET' && reqUrl === '/print/discover') {
+    const queryStr = (req.url || '').split('?')[1] || '';
+    const params = new URLSearchParams(queryStr);
+    const portParam = Number(params.get('port') || 9100);
+    const port =
+      Number.isInteger(portParam) && portParam >= 1 && portParam <= 65535
+        ? portParam
+        : 9100;
+    void discoverLanPrinters(port)
+      .then((result) => sendJson(res, 200, result))
+      .catch((err) =>
+        sendJson(res, 500, {
+          ok: false,
+          printers: [],
+          scannedSubnets: [],
+          error: err instanceof Error ? err.message : 'Error al escanear la red local.',
+        })
+      );
     return;
   }
 

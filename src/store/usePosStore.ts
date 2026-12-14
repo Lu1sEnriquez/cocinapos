@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import { getPosRepository } from '@/data';
-import { printViaLanHub } from '@/data/printing/thermalPrintService';
+import {
+  discoverLanPrintersViaHub,
+  printViaLanHub,
+  type LanDiscoverResult,
+} from '@/data/printing/thermalPrintService';
 import { lanSyncClient } from '@/data/sync/lanSyncClient';
 import type {
   DeviceMode,
@@ -234,6 +238,7 @@ interface PosStoreState {
   addPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   updatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
   deletePrinter: (id: string) => void;
+  discoverLanPrinters: (port?: number) => Promise<LanDiscoverResult>;
   testPrinter: (printerId: string) => Promise<{ ok: boolean; error?: string }>;
   printOrderTicketLan: (params: {
     order: PersistedOrderRecord;
@@ -1284,6 +1289,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         printers: prev.printers.filter((p) => p.id !== id),
       }));
       broadcastSharedCatalogUpdate();
+    },
+
+    discoverLanPrinters: async (port = 9100) => {
+      const { lanConfig } = get();
+      return discoverLanPrintersViaHub(lanConfig.hubUrl, port);
     },
 
     testPrinter: async (printerId) => {
