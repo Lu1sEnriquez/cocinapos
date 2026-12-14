@@ -20,6 +20,7 @@ import {
 } from '@/domain/combos/builder';
 import {
   dispatchKitchenBatch,
+  fireCourse,
   transitionPrepStatus,
 } from '@/domain/kitchen/kds';
 import {
@@ -114,6 +115,7 @@ interface AddSingleItemParams {
   modifierInputs?: readonly GroupModifierInput[];
   notes?: string | null;
   seatNumber?: number;
+  courseNumber?: number;
 }
 
 interface AddComboItemParams {
@@ -123,6 +125,7 @@ interface AddComboItemParams {
   quantity?: number;
   notes?: string | null;
   seatNumber?: number;
+  courseNumber?: number;
 }
 
 interface PayOrderParams {
@@ -159,9 +162,13 @@ interface PosStoreState {
   draftOrderName: string;
   draftNotes: string;
   activeSeatNumber: number;
+  activeCourseNumber: number;
+  draftSource: 'POS' | 'WAITER';
 
   bootstrap: () => Promise<void>;
   setActiveSeatNumber: (seatNumber: number) => void;
+  setActiveCourseNumber: (courseNumber: number) => void;
+  openWaiterTable: (tableId: string | null) => void;
   setPosViewMode: (mode: PosViewMode) => void;
   setKdsMode: (mode: KdsMode) => void;
   setBrandTheme: (brandThemeId: BrandThemeId) => void;
@@ -226,6 +233,7 @@ interface PosStoreState {
       notes?: string | null;
       discountCents?: number;
       seatNumber?: number;
+      courseNumber?: number;
     }
   ) => Promise<void>;
   removeDraftItem: (itemId: string) => Promise<void>;
@@ -315,6 +323,13 @@ interface PosStoreState {
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
   sendActiveOrderToKitchen: () => Promise<void>;
+  sendWaiterRoundToKitchen: (orderId: string) => Promise<{
+    batchNumber: number;
+    firedCount: number;
+    heldCount: number;
+  }>;
+  fireOrderCourse: (orderId: string, courseNumber: number) => Promise<number>;
+  markItemServed: (orderId: string, itemId: string) => Promise<void>;
   payOrder: (params: PayOrderParams) => Promise<{
     changeCents: number;
     closed: boolean;
@@ -451,7 +466,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       deviceId: catalog.deviceId,
       businessDate,
       displayNumber,
-      source: 'POS',
+      source: state.draftSource,
       approvalStatus: 'APPROVED',
       status: 'OPEN',
       diningOptionId: defaultDiningId,
@@ -570,9 +585,74 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     draftOrderName: '',
     draftNotes: '',
     activeSeatNumber: 1,
+    activeCourseNumber: 1,
+    draftSource: 'POS',
 
     setActiveSeatNumber: (activeSeatNumber) =>
       set({ activeSeatNumber: Math.max(0, Math.min(12, Math.trunc(activeSeatNumber))) }),
+
+    setActiveCourseNumber: (courseNumber) =>
+      set({ activeCourseNumber: Math.max(1, Math.min(3, Math.trunc(courseNumber))) }),
+
+    openWaiterTable: (tableId) => {
+      const { catalog, orders } = get();
+      if (!catalog) return;
+
+      if (tableId === null) {
+        const takeoutDining =
+          catalog.diningOptions.find((d) => d.code === 'TAKEOUT')?.id ??
+          catalog.diningOptions[0]?.id ??
+          null;
+        set({
+          activeOrderId: null,
+          draftTableId: null,
+          draftDiningOptionId: takeoutDining,
+          draftCustomerId: null,
+          draftOrderName: '',
+          draftNotes: '',
+          activeSeatNumber: 1,
+          activeCourseNumber: 1,
+          draftSource: 'WAITER',
+        });
+        return;
+      }
+
+      const existingTableOrder = orders.find(
+        (o) => o.status === 'OPEN' && o.tableId === tableId
+      );
+      if (existingTableOrder) {
+        set({
+          activeOrderId: existingTableOrder.id,
+          draftDiningOptionId: existingTableOrder.diningOptionId,
+          draftTableId: existingTableOrder.tableId,
+          draftCustomerId: existingTableOrder.customerId ?? null,
+          draftOrderName: existingTableOrder.orderName ?? '',
+          draftNotes: existingTableOrder.notes ?? '',
+          activeSeatNumber: 1,
+          activeCourseNumber: 1,
+          draftSource: 'WAITER',
+        });
+        return;
+      }
+
+      const tableName =
+        catalog.tables.find((t) => t.id === tableId)?.name ?? 'Mesa';
+      const dineInOption =
+        catalog.diningOptions.find((d) => d.code === 'DINE_IN')?.id ??
+        catalog.diningOptions[0]?.id ??
+        null;
+      set({
+        activeOrderId: null,
+        draftTableId: tableId,
+        draftDiningOptionId: dineInOption,
+        draftCustomerId: null,
+        draftOrderName: tableName,
+        draftNotes: '',
+        activeSeatNumber: 1,
+        activeCourseNumber: 1,
+        draftSource: 'WAITER',
+      });
+    },
 
     bootstrap: async () => {
       if (get().isReady || get().isLoading) {
@@ -1167,6 +1247,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           draftOrderName: '',
           draftNotes: '',
           activeSeatNumber: 1,
+          activeCourseNumber: 1,
         });
       } else {
         set({
@@ -1194,6 +1275,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         draftOrderName: '',
         draftNotes: '',
         activeSeatNumber: 1,
+        activeCourseNumber: 1,
+        draftSource: 'POS',
       });
     },
 
@@ -1208,6 +1291,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         draftOrderName: order.orderName ?? '',
         draftNotes: order.notes ?? '',
         activeSeatNumber: 1,
+        activeCourseNumber: 1,
       });
     },
 
@@ -1240,6 +1324,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           draftCustomerId: null,
           draftOrderName: '',
           draftNotes: '',
+          activeCourseNumber: 1,
         });
         return;
       }
@@ -1255,6 +1340,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           draftCustomerId: existingTableOrder.customerId ?? null,
           draftOrderName: existingTableOrder.orderName ?? '',
           draftNotes: existingTableOrder.notes ?? '',
+          activeCourseNumber: 1,
         });
         return;
       }
@@ -1272,6 +1358,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         draftCustomerId: null,
         draftOrderName: tableName,
         draftNotes: '',
+        activeCourseNumber: 1,
       });
     },
 
@@ -1398,10 +1485,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       modifierInputs = [],
       notes = null,
       seatNumber,
+      courseNumber,
     }) => {
       const catalog = get().catalog;
       if (!catalog) throw new Error('Catálogo no disponible.');
       const effectiveSeat = seatNumber ?? get().activeSeatNumber;
+      const effectiveCourse = Math.max(
+        1,
+        Math.min(3, Math.trunc(courseNumber ?? get().activeCourseNumber))
+      );
 
       const productMeta = catalog.products.find((p) => p.product.id === productId);
       const variant = catalog.variants.find((v) => v.id === variantId);
@@ -1460,7 +1552,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         productNameSnapshot: productMeta.product.name,
         variantNameSnapshot: variantLabel || null,
         seatNumber: effectiveSeat,
-        courseNumber: 1,
+        courseNumber: effectiveCourse,
         quantity,
         unitPriceCents: resolved.priceCents,
         allocatedPriceCents: resolved.priceCents * quantity,
@@ -1493,10 +1585,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       quantity = 1,
       notes = null,
       seatNumber,
+      courseNumber,
     }) => {
       const catalog = get().catalog;
       if (!catalog) throw new Error('Catálogo no disponible.');
       const effectiveSeat = seatNumber ?? get().activeSeatNumber;
+      const effectiveCourse = Math.max(
+        1,
+        Math.min(3, Math.trunc(courseNumber ?? get().activeCourseNumber))
+      );
       const repeatCount = Math.max(1, Math.min(20, Math.trunc(quantity)));
 
       const comboMeta = catalog.products.find((p) => p.product.id === comboProductId);
@@ -1538,7 +1635,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           idGenerator: createUuid,
         });
         for (const it of built.allItems) {
-          allAdded.push({ ...it, seatNumber: effectiveSeat });
+          allAdded.push({
+            ...it,
+            seatNumber: effectiveSeat,
+            courseNumber: effectiveCourse,
+          });
         }
       }
 
@@ -1558,11 +1659,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       const isComboParent = order.items.some((i) => i.parentItemId === itemId);
       const nextItems = order.items.map((item) => {
-        if (item.parentItemId === itemId && patch.seatNumber !== undefined) {
-          return {
-            ...item,
-            seatNumber: Math.max(0, Math.min(12, Math.trunc(patch.seatNumber))),
-          };
+        if (item.parentItemId === itemId) {
+          const updatedChild: OrderItemDraft = { ...item };
+          if (patch.seatNumber !== undefined) {
+            updatedChild.seatNumber = Math.max(
+              0,
+              Math.min(12, Math.trunc(patch.seatNumber))
+            );
+          }
+          if (patch.courseNumber !== undefined && target.prepStatus === 'DRAFT') {
+            updatedChild.courseNumber = Math.max(
+              1,
+              Math.min(3, Math.trunc(patch.courseNumber))
+            );
+          }
+          return updatedChild;
         }
         if (item.id !== itemId) return item;
 
@@ -1579,6 +1690,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           patch.seatNumber !== undefined
             ? Math.max(0, Math.min(12, Math.trunc(patch.seatNumber)))
             : item.seatNumber;
+        const nextCourse =
+          patch.courseNumber !== undefined && item.prepStatus === 'DRAFT'
+            ? Math.max(1, Math.min(3, Math.trunc(patch.courseNumber)))
+            : item.courseNumber;
 
         const updatedModifiers = item.modifiers.map((m) => ({
           ...m,
@@ -1599,6 +1714,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...item,
           quantity: nextQty,
           seatNumber: nextSeat,
+          courseNumber: nextCourse,
           notes: nextNotes,
           discountCents: nextDiscount,
           totalCents,
@@ -1719,6 +1835,119 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       await persistUpdatedOrder(updatedOrder, dispatched.events);
     },
 
+    sendWaiterRoundToKitchen: async (orderId) => {
+      const { catalog, kdsMode, orders } = get();
+      if (!catalog) {
+        throw new Error('Catálogo no disponible.');
+      }
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) {
+        throw new Error('Comanda no encontrada.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const dispatched = dispatchKitchenBatch({
+        storeId: catalog.storeId,
+        orderId: order.id,
+        items: order.items,
+        existingBatches: order.batches,
+        kdsMode,
+        actorUserId: catalog.defaultUserId,
+        activeCourseNumber: 1,
+        nowIso,
+        idGenerator: createUuid,
+      });
+
+      const tableName = order.tableId
+        ? (catalog.tables.find((t) => t.id === order.tableId)?.name ?? null)
+        : null;
+      const ensuredOrderName =
+        order.orderName && order.orderName.trim().length > 0
+          ? order.orderName
+          : (tableName ?? `Pedido ${order.displayNumber}`);
+
+      const updatedOrder: PersistedOrderRecord = {
+        ...recomputeOrderRecord(order, dispatched.updatedItems),
+        orderName: ensuredOrderName,
+        batches: [...order.batches, dispatched.batch],
+      };
+
+      await persistUpdatedOrder(updatedOrder, dispatched.events);
+
+      const comboParentIds = new Set(
+        dispatched.updatedItems
+          .map((i) => i.parentItemId)
+          .filter((id): id is string => Boolean(id))
+      );
+      const firedCount = dispatched.events.filter((e) => e.eventType === 'FIRED').length;
+      const heldCount = dispatched.updatedItems.filter(
+        (i) =>
+          i.kitchenBatchId === dispatched.batch.id &&
+          !comboParentIds.has(i.id) &&
+          i.prepStatus === 'HOLD'
+      ).length;
+
+      return {
+        batchNumber: dispatched.batch.batchNumber,
+        firedCount,
+        heldCount,
+      };
+    },
+
+    fireOrderCourse: async (orderId, courseNumber) => {
+      const { catalog, kdsMode, orders } = get();
+      if (!catalog) {
+        throw new Error('Catálogo no disponible.');
+      }
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) {
+        throw new Error('Comanda no encontrada.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const result = fireCourse({
+        storeId: catalog.storeId,
+        orderId: order.id,
+        items: order.items,
+        courseNumber,
+        kdsMode,
+        actorUserId: catalog.defaultUserId,
+        nowIso,
+        idGenerator: createUuid,
+      });
+
+      const updatedOrder = recomputeOrderRecord(order, result.updatedItems);
+      await persistUpdatedOrder(updatedOrder, result.events);
+      return result.events.length;
+    },
+
+    markItemServed: async (orderId, itemId) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const nowIso = new Date().toISOString();
+      const events: KitchenEvent[] = [];
+      const updatedItems = order.items.map((item) => {
+        if (item.id !== itemId && item.parentItemId !== itemId) return item;
+        if (item.prepStatus !== 'READY') return item;
+        const { updatedItem, event } = transitionPrepStatus({
+          storeId: catalog.storeId,
+          item,
+          nextStatus: 'SERVED',
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        events.push(event);
+        return updatedItem;
+      });
+
+      if (events.length === 0) return;
+      const updatedOrder = recomputeOrderRecord(order, updatedItems);
+      await persistUpdatedOrder(updatedOrder, events);
+    },
+
     payOrder: async ({ orderId, paymentMethodId, tenderedCents, tipCents = 0 }) => {
       const { catalog, kdsMode, orders } = get();
       if (!catalog) throw new Error('Catálogo no disponible.');
@@ -1830,6 +2059,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           draftOrderName: shouldReset ? '' : prev.draftOrderName,
           draftNotes: shouldReset ? '' : prev.draftNotes,
           activeSeatNumber: shouldReset ? 1 : prev.activeSeatNumber,
+          activeCourseNumber: shouldReset ? 1 : prev.activeCourseNumber,
         };
       });
       persistUiPrefs();

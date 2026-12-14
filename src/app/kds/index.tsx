@@ -415,6 +415,24 @@ export default function KdsScreen() {
                                       : `Plato ${item.seatNumber}`}
                                   </Text>
                                 ) : null}
+                                {item.courseNumber > 1 ? (
+                                  <Text
+                                    style={[
+                                      styles.kdsSeatPill,
+                                      {
+                                        backgroundColor:
+                                          item.prepStatus === 'HOLD'
+                                            ? colors.warningSoft
+                                            : colors.surfaceMuted,
+                                        color:
+                                          item.prepStatus === 'HOLD'
+                                            ? colors.warning
+                                            : colors.inkSecondary,
+                                      },
+                                    ]}>
+                                    Tiempo {item.courseNumber}
+                                  </Text>
+                                ) : null}
                               </View>
 
                               <Text

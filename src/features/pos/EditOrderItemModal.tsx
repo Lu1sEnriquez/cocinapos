@@ -24,6 +24,7 @@ interface EditOrderItemModalProps {
     notes: string | null;
     discountCents: number;
     seatNumber: number;
+    courseNumber?: number;
   }) => Promise<void>;
   onRemoveDraft: () => Promise<void>;
   onVoidSent: (reason: string) => Promise<void>;
@@ -47,6 +48,7 @@ function EditOrderItemContent({
 
   const [quantity, setQuantity] = useState(item.quantity);
   const [seatNumber, setSeatNumber] = useState(item.seatNumber);
+  const [courseNumber, setCourseNumber] = useState(item.courseNumber ?? 1);
   const [notes, setNotes] = useState(item.notes ?? '');
   const [discountPesos, setDiscountPesos] = useState(
     item.discountCents > 0 ? (item.discountCents / 100).toFixed(2) : ''
@@ -71,6 +73,7 @@ function EditOrderItemContent({
         notes: notes.trim() || null,
         discountCents,
         seatNumber,
+        courseNumber,
       });
       onClose();
     } catch (err) {
@@ -144,6 +147,44 @@ function EditOrderItemContent({
                         { color: active ? '#FFFFFF' : colors.ink },
                       ]}>
                       {seat === 0 ? 'Centro' : `P${seat}`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        {isDraft ? (
+          <View style={styles.section}>
+            <Text style={[styles.label, { color: colors.ink }]}>
+              Tiempo de cocina
+            </Text>
+            <View style={styles.seatRow}>
+              {(
+                [
+                  { id: 1, label: 'T1 · Inmediato' },
+                  { id: 2, label: 'T2 · 2º Tiempo' },
+                  { id: 3, label: 'T3 · 3er Tiempo' },
+                ] as const
+              ).map((course) => {
+                const active = courseNumber === course.id;
+                return (
+                  <Pressable
+                    key={course.id}
+                    onPress={() => setCourseNumber(course.id)}
+                    style={[
+                      styles.seatChip,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.seatChipText,
+                        { color: active ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      {course.label}
                     </Text>
                   </Pressable>
                 );
