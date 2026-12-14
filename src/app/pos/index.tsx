@@ -1937,7 +1937,7 @@ export default function PosScreen() {
         style={[
           styles.loyverseSplitWrap,
           compact && styles.loyverseSplitWrapCompact,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          { backgroundColor: colors.surface, borderTopColor: colors.border },
         ]}>
         <View
           style={[
@@ -2114,8 +2114,6 @@ export default function PosScreen() {
         </View>
       )}
 
-      {!isWide && mobilePane === 'MENU' ? renderLoyverseSplitBar(true) : null}
-
       <View style={styles.workspace}>
         {isWide ? (
           <>
@@ -2129,38 +2127,7 @@ export default function PosScreen() {
         )}
       </View>
 
-      {!isWide && mobilePane === 'MENU' && activeOrder && totalCartUnits > 0 ? (
-        <View
-          style={[
-            styles.mobileBottomBar,
-            { backgroundColor: colors.surface, borderTopColor: colors.border },
-          ]}>
-          <Pressable
-            onPress={() => setMobilePane('TICKET')}
-            style={[
-              styles.mobileTicketBtn,
-              {
-                backgroundColor: colors.primarySoft,
-                borderColor: colors.primaryBorder,
-              },
-            ]}>
-            <ShoppingBag size={16} color={colors.primary} />
-            <Text style={[styles.mobileTicketBtnText, { color: colors.primary }]}>
-              Ver cuenta ({totalCartUnits})
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              if (activeOrder) setCheckoutOrder(activeOrder);
-            }}
-            style={[styles.mobileChargeBtn, { backgroundColor: colors.primary }]}>
-            <Text style={styles.mobileChargeBtnText}>
-              Cobrar {formatCurrencyCents(activeOrder.totalCents)}
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {!isWide && mobilePane === 'MENU' ? renderLoyverseSplitBar(true) : null}
 
       <PosSidebar
         visible={sidebarOpen}
@@ -2694,7 +2661,7 @@ const styles = StyleSheet.create({
   loyverseSplitWrap: {
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderBottomWidth: 1,
+    borderTopWidth: 1,
   },
   loyverseSplitWrapCompact: {
     paddingVertical: 8,
@@ -3384,7 +3351,7 @@ const styles = StyleSheet.create({
   },
   toastAnchor: {
     position: 'absolute',
-    top: 66,
+    bottom: 84,
     left: 16,
     right: 16,
     alignItems: 'center',
