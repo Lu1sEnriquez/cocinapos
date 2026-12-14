@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { getPosRepository } from '@/data';
+import { lanSyncClient } from '@/data/sync/lanSyncClient';
 import type { DeviceMode, PosViewMode } from '@/data/device-config/schemas';
 import {
   buildDefaultStaffMembers,
@@ -9,6 +10,16 @@ import {
   type StaffMember,
   type StaffRole,
 } from '@/domain/auth/pinAuth';
+import {
+  mergeOrderLists,
+  normalizeHubWsUrl,
+  sanitizeDeviceCode,
+  shouldAcceptCatalogOverlay,
+  type LanDeviceConfig,
+  type LanSyncConnectionState,
+  type LanSyncEnvelope,
+  type SharedCatalogOverlay,
+} from '@/domain/sync/lanSync';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   PosPageConfig,
@@ -159,6 +170,10 @@ interface PosStoreState {
   posPages: PosPageConfig[];
   activePageId: string;
   lastSyncedAt: string | null;
+  catalogUpdatedAt: string | null;
+  lanConfig: LanDeviceConfig;
+  lanConnectionState: LanSyncConnectionState;
+  lanLastError: string | null;
   customers: SeedCustomer[];
   staffMembers: StaffMember[];
   activeStaffId: string | null;
@@ -183,6 +198,8 @@ interface PosStoreState {
   setActiveStaff: (staffId: string | null) => void;
   setLockedDeviceMode: (mode: DeviceMode | null) => void;
   updatePinSecurity: (patch: Partial<PinSecuritySettings>) => void;
+  updateLanConfig: (patch: Partial<LanDeviceConfig>) => void;
+  reconnectLanHub: () => void;
   addStaffMember: (input: {
     name: string;
     role: StaffRole;
@@ -384,8 +401,23 @@ interface PosStoreState {
 }
 
 const UI_PREFS_STORAGE_KEY = 'cocina_pos_ui_prefs_v1';
+const LAN_DEVICE_CONFIG_KEY = 'cocina_pos_lan_device_v1';
+
+function buildDefaultLanConfig(): LanDeviceConfig {
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'localhost';
+  return {
+    enabled: true,
+    hubUrl: `ws://${host}:8787`,
+    deviceCode: 'A',
+    deviceName: 'Terminal Principal',
+  };
+}
 
 interface StoredUiPrefs {
+  catalogUpdatedAt?: string | null;
   brandThemeId?: BrandThemeId;
   showProductImages?: boolean;
   posViewMode?: PosViewMode;
@@ -473,8 +505,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     const repo = getPosRepository();
     const businessDate = getLocalBusinessDate();
+    const deviceCode = sanitizeDeviceCode(state.lanConfig.deviceCode || catalog.deviceCode);
     const displayNumber = await repo.nextOrderDisplayNumber(
-      catalog.deviceCode,
+      deviceCode,
       businessDate
     );
     const now = new Date().toISOString();
@@ -538,6 +571,112 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     set((prev) => ({
       orders: prev.orders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)),
     }));
+    lanSyncClient.publishOrder(updatedOrder);
+  }
+
+  function buildCatalogOverlaySnapshot(
+    state: PosStoreState
+  ): SharedCatalogOverlay | null {
+    if (!state.catalog) return null;
+    return {
+      updatedAt: state.catalogUpdatedAt ?? new Date().toISOString(),
+      storeProfile: state.storeProfile,
+      kdsMode: state.kdsMode,
+      categories: state.catalog.categories,
+      tables: state.catalog.tables,
+      products: state.catalog.products,
+      variants: state.catalog.variants,
+      overrides: state.catalog.overrides,
+      modifierGroups: state.catalog.modifierGroups,
+      modifiers: state.catalog.modifiers,
+      productModifierGroups: state.catalog.productModifierGroups,
+      customers: state.customers,
+      staffMembers: state.staffMembers,
+      pinSecurity: state.pinSecurity,
+    };
+  }
+
+  function broadcastSharedCatalogUpdate(): void {
+    const updatedAt = new Date().toISOString();
+    set({ catalogUpdatedAt: updatedAt });
+    persistUiPrefs();
+    const overlay = buildCatalogOverlaySnapshot(get());
+    if (overlay) {
+      lanSyncClient.publishCatalog(overlay);
+    }
+  }
+
+  function applyRemoteSyncEnvelope(envelope: LanSyncEnvelope): void {
+    const incomingOrders: PersistedOrderRecord[] = [
+      ...(envelope.orders ?? []),
+      ...(envelope.order ? [envelope.order] : []),
+    ];
+
+    if (incomingOrders.length > 0) {
+      const { merged, changedOrders } = mergeOrderLists(
+        get().orders,
+        incomingOrders
+      );
+      if (changedOrders.length > 0) {
+        const repo = getPosRepository();
+        for (const ord of changedOrders) {
+          void repo.saveOrder(ord).catch(() => {
+            // Best-effort offline repository sync
+          });
+        }
+        set({
+          orders: merged,
+          lastSyncedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    if (
+      shouldAcceptCatalogOverlay(get().catalogUpdatedAt, envelope.catalogOverlay)
+    ) {
+      const overlay = envelope.catalogOverlay;
+      const currentCatalog = get().catalog;
+      if (currentCatalog) {
+        set({
+          catalog: {
+            ...currentCatalog,
+            organizationName: overlay.storeProfile.organizationName,
+            storeName: overlay.storeProfile.storeName,
+            categories: overlay.categories,
+            tables: overlay.tables,
+            products: overlay.products,
+            variants: overlay.variants,
+            overrides: overlay.overrides,
+            modifierGroups: overlay.modifierGroups,
+            modifiers: overlay.modifiers,
+            productModifierGroups: overlay.productModifierGroups,
+          },
+          storeProfile: overlay.storeProfile,
+          kdsMode: overlay.kdsMode,
+          customers: overlay.customers,
+          staffMembers: overlay.staffMembers,
+          pinSecurity: overlay.pinSecurity,
+          catalogUpdatedAt: overlay.updatedAt,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        persistUiPrefs();
+      }
+    }
+  }
+
+  function persistLanConfig(next: LanDeviceConfig): void {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(LAN_DEVICE_CONFIG_KEY, JSON.stringify(next));
+      } catch {
+        // Best effort
+      }
+    }
+    void getPosRepository()
+      .saveLocalConfig(LAN_DEVICE_CONFIG_KEY, JSON.stringify(next))
+      .catch(() => {
+        // Best effort
+      });
   }
 
   function persistUiPrefs(): void {
@@ -551,12 +690,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customers,
       staffMembers,
       pinSecurity,
+      catalogUpdatedAt,
       shifts,
       refunds,
       paymentInfoByOrderId,
       catalog,
     } = get();
     const payload: StoredUiPrefs = {
+      catalogUpdatedAt,
       brandThemeId,
       showProductImages,
       posViewMode,
@@ -609,6 +750,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     posPages: [],
     activePageId: 'page-1',
     lastSyncedAt: null,
+    catalogUpdatedAt: null,
+    lanConfig: buildDefaultLanConfig(),
+    lanConnectionState: 'OFF',
+    lanLastError: null,
     customers: [],
     staffMembers: buildDefaultStaffMembers(),
     activeStaffId: null,
@@ -701,10 +846,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       try {
         const repo = getPosRepository();
         await repo.initialize();
-        const [catalog, orders, storedConfigRaw] = await Promise.all([
+        const [catalog, orders, storedConfigRaw, storedLanRaw] = await Promise.all([
           repo.loadCatalog(),
           repo.loadOrders(),
           repo.loadLocalConfig(UI_PREFS_STORAGE_KEY),
+          repo.loadLocalConfig(LAN_DEVICE_CONFIG_KEY),
         ]);
         const defaultDining =
           catalog.diningOptions.find((d) => d.isDefault)?.id ??
@@ -768,6 +914,32 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...DEFAULT_PIN_SECURITY_SETTINGS,
           ...prefs.pinSecurity,
         };
+
+        let lanConfig = buildDefaultLanConfig();
+        let lanRaw = storedLanRaw;
+        if (!lanRaw && typeof window !== 'undefined' && window.localStorage) {
+          try {
+            lanRaw = window.localStorage.getItem(LAN_DEVICE_CONFIG_KEY);
+          } catch {
+            lanRaw = null;
+          }
+        }
+        if (lanRaw) {
+          try {
+            const parsedLan = JSON.parse(lanRaw) as Partial<LanDeviceConfig>;
+            lanConfig = {
+              enabled: parsedLan.enabled ?? lanConfig.enabled,
+              hubUrl: normalizeHubWsUrl(parsedLan.hubUrl ?? lanConfig.hubUrl),
+              deviceCode: sanitizeDeviceCode(
+                parsedLan.deviceCode ?? lanConfig.deviceCode
+              ),
+              deviceName:
+                parsedLan.deviceName?.trim() || lanConfig.deviceName,
+            };
+          } catch {
+            // Keep default LAN config
+          }
+        }
 
         const storeProfile: StoreProfile = {
           organizationName:
@@ -845,8 +1017,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           posPages: pages,
           activePageId: pages[0]?.id ?? 'ALL',
           lastSyncedAt: new Date().toISOString(),
+          catalogUpdatedAt: prefs.catalogUpdatedAt ?? null,
+          lanConfig,
           isReady: true,
           isLoading: false,
+        });
+
+        lanSyncClient.configure({
+          config: lanConfig,
+          onEnvelope: applyRemoteSyncEnvelope,
+          onStatus: (lanConnectionState, lanLastError) =>
+            set({ lanConnectionState, lanLastError }),
+          snapshotProvider: {
+            getOrders: () => get().orders,
+            getCatalogOverlay: () => buildCatalogOverlaySnapshot(get()),
+          },
         });
       } catch (err) {
         const message =
@@ -860,7 +1045,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       persistUiPrefs();
     },
 
-    setKdsMode: (mode) => set({ kdsMode: mode }),
+    setKdsMode: (mode) => {
+      set({ kdsMode: mode });
+      broadcastSharedCatalogUpdate();
+    },
 
     setBrandTheme: (brandThemeId) => {
       set({ brandThemeId });
@@ -889,7 +1077,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             }
           : null,
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updatePosLayoutPrefs: (patch) => {
@@ -919,7 +1107,33 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set((prev) => ({
         pinSecurity: { ...prev.pinSecurity, ...patch },
       }));
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
+    },
+
+    updateLanConfig: (patch) => {
+      const prev = get().lanConfig;
+      const next: LanDeviceConfig = {
+        enabled: patch.enabled ?? prev.enabled,
+        hubUrl:
+          patch.hubUrl !== undefined
+            ? normalizeHubWsUrl(patch.hubUrl)
+            : prev.hubUrl,
+        deviceCode:
+          patch.deviceCode !== undefined
+            ? sanitizeDeviceCode(patch.deviceCode)
+            : prev.deviceCode,
+        deviceName:
+          patch.deviceName !== undefined
+            ? patch.deviceName.trim() || prev.deviceName
+            : prev.deviceName,
+      };
+      set({ lanConfig: next });
+      persistLanConfig(next);
+      lanSyncClient.updateConfig(next);
+    },
+
+    reconnectLanHub: () => {
+      lanSyncClient.reconnect();
     },
 
     addStaffMember: ({ name, role, pin }) => {
@@ -944,7 +1158,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         updatedAt: new Date().toISOString(),
       };
       set({ staffMembers: [...existing, member] });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
       return member;
     },
 
@@ -997,7 +1211,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             : m
         ),
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     openShift: (openingCashCents, openedByName) => {
@@ -1233,12 +1447,19 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     triggerManualSync: async () => {
+      await lanSyncClient.syncNow(get().orders, buildCatalogOverlaySnapshot(get()));
       const repo = getPosRepository();
-      const [catalog, orders] = await Promise.all([
+      const [repoCatalog, repoOrders] = await Promise.all([
         repo.loadCatalog(),
         repo.loadOrders(),
       ]);
-      set({ catalog, orders, lastSyncedAt: new Date().toISOString() });
+      const current = get();
+      const { merged } = mergeOrderLists(repoOrders, current.orders);
+      set({
+        catalog: current.catalog ?? repoCatalog,
+        orders: merged,
+        lastSyncedAt: new Date().toISOString(),
+      });
     },
 
     createCustomer: ({ name, phone, defaultAddress, notes }) => {
@@ -1257,7 +1478,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
       const nextCustomers = [newCustomer, ...get().customers];
       set({ customers: nextCustomers });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
       return newCustomer;
     },
 
@@ -2209,6 +2430,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       });
       persistUiPrefs();
+      lanSyncClient.publishOrder(updatedOrder);
 
       return {
         changeCents: cashResult.changeCents,
@@ -2366,6 +2588,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           },
         };
       });
+      broadcastSharedCatalogUpdate();
     },
 
     addCategory: (name, color) => {
@@ -2385,7 +2608,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           categories: [...catalog.categories, newCat],
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updateCategory: (categoryId, name, color) => {
@@ -2400,7 +2623,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     addProduct: ({
@@ -2488,7 +2711,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
         posPages: nextPages,
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updateProductAppearance: (productId, patch) => {
@@ -2538,7 +2761,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           productModifierGroups: nextLinks,
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     addVariant: (productId, { option1Value, priceCents }) => {
@@ -2584,7 +2807,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           overrides: [...catalog.overrides, newOverride],
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updateVariant: (variantId, patch) => {
@@ -2610,7 +2833,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     deleteVariant: (variantId) => {
@@ -2642,7 +2865,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           overrides: catalog.overrides.filter((o) => o.variantId !== variantId),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     addModifierGroup: ({ name, isRequired, maxSelect }) => {
@@ -2668,7 +2891,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifierGroups: [...catalog.modifierGroups, newGroup],
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
       return groupId;
     },
 
@@ -2696,7 +2919,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           }),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     deleteModifierGroup: (groupId) => {
@@ -2712,7 +2935,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     addModifier: (
@@ -2743,7 +2966,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifiers: [...catalog.modifiers, newMod],
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updateModifier: (modifierId, patch) => {
@@ -2774,7 +2997,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     deleteModifier: (modifierId) => {
@@ -2786,7 +3009,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifiers: catalog.modifiers.filter((m) => m.id !== modifierId),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     addTable: ({ name, zone = '', capacity = 4, color = '#0F4C5C', shape = 'SQUARE' }) => {
@@ -2809,7 +3032,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: [...catalog.tables, newTable],
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     updateTable: (tableId, { name, zone, capacity, color, shape }) => {
@@ -2836,7 +3059,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     moveTableOrder: (tableId, direction) => {
@@ -2856,7 +3079,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reindexed,
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
 
     deleteTable: (tableId) => {
@@ -2874,7 +3097,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: catalog.tables.filter((t) => t.id !== tableId),
         },
       });
-      persistUiPrefs();
+      broadcastSharedCatalogUpdate();
     },
   };
 });

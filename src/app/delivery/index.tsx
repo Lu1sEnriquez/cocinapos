@@ -48,6 +48,7 @@ export default function DeliveryDisplayScreen() {
     posLayoutPrefs,
     staffMembers,
     pinSecurity,
+    lanConnectionState,
     bootstrap,
     setLockedDeviceMode,
     markOrderItemsServed,
@@ -151,6 +152,22 @@ export default function DeliveryDisplayScreen() {
         </View>
 
         <View style={styles.topRight}>
+          <View style={styles.lanBadge}>
+            <View
+              style={[
+                styles.lanDot,
+                {
+                  backgroundColor:
+                    lanConnectionState === 'CONNECTED'
+                      ? '#4ADE80'
+                      : '#FBBF24',
+                },
+              ]}
+            />
+            <Text style={styles.lanBadgeText}>
+              {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+            </Text>
+          </View>
           <View style={styles.clockBadge}>
             <Clock size={14} color="#FFFFFF" />
             <Text style={styles.clockText}>{clockLabel}</Text>
@@ -502,6 +519,25 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  lanBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  lanDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  lanBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
   },
   clockText: {
     color: '#FFFFFF',

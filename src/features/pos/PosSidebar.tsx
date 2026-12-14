@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { LanSyncConnectionState } from '@/domain/sync/lanSync';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 export type SidebarDestination =
@@ -37,6 +38,8 @@ interface PosSidebarProps {
   readyAlertsCount: number;
   paidReceiptsCount: number;
   lastSyncedAt: string | null;
+  lanConnectionState?: LanSyncConnectionState;
+  deviceCode?: string;
   onClose: () => void;
   onNavigate: (dest: SidebarDestination) => void;
   onSyncNow: () => void;
@@ -52,12 +55,24 @@ export function PosSidebar({
   readyAlertsCount,
   paidReceiptsCount,
   lastSyncedAt,
+  lanConnectionState = 'OFF',
+  deviceCode = 'A',
   onClose,
   onNavigate,
   onSyncNow,
 }: PosSidebarProps) {
   const theme = useAppTheme();
   const { colors } = theme;
+
+  const isLanConnected = lanConnectionState === 'CONNECTED';
+  const syncTitleLabel = isLanConnected
+    ? `LAN conectada · Código ${deviceCode}`
+    : `Modo local offline · Código ${deviceCode}`;
+  const syncDotColor = isLanConnected
+    ? colors.success
+    : lanConnectionState === 'CONNECTING'
+      ? colors.warning
+      : colors.inkMuted;
 
   const syncLabel = lastSyncedAt
     ? `Sincronizado · ${new Date(lastSyncedAt).toLocaleTimeString([], {
@@ -253,11 +268,11 @@ export function PosSidebar({
             ]}>
             <View style={styles.syncLeft}>
               <View
-                style={[styles.syncDot, { backgroundColor: colors.success }]}
+                style={[styles.syncDot, { backgroundColor: syncDotColor }]}
               />
               <View>
                 <Text style={[styles.syncTitle, { color: colors.ink }]}>
-                  Modo local activo
+                  {syncTitleLabel}
                 </Text>
                 <Text style={[styles.syncMeta, { color: colors.inkMuted }]}>
                   {syncLabel}

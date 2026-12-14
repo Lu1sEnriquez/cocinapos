@@ -46,6 +46,7 @@ export default function KdsScreen() {
     posLayoutPrefs,
     staffMembers,
     pinSecurity,
+    lanConnectionState,
     bootstrap,
     setLockedDeviceMode,
     setKdsMode,
@@ -215,6 +216,23 @@ export default function KdsScreen() {
               Ventas
             </Text>
           </Pressable>
+
+          <View style={styles.lanBadge}>
+            <View
+              style={[
+                styles.lanDot,
+                {
+                  backgroundColor:
+                    lanConnectionState === 'CONNECTED'
+                      ? '#4ADE80'
+                      : '#FBBF24',
+                },
+              ]}
+            />
+            <Text style={styles.lanBadgeText}>
+              {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+            </Text>
+          </View>
         </View>
       </View>
 
@@ -742,6 +760,25 @@ const styles = StyleSheet.create({
   topActionText: {
     fontSize: 13,
     fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  lanBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  lanDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  lanBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
     color: '#FFFFFF',
   },
   stationBar: {

@@ -44,3 +44,6 @@ example
 
 # CodeGraph
 .codegraph/
+
+# Local LAN sync hub state
+.lan-hub-state.json

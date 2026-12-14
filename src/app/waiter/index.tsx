@@ -198,6 +198,7 @@ export default function WaiterScreen() {
     staffMembers,
     activeStaffId,
     pinSecurity,
+    lanConnectionState,
     bootstrap,
     setLockedDeviceMode,
     setActiveSeatNumber,
@@ -1713,6 +1714,25 @@ export default function WaiterScreen() {
               <Text style={styles.topAlertText}>{totalReadyItemsCount}</Text>
             </View>
           ) : null}
+
+          <View style={styles.lanBadge}>
+            <View
+              style={[
+                styles.lanDot,
+                {
+                  backgroundColor:
+                    lanConnectionState === 'CONNECTED'
+                      ? '#4ADE80'
+                      : '#FBBF24',
+                },
+              ]}
+            />
+            {!isPhone ? (
+              <Text style={styles.lanBadgeText}>
+                {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+              </Text>
+            ) : null}
+          </View>
         </View>
       </View>
 
@@ -1975,6 +1995,25 @@ const styles = StyleSheet.create({
   topAlertText: {
     color: '#FFFFFF',
     fontSize: 12,
+    fontWeight: '800',
+  },
+  lanBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  lanDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  lanBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: '800',
   },
   alertsBanner: {

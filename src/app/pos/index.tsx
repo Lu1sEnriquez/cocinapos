@@ -94,6 +94,8 @@ export default function PosScreen() {
     posPages,
     activePageId,
     lastSyncedAt,
+    lanConfig,
+    lanConnectionState,
     customers,
     shifts,
     shiftPromptDismissed,
@@ -1838,11 +1840,17 @@ export default function PosScreen() {
         readyAlertsCount={readyAlertsCount}
         paidReceiptsCount={paidOrdersCount}
         lastSyncedAt={lastSyncedAt}
+        lanConnectionState={lanConnectionState}
+        deviceCode={lanConfig.deviceCode}
         onClose={() => setSidebarOpen(false)}
         onNavigate={handleSidebarNavigate}
         onSyncNow={() => {
           void triggerManualSync().then(() =>
-            setSnackMsg('Catálogo y cuentas sincronizados localmente')
+            setSnackMsg(
+              lanConnectionState === 'CONNECTED'
+                ? 'Sincronizado con el Hub LAN'
+                : 'Catálogo y cuentas sincronizados localmente'
+            )
           );
         }}
       />

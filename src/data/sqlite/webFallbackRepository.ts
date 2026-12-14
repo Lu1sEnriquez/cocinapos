@@ -52,6 +52,21 @@ export class WebFallbackPosRepository implements PosRepository {
     return this.state;
   }
 
+  private refreshFromStorage(): WebPersistedState {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          this.state = JSON.parse(raw) as WebPersistedState;
+          return this.state;
+        }
+      } catch {
+        // Ignore corrupted localStorage and fall through
+      }
+    }
+    return this.loadState();
+  }
+
   private persistState(): void {
     if (!this.state || typeof window === 'undefined' || !window.localStorage) {
       return;
@@ -68,7 +83,7 @@ export class WebFallbackPosRepository implements PosRepository {
   }
 
   async loadCatalog(): Promise<TaqueriaCatalogSnapshot> {
-    const stored = this.loadState().catalog;
+    const stored = this.refreshFromStorage().catalog;
     const fresh = buildTaqueriaSeedData();
     // Preserve live 86 availability overrides while refreshing newly added seed metadata (images, pages)
     return {
@@ -78,11 +93,11 @@ export class WebFallbackPosRepository implements PosRepository {
   }
 
   async loadOrders(): Promise<PersistedOrderRecord[]> {
-    return [...this.loadState().orders];
+    return [...this.refreshFromStorage().orders];
   }
 
   async nextOrderDisplayNumber(deviceCode: string, businessDate: string): Promise<string> {
-    const state = this.loadState();
+    const state = this.refreshFromStorage();
     const next = (state.counters[businessDate] ?? 0) + 1;
     state.counters[businessDate] = next;
     this.persistState();
@@ -93,7 +108,7 @@ export class WebFallbackPosRepository implements PosRepository {
     order: PersistedOrderRecord,
     events: readonly KitchenEvent[] = []
   ): Promise<void> {
-    const state = this.loadState();
+    const state = this.refreshFromStorage();
     const idx = state.orders.findIndex((o) => o.id === order.id);
     if (idx >= 0) {
       state.orders[idx] = order;
@@ -110,7 +125,7 @@ export class WebFallbackPosRepository implements PosRepository {
     payment: PersistedPaymentInput,
     updatedOrder: PersistedOrderRecord
   ): Promise<void> {
-    const state = this.loadState();
+    const state = this.refreshFromStorage();
     const alreadyExists = state.payments.some(
       (p) => p.idempotencyKey === payment.idempotencyKey
     );
@@ -126,7 +141,7 @@ export class WebFallbackPosRepository implements PosRepository {
     isAvailable: boolean,
     remainingQty: number | null = null
   ): Promise<void> {
-    const state = this.loadState();
+    const state = this.refreshFromStorage();
     state.catalog = {
       ...state.catalog,
       overrides: state.catalog.overrides.map((ov) =>

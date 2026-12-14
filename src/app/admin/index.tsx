@@ -11,6 +11,7 @@ import {
   Lock,
   Palette,
   Plus,
+  RefreshCw,
   Store,
   Trash2,
   Utensils,
@@ -28,6 +29,7 @@ import {
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
+import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
   usePosStore,
@@ -51,7 +53,7 @@ const TABLE_COLORS = [
   '#475569',
 ];
 
-type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM';
+type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM' | 'LAN';
 
 export default function StoreSettingsScreen() {
   const { colors } = useAppTheme();
@@ -66,6 +68,10 @@ export default function StoreSettingsScreen() {
     posLayoutPrefs,
     staffMembers,
     pinSecurity,
+    lanConfig,
+    lanConnectionState,
+    lanLastError,
+    lastSyncedAt,
     bootstrap,
     setBrandTheme,
     setShowProductImages,
@@ -75,6 +81,9 @@ export default function StoreSettingsScreen() {
     updatePosLayoutPrefs,
     applyOperationMode,
     updatePinSecurity,
+    updateLanConfig,
+    reconnectLanHub,
+    triggerManualSync,
     addStaffMember,
     updateStaffMember,
     addTable,
@@ -168,6 +177,7 @@ export default function StoreSettingsScreen() {
             { id: 'APPEARANCE', label: 'Apariencia POS', icon: Palette },
             { id: 'TABLES', label: 'Mesas y KDS', icon: Utensils },
             { id: 'TEAM', label: 'Equipo y PIN', icon: Lock },
+            { id: 'LAN', label: 'Red Local', icon: RefreshCw },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1307,6 +1317,19 @@ export default function StoreSettingsScreen() {
             onUpdateStaff={(id, patch) => {
               updateStaffMember(id, patch);
             }}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {activeTab === 'LAN' ? (
+          <LanSyncPanel
+            lanConfig={lanConfig}
+            connectionState={lanConnectionState}
+            lastError={lanLastError}
+            lastSyncedAt={lastSyncedAt}
+            onUpdateConfig={updateLanConfig}
+            onReconnect={reconnectLanHub}
+            onSyncNow={triggerManualSync}
             onToast={setToast}
           />
         ) : null}
