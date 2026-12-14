@@ -1,12 +1,958 @@
-import { ModePlaceholderScreen } from '@/ui/ModePlaceholderScreen';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { router } from 'expo-router';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Ban,
+  Check,
+  ChefHat,
+  Clock,
+  Layers,
+  RotateCcw,
+  ShoppingBag,
+} from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { buildAllDaySummary } from '@/domain/kitchen/kds';
+import { Availability86Modal } from '@/features/kds/Availability86Modal';
+import { RecallModal } from '@/features/kds/RecallModal';
+import { usePosStore } from '@/store/usePosStore';
+import { useAppTheme } from '@/ui/useAppTheme';
+import { formatElapsedMinutes } from '@/utils/format';
+import { playPosSound } from '@/utils/posSounds';
+
+const SLA_WARN_MINUTES = 8;
+const SLA_DANGER_MINUTES = 15;
 
 export default function KdsScreen() {
+  const { colors } = useAppTheme();
+  const {
+    isReady,
+    isLoading,
+    error,
+    catalog,
+    orders,
+    kdsMode,
+    posLayoutPrefs,
+    bootstrap,
+    setKdsMode,
+    advanceKitchenItem,
+    completeKitchenTicket,
+    recallKitchenItem,
+    recallKitchenTicket,
+    toggleVariantAvailability,
+  } = usePosStore();
+
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [showAllDay, setShowAllDay] = useState(true);
+  const [modal86Open, setModal86Open] = useState(false);
+  const [recallOpen, setRecallOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    void activateKeepAwakeAsync('kds-screen');
+    return () => {
+      void deactivateKeepAwake('kds-screen');
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const allItemsFlat = useMemo(() => orders.flatMap((o) => o.items), [orders]);
+
+  const allDayRows = useMemo(
+    () => buildAllDaySummary(allItemsFlat, selectedStationId),
+    [allItemsFlat, selectedStationId]
+  );
+
+  const activeTickets = useMemo(() => {
+    return orders
+      .map((order) => {
+        const comboParentsById = new Map(
+          order.items
+            .filter((i) => i.parentItemId === null)
+            .map((i) => [i.id, i])
+        );
+        const comboParentIds = new Set(
+          order.items
+            .map((i) => i.parentItemId)
+            .filter((id): id is string => Boolean(id))
+        );
+
+        const stationItems = order.items.filter((item) => {
+          if (comboParentIds.has(item.id)) return false;
+          if (selectedStationId && item.stationId !== selectedStationId) {
+            return false;
+          }
+          // Show active items AND recently voided items that were already sent to kitchen
+          if (
+            item.prepStatus === 'QUEUED' ||
+            item.prepStatus === 'COOKING' ||
+            item.prepStatus === 'HOLD'
+          ) {
+            return true;
+          }
+          return item.prepStatus === 'VOIDED' && item.kitchenBatchId !== null;
+        });
+
+        const hasActiveWork = stationItems.some(
+          (i) =>
+            i.prepStatus === 'QUEUED' ||
+            i.prepStatus === 'COOKING' ||
+            i.prepStatus === 'HOLD'
+        );
+
+        return {
+          order,
+          stationItems,
+          comboParentsById,
+          hasActiveWork,
+        };
+      })
+      .filter((entry) => entry.hasActiveWork)
+      .sort((a, b) => a.order.createdAt.localeCompare(b.order.createdAt));
+  }, [orders, selectedStationId]);
+
+  if (!isReady || !catalog) {
+    return (
+      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.inkSecondary }]}>
+          {error ?? (isLoading ? 'Cargando comandas...' : 'Iniciando KDS...')}
+        </Text>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <ModePlaceholderScreen
-      title="Cocina (KDS)"
-      subtitle="Comandas filtradas por estación, semáforo de tiempos, vista consolidada y bloqueo inmediato de agotados (86)."
-      badge="Modo Cocina"
-      accentColor="#EA580C"
-    />
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
+      <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
+        <View style={styles.topLeft}>
+          <Pressable
+            onPress={() => router.back()}
+            style={styles.topActionBtn}
+            hitSlop={8}>
+            <ArrowLeft size={18} color="#FFFFFF" />
+          </Pressable>
+          <ChefHat size={20} color="#FFFFFF" />
+          <View>
+            <Text style={styles.title}>Cocina (KDS)</Text>
+            <Text style={styles.subTitle}>{catalog.storeName}</Text>
+          </View>
+        </View>
+
+        <View style={styles.topRight}>
+          <Pressable
+            onPress={() =>
+              setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP')
+            }
+            style={styles.topActionBtn}>
+            <Text style={styles.topActionText}>
+              {kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setShowAllDay((v) => !v)}
+            style={[
+              styles.topActionBtn,
+              showAllDay && { backgroundColor: 'rgba(255,255,255,0.28)' },
+            ]}>
+            <Layers size={15} color="#FFFFFF" />
+            <Text style={styles.topActionText}>
+              Consolidado ({allDayRows.reduce((s, r) => s + r.totalQuantity, 0)})
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setRecallOpen(true)}
+            style={styles.topActionBtn}>
+            <RotateCcw size={15} color="#FFFFFF" />
+            <Text style={styles.topActionText}>Recuperar</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setModal86Open(true)}
+            style={[styles.topActionBtn, { backgroundColor: colors.danger }]}>
+            <Ban size={15} color="#FFFFFF" />
+            <Text style={styles.topActionText}>Agotados (86)</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => router.push('/pos')}
+            style={[styles.topActionBtn, { backgroundColor: colors.surface }]}>
+            <ShoppingBag size={15} color={colors.primary} />
+            <Text style={[styles.topActionText, { color: colors.primary }]}>
+              Ventas
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View
+        style={[
+          styles.stationBar,
+          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        ]}>
+        <Pressable
+          onPress={() => setSelectedStationId(null)}
+          style={[
+            styles.stationPill,
+            {
+              borderColor:
+                selectedStationId === null ? colors.primary : colors.borderStrong,
+              backgroundColor:
+                selectedStationId === null ? colors.primary : colors.surfaceSubtle,
+            },
+          ]}>
+          <Text
+            style={[
+              styles.stationPillText,
+              {
+                color:
+                  selectedStationId === null ? '#FFFFFF' : colors.inkSecondary,
+              },
+            ]}>
+            Todas las estaciones
+          </Text>
+        </Pressable>
+
+        {catalog.stations.map((st) => {
+          const active = selectedStationId === st.id;
+          return (
+            <Pressable
+              key={st.id}
+              onPress={() => setSelectedStationId(st.id)}
+              style={[
+                styles.stationPill,
+                {
+                  borderColor: active ? colors.primary : colors.borderStrong,
+                  backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.stationPillText,
+                  { color: active ? '#FFFFFF' : colors.inkSecondary },
+                ]}>
+                {st.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.body}>
+        <ScrollView contentContainerStyle={styles.ticketsWrap}>
+          {activeTickets.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <View
+                style={[
+                  styles.emptyIconCircle,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}>
+                <ChefHat size={28} color={colors.inkMuted} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.ink }]}>
+                Sin comandas pendientes
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.inkSecondary }]}>
+                Envía un pedido desde Ventas para verlo aparecer aquí al instante por
+                estación.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.ticketsGrid}>
+              {activeTickets.map(({ order, stationItems, comboParentsById }) => {
+                const oldestSentAt = order.batches[0]?.sentAt ?? order.createdAt;
+                const elapsed = formatElapsedMinutes(oldestSentAt, nowMs);
+                const slaBg =
+                  elapsed.minutes >= SLA_DANGER_MINUTES
+                    ? colors.danger
+                    : elapsed.minutes >= SLA_WARN_MINUTES
+                      ? colors.warning
+                      : colors.primary;
+                const diningOpt = catalog.diningOptions.find(
+                  (d) => d.id === order.diningOptionId
+                );
+
+                // Detect multi-person / multi-plate orders so Plancha plates together & Barra tags who gets each drink
+                const orderAllSeats = new Set(order.items.map((i) => i.seatNumber));
+                const stationSeats = Array.from(
+                  new Set(stationItems.map((i) => i.seatNumber))
+                ).sort((a, b) => {
+                  if (a === 0) return 1;
+                  if (b === 0) return -1;
+                  return a - b;
+                });
+                const isMultiSeatOrder =
+                  orderAllSeats.size > 1 ||
+                  Array.from(orderAllSeats).some((s) => s !== 1);
+                const shouldGroupByPlate =
+                  stationSeats.length > 1 ||
+                  (isMultiSeatOrder && stationItems.length > 1);
+
+                return (
+                  <View
+                    key={order.id}
+                    style={[
+                      styles.ticketCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}>
+                    <View style={[styles.ticketHeader, { backgroundColor: slaBg }]}>
+                      <View>
+                        <Text style={styles.ticketNumber}>
+                          {order.orderName ?? `#${order.displayNumber}`}
+                        </Text>
+                        <Text style={styles.ticketMeta}>
+                          #{order.displayNumber} · {diningOpt?.name ?? 'Aquí'}
+                          {order.batches.length > 1
+                            ? ` · Ronda #${order.batches.length}`
+                            : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.timerBadge}>
+                        <Clock size={13} color="#FFFFFF" />
+                        <Text style={styles.ticketTimer}>{elapsed.label}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.ticketItems}>
+                      {(shouldGroupByPlate ? stationSeats : [null]).map((seatGroup) => {
+                        const groupItems =
+                          seatGroup === null
+                            ? stationItems
+                            : stationItems.filter((i) => i.seatNumber === seatGroup);
+
+                        return (
+                          <View
+                            key={seatGroup === null ? 'all' : `plate-${seatGroup}`}
+                            style={styles.kdsPlateGroup}>
+                            {seatGroup !== null ? (
+                              <View
+                                style={[
+                                  styles.kdsPlateBanner,
+                                  {
+                                    backgroundColor: colors.primarySoft,
+                                    borderLeftColor: colors.primary,
+                                  },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.kdsPlateBannerText,
+                                    { color: colors.primary },
+                                  ]}>
+                                  {seatGroup === 0
+                                    ? 'CENTRO / COMPARTIR'
+                                    : `PLATO ${seatGroup}`}
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            {groupItems.map((item) => {
+                        const parentCombo = item.parentItemId
+                          ? comboParentsById.get(item.parentItemId)
+                          : null;
+                        const stationName = catalog.stations.find(
+                          (s) => s.id === item.stationId
+                        )?.name;
+                        const isVoided = item.prepStatus === 'VOIDED';
+
+                        return (
+                          <View
+                            key={item.id}
+                            style={[
+                              styles.kdsItemRow,
+                              { borderBottomColor: colors.border },
+                              isVoided && {
+                                backgroundColor: colors.dangerSoft,
+                                padding: 8,
+                                borderRadius: 8,
+                              },
+                            ]}>
+                            <View style={styles.kdsItemInfo}>
+                              <View style={styles.kdsTagsRow}>
+                                {parentCombo ? (
+                                  <Text
+                                    style={[
+                                      styles.comboContextTag,
+                                      { color: colors.primary },
+                                    ]}>
+                                    [{parentCombo.productNameSnapshot}]
+                                  </Text>
+                                ) : null}
+                                {isMultiSeatOrder && !shouldGroupByPlate ? (
+                                  <Text
+                                    style={[
+                                      styles.kdsSeatPill,
+                                      {
+                                        backgroundColor: colors.primarySoft,
+                                        color: colors.primary,
+                                      },
+                                    ]}>
+                                    {item.seatNumber === 0
+                                      ? 'Centro'
+                                      : `Plato ${item.seatNumber}`}
+                                  </Text>
+                                ) : null}
+                              </View>
+
+                              <Text
+                                style={[
+                                  styles.kdsItemName,
+                                  { color: isVoided ? colors.danger : colors.ink },
+                                  isVoided && styles.strikeText,
+                                ]}>
+                                {item.quantity}× {item.productNameSnapshot}
+                                {item.variantNameSnapshot
+                                  ? ` (${item.variantNameSnapshot})`
+                                  : ''}
+                              </Text>
+
+                              {isVoided ? (
+                                <Text
+                                  style={[
+                                    styles.voidNotice,
+                                    { color: colors.danger },
+                                  ]}>
+                                  CANCELADO
+                                  {item.voidReason ? `: ${item.voidReason}` : ''}
+                                </Text>
+                              ) : item.modifiers.length > 0 ? (
+                                <View style={styles.kdsModsList}>
+                                  {item.modifiers.map((mod) => (
+                                    <View key={mod.id} style={styles.modLine}>
+                                      {mod.isAllergy ? (
+                                        <AlertTriangle
+                                          size={13}
+                                          color={colors.danger}
+                                        />
+                                      ) : null}
+                                      <Text
+                                        style={[
+                                          styles.kdsModText,
+                                          {
+                                            color: mod.isAllergy
+                                              ? colors.danger
+                                              : colors.inkSecondary,
+                                          },
+                                          mod.isAllergy && styles.kdsAllergyBold,
+                                        ]}>
+                                        {mod.isAllergy ? 'ALERGIA: ' : '• '}
+                                        {mod.modifierNameSnapshot}
+                                      </Text>
+                                    </View>
+                                  ))}
+                                </View>
+                              ) : null}
+
+                              {item.notes && !isVoided ? (
+                                <Text
+                                  style={[
+                                    styles.kdsNote,
+                                    { color: colors.warning },
+                                  ]}>
+                                  Nota: {item.notes}
+                                </Text>
+                              ) : null}
+
+                              {!selectedStationId && stationName ? (
+                                <Text
+                                  style={[
+                                    styles.stationMiniLabel,
+                                    { color: colors.inkMuted },
+                                  ]}>
+                                  {stationName}
+                                </Text>
+                              ) : null}
+                            </View>
+
+                            {!isVoided ? (
+                              <View style={styles.kdsActionCol}>
+                                {item.prepStatus === 'QUEUED' ? (
+                                  <Pressable
+                                    onPress={() =>
+                                      void advanceKitchenItem(
+                                        order.id,
+                                        item.id,
+                                        'COOKING'
+                                      )
+                                    }
+                                    style={[
+                                      styles.actionBtn,
+                                      { backgroundColor: colors.primary },
+                                    ]}>
+                                    <Text style={styles.actionBtnText}>
+                                      Preparar
+                                    </Text>
+                                  </Pressable>
+                                ) : item.prepStatus === 'COOKING' ? (
+                                  <Pressable
+                                    onPress={() => {
+                                      playPosSound(
+                                        'KITCHEN_READY',
+                                        posLayoutPrefs.enableSounds
+                                      );
+                                      void advanceKitchenItem(
+                                        order.id,
+                                        item.id,
+                                        'READY'
+                                      );
+                                    }}
+                                    style={[
+                                      styles.actionBtn,
+                                      { backgroundColor: colors.success },
+                                    ]}>
+                                    <Check size={14} color="#FFFFFF" />
+                                    <Text style={styles.actionBtnText}>Listo</Text>
+                                  </Pressable>
+                                ) : (
+                                  <Text
+                                    style={[
+                                      styles.holdBadge,
+                                      {
+                                        backgroundColor: colors.surfaceMuted,
+                                        color: colors.inkSecondary,
+                                      },
+                                    ]}>
+                                    En espera
+                                  </Text>
+                                )}
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                          </View>
+                        );
+                      })}
+                    </View>
+
+                    <Pressable
+                      onPress={() => {
+                        playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+                        void completeKitchenTicket(order.id, selectedStationId);
+                      }}
+                      style={[
+                        styles.completeTicketBtn,
+                        { backgroundColor: colors.ink },
+                      ]}>
+                      <Check size={15} color="#FFFFFF" />
+                      <Text style={styles.completeTicketText}>
+                        Completar comanda (notificar listo)
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </ScrollView>
+
+        {showAllDay ? (
+          <View
+            style={[
+              styles.allDayPanel,
+              {
+                backgroundColor: colors.surface,
+                borderLeftColor: colors.border,
+              },
+            ]}>
+            <Text style={[styles.allDayTitle, { color: colors.ink }]}>
+              Vista Consolidada
+            </Text>
+            <Text style={[styles.allDaySub, { color: colors.inkMuted }]}>
+              Total activo por preparar
+            </Text>
+            <ScrollView contentContainerStyle={styles.allDayList}>
+              {allDayRows.length === 0 ? (
+                <Text style={[styles.allDayEmpty, { color: colors.inkMuted }]}>
+                  Todo al día
+                </Text>
+              ) : (
+                allDayRows.map((row) => (
+                  <View
+                    key={row.key}
+                    style={[
+                      styles.allDayRow,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <Text style={[styles.allDayQty, { color: colors.primary }]}>
+                      {row.totalQuantity}×
+                    </Text>
+                    <View style={styles.allDayBody}>
+                      <Text style={[styles.allDayName, { color: colors.ink }]}>
+                        {row.productName}
+                        {row.variantName ? ` (${row.variantName})` : ''}
+                      </Text>
+                      {row.modifierSummary ? (
+                        <Text
+                          style={[
+                            styles.allDayMods,
+                            { color: colors.inkSecondary },
+                          ]}>
+                          {row.modifierSummary}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        ) : null}
+      </View>
+
+      <Availability86Modal
+        visible={modal86Open}
+        catalog={catalog}
+        onClose={() => setModal86Open(false)}
+        onToggle={toggleVariantAvailability}
+      />
+
+      <RecallModal
+        visible={recallOpen}
+        orders={orders}
+        stationId={selectedStationId}
+        onClose={() => setRecallOpen(false)}
+        onRecallTicket={(orderId) => recallKitchenTicket(orderId, selectedStationId)}
+        onRecallItem={recallKitchenItem}
+      />
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 15,
+  },
+  topBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  subTitle: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.8)',
+  },
+  topRight: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  topActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  topActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  stationBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  stationPill: {
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  stationPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  body: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  ticketsWrap: {
+    padding: 14,
+    flexGrow: 1,
+  },
+  emptyBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 64,
+    gap: 8,
+  },
+  emptyIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+  },
+  emptySub: {
+    fontSize: 14,
+    textAlign: 'center',
+    maxWidth: 400,
+  },
+  ticketsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+  },
+  ticketCard: {
+    width: 316,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  ticketHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  ticketNumber: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  ticketMeta: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(255,255,255,0.85)',
+  },
+  timerBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  ticketTimer: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  ticketItems: {
+    padding: 12,
+    gap: 10,
+  },
+  kdsPlateGroup: {
+    gap: 8,
+  },
+  kdsPlateBanner: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    borderLeftWidth: 3,
+  },
+  kdsPlateBannerText: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  kdsTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  kdsSeatPill: {
+    fontSize: 11,
+    fontWeight: '800',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  kdsItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+  },
+  kdsItemInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  comboContextTag: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  kdsItemName: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  strikeText: {
+    textDecorationLine: 'line-through',
+  },
+  voidNotice: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  kdsModsList: {
+    gap: 2,
+    paddingLeft: 4,
+  },
+  modLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  kdsModText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  kdsAllergyBold: {
+    fontWeight: '800',
+  },
+  kdsNote: {
+    fontSize: 12,
+    fontStyle: 'italic',
+    fontWeight: '600',
+  },
+  stationMiniLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  kdsActionCol: {
+    alignItems: 'flex-end',
+  },
+  actionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  actionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  holdBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+  },
+  completeTicketBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+  },
+  completeTicketText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  allDayPanel: {
+    width: 256,
+    borderLeftWidth: 1,
+    padding: 14,
+    gap: 6,
+  },
+  allDayTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  allDaySub: {
+    fontSize: 12,
+    marginBottom: 6,
+  },
+  allDayList: {
+    gap: 8,
+  },
+  allDayEmpty: {
+    fontSize: 13,
+    paddingVertical: 16,
+  },
+  allDayRow: {
+    flexDirection: 'row',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  allDayQty: {
+    fontSize: 17,
+    fontWeight: '800',
+    minWidth: 30,
+  },
+  allDayBody: {
+    flex: 1,
+    gap: 2,
+  },
+  allDayName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  allDayMods: {
+    fontSize: 12,
+  },
+});

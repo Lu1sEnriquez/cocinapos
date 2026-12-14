@@ -1,79 +1,110 @@
 import { router, type Href } from 'expo-router';
+import {
+  ChefHat,
+  ClipboardList,
+  Monitor,
+  Settings,
+  ShoppingBag,
+} from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppTheme } from '@/ui/useAppTheme';
 
 interface ModeOption {
   id: string;
   title: string;
   description: string;
   href: Href;
-  accent: string;
+  icon: typeof ShoppingBag;
 }
 
 const MODE_OPTIONS: readonly ModeOption[] = [
   {
     id: 'pos',
     title: 'Caja / Ventas',
-    description: 'Venta rápida, combos, modificadores, cobro, corte de turno e impresión.',
+    description: 'Venta rápida, combos por piezas, páginas personalizables, cobro y tickets.',
     href: '/pos',
-    accent: '#16A34A',
+    icon: ShoppingBag,
   },
   {
     id: 'waiter',
     title: 'Mesero',
-    description: 'Mesas, envío de nuevos productos a cocina, marchar tiempos y avisos.',
+    description: 'Mesas, rondas parciales a cocina, marchar tiempos y avisos.',
     href: '/waiter',
-    accent: '#2563EB',
+    icon: ClipboardList,
   },
   {
     id: 'kds',
     title: 'Cocina (KDS)',
-    description: 'Comandas por estación, tiempos objetivo, vista consolidada y agotados (86).',
+    description: 'Comandas por estación, vista consolidada, tiempos y agotados (86).',
     href: '/kds',
-    accent: '#EA580C',
+    icon: ChefHat,
   },
   {
     id: 'admin',
     title: 'Administración',
-    description: 'Menú, combos, variantes, inventario, sucursales, tiqueteras y usuarios.',
+    description: 'Menú, combos, variantes, inventario, sucursales, tiqueteras y equipo.',
     href: '/admin',
-    accent: '#475569',
+    icon: Settings,
   },
   {
     id: 'delivery',
     title: 'Pantalla de Entrega',
     description: 'Pedidos en preparación y listos para recoger en barra o mostrador.',
     href: '/delivery',
-    accent: '#0D9488',
+    icon: Monitor,
   },
 ];
 
 export default function DeviceModeSelectorScreen() {
+  const { colors, brand } = useAppTheme();
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
-          <Text style={styles.kicker}>COCINA POS</Text>
-          <Text style={styles.title}>Selector de Modo de Dispositivo</Text>
-          <Text style={styles.subtitle}>
-            Elige la función de esta tablet o teléfono. Más adelante este cambio requerirá PIN de
+          <Text style={[styles.kicker, { color: colors.primary }]}>
+            COCINA POS · {brand.name.toUpperCase()}
+          </Text>
+          <Text style={[styles.title, { color: colors.ink }]}>
+            Selector de Modo de Dispositivo
+          </Text>
+          <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
+            Elige el rol de esta tablet o teléfono. Más adelante cambiar de modo pedirá PIN de
             administrador.
           </Text>
         </View>
 
         <View style={styles.grid}>
-          {MODE_OPTIONS.map((mode) => (
-            <Pressable
-              key={mode.id}
-              onPress={() => router.push(mode.href)}
-              style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-              <View style={[styles.accentBar, { backgroundColor: mode.accent }]} />
-              <View style={styles.cardBody}>
-                <Text style={styles.cardTitle}>{mode.title}</Text>
-                <Text style={styles.cardDescription}>{mode.description}</Text>
-              </View>
-            </Pressable>
-          ))}
+          {MODE_OPTIONS.map((mode) => {
+            const Icon = mode.icon;
+            return (
+              <Pressable
+                key={mode.id}
+                onPress={() => router.push(mode.href)}
+                style={({ pressed }) => [
+                  styles.card,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                  pressed && { backgroundColor: colors.surfaceSubtle },
+                ]}>
+                <View
+                  style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
+                  <Icon size={22} color={colors.primary} />
+                </View>
+                <View style={styles.cardBody}>
+                  <Text style={[styles.cardTitle, { color: colors.ink }]}>
+                    {mode.title}
+                  </Text>
+                  <Text style={[styles.cardDescription, { color: colors.inkSecondary }]}>
+                    {mode.description}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -83,11 +114,10 @@ export default function DeviceModeSelectorScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
   },
   container: {
     padding: 24,
-    maxWidth: 900,
+    maxWidth: 820,
     width: '100%',
     alignSelf: 'center',
     gap: 24,
@@ -97,51 +127,45 @@ const styles = StyleSheet.create({
   },
   kicker: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     letterSpacing: 1,
-    color: '#16A34A',
   },
   title: {
     fontSize: 28,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: '800',
   },
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
-    color: '#475569',
   },
   grid: {
-    gap: 14,
+    gap: 12,
   },
   card: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    gap: 16,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    overflow: 'hidden',
+    padding: 16,
   },
-  cardPressed: {
-    backgroundColor: '#F1F5F9',
-  },
-  accentBar: {
-    width: 6,
+  iconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardBody: {
     flex: 1,
-    paddingVertical: 18,
-    paddingHorizontal: 18,
-    gap: 4,
+    gap: 3,
   },
   cardTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
-    color: '#0F172A',
   },
   cardDescription: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#475569',
   },
 });

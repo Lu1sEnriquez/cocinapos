@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import type { PersistedOrderRecord } from '@/data/repository';
+import { buildEscPosPayload, buildThermalTicketLines } from './escpos';
+
+const sampleStore = {
+  organizationName: 'Taqueria El Asador',
+  storeName: 'Sucursal Centro',
+  logoUrl: null,
+  phone: '662-123-4567',
+  address: 'Blvd. Kino #340',
+  receiptFooter: 'Gracias por su preferencia!',
+};
+
+const sampleOrder: PersistedOrderRecord = {
+  id: 'ord-1',
+  storeId: 'store-1',
+  deviceId: 'dev-1',
+  businessDate: '2026-12-07',
+  displayNumber: 'A-010',
+  source: 'POS',
+  approvalStatus: 'APPROVED',
+  status: 'PAID',
+  diningOptionId: 'do-1',
+  tableId: 'tbl-1',
+  orderName: 'Mesa 1',
+  subtotalCents: 10500,
+  discountCents: 0,
+  taxCents: 0,
+  tipCents: 0,
+  totalCents: 10500,
+  paidCents: 10500,
+  notes: null,
+  createdBy: 'user-1',
+  createdAt: '2026-12-07T18:00:00.000Z',
+  updatedAt: '2026-12-07T18:10:00.000Z',
+  closedAt: '2026-12-07T18:10:00.000Z',
+  batches: [],
+  items: [
+    {
+      id: 'it-1',
+      orderId: 'ord-1',
+      kitchenBatchId: 'b-1',
+      parentItemId: null,
+      comboSlotId: null,
+      productId: 'p-1',
+      variantId: 'v-1',
+      stationId: 'st-1',
+      productNameSnapshot: 'Quesadilla',
+      variantNameSnapshot: null,
+      seatNumber: 1,
+      courseNumber: 1,
+      quantity: 1,
+      unitPriceCents: 4500,
+      allocatedPriceCents: 4500,
+      unitCostCents: 1500,
+      discountCents: 0,
+      taxCents: 0,
+      totalCents: 4500,
+      prepMinutes: 5,
+      prepStatus: 'SERVED',
+      fireAt: null,
+      startedAt: null,
+      readyAt: null,
+      servedAt: null,
+      notes: null,
+      hasAllergy: false,
+      voidReason: null,
+      voidedBy: null,
+      voidedAt: null,
+      modifiers: [],
+    },
+    {
+      id: 'it-2',
+      orderId: 'ord-1',
+      kitchenBatchId: 'b-1',
+      parentItemId: null,
+      comboSlotId: null,
+      productId: 'p-2',
+      variantId: 'v-2',
+      stationId: 'st-1',
+      productNameSnapshot: 'Taco',
+      variantNameSnapshot: null,
+      seatNumber: 2,
+      courseNumber: 1,
+      quantity: 2,
+      unitPriceCents: 3000,
+      allocatedPriceCents: 6000,
+      unitCostCents: 1000,
+      discountCents: 0,
+      taxCents: 0,
+      totalCents: 6000,
+      prepMinutes: 5,
+      prepStatus: 'SERVED',
+      fireAt: null,
+      startedAt: null,
+      readyAt: null,
+      servedAt: null,
+      notes: null,
+      hasAllergy: true,
+      voidReason: null,
+      voidedBy: null,
+      voidedAt: null,
+      modifiers: [
+        {
+          id: 'm-1',
+          orderItemId: 'it-2',
+          parentItemModifierId: null,
+          modifierId: 'mod-1',
+          groupNameSnapshot: 'Tortilla',
+          modifierNameSnapshot: 'Harina (gluten)',
+          quantity: 1,
+          unitPriceDeltaCents: 0,
+          totalPriceDeltaCents: 0,
+          costDeltaCents: 0,
+          isAllergy: true,
+        },
+      ],
+    },
+  ],
+};
+
+describe('Thermal ticket & ESC/POS formatter', () => {
+  it('formats 58mm receipt respecting 32-char line width with totals and change', () => {
+    const lines = buildThermalTicketLines({
+      kind: 'RECEIPT',
+      paperWidth: 58,
+      order: sampleOrder,
+      store: sampleStore,
+      diningOptionName: 'Aquí',
+      payment: {
+        methodName: 'Efectivo',
+        tenderedCents: 20000,
+        changeCents: 9500,
+      },
+    });
+
+    expect(lines.some((l) => l.includes('TAQUERIA EL ASADOR'))).toBe(true);
+    expect(lines.some((l) => l.includes('TOTAL') && l.includes('$105.00'))).toBe(true);
+    expect(lines.some((l) => l.includes('Cambio') && l.includes('$95.00'))).toBe(true);
+    expect(lines.every((l) => l.length <= 36)).toBe(true);
+  });
+
+  it('groups multi-seat kitchen ticket by PLATO 1 / PLATO 2 and highlights allergies', () => {
+    const lines = buildThermalTicketLines({
+      kind: 'KITCHEN',
+      paperWidth: 80,
+      order: sampleOrder,
+      store: sampleStore,
+      diningOptionName: 'Aquí',
+    });
+
+    const fullText = lines.join('\n');
+    expect(fullText).toContain('-- PLATO 1 --');
+    expect(fullText).toContain('-- PLATO 2 --');
+    expect(fullText).toContain('!! ALERGIA: Harina (gluten)');
+  });
+
+  it('wraps lines with ESC/POS init and cut commands', () => {
+    const payload = buildEscPosPayload(['LINEA 1', 'LINEA 2']);
+    expect(payload.startsWith('\x1B\x40')).toBe(true);
+    expect(payload).toContain('LINEA 1\nLINEA 2');
+    expect(payload.endsWith('\x1D\x56\x41\x03')).toBe(true);
+  });
+});

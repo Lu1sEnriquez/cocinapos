@@ -1,12 +1,2871 @@
-import { ModePlaceholderScreen } from '@/ui/ModePlaceholderScreen';
+import { router } from 'expo-router';
+import {
+  ArrowLeftRight,
+  Bell,
+  ChefHat,
+  ChevronDown,
+  Clock,
+  LayoutGrid,
+  List,
+  Menu as MenuIcon,
+  MessageSquare,
+  Minus,
+  MoreVertical,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  ShoppingBag,
+  Ticket,
+  Trash2,
+  User,
+  UserPlus,
+  Utensils,
+  X,
+} from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { Button, Dialog, Divider, Menu, Portal } from 'react-native-paper';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { PersistedOrderRecord } from '@/data/repository';
+import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
+import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import type {
+  ThermalTicketKind,
+  ThermalTicketPaymentInfo,
+} from '@/domain/printing/escpos';
+import { CheckoutModal } from '@/features/pos/CheckoutModal';
+import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
+import { CustomerModal } from '@/features/pos/CustomerModal';
+import { EditOrderItemModal } from '@/features/pos/EditOrderItemModal';
+import { MoveTableModal } from '@/features/pos/MoveTableModal';
+import { OpenOrdersModal } from '@/features/pos/OpenOrdersModal';
+import { PosPageBar } from '@/features/pos/PosPageBar';
+import { PosSidebar, type SidebarDestination } from '@/features/pos/PosSidebar';
+import { ProductTile } from '@/features/pos/ProductTile';
+import {
+  SaveTicketModal,
+  type SaveTicketModalMode,
+} from '@/features/pos/SaveTicketModal';
+import { SingleItemModal } from '@/features/pos/SingleItemModal';
+import { SlotPickerModal } from '@/features/pos/SlotPickerModal';
+import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { usePosStore } from '@/store/usePosStore';
+import { useAppTheme } from '@/ui/useAppTheme';
+import { formatCurrencyCents } from '@/utils/format';
+import { playPosSound } from '@/utils/posSounds';
+
+const GRID_GAP = 10;
+const GRID_PADDING = 12;
 
 export default function PosScreen() {
+  const { width } = useWindowDimensions();
+  const isWide = width >= 860;
+  const isPhone = width < 640;
+  const theme = useAppTheme();
+  const { colors } = theme;
+
+  const {
+    isReady,
+    isLoading,
+    error,
+    catalog,
+    orders,
+    activeOrderId,
+    posViewMode,
+    showProductImages,
+    storeProfile,
+    posLayoutPrefs,
+    posPages,
+    activePageId,
+    lastSyncedAt,
+    customers,
+    shifts,
+    shiftPromptDismissed,
+    draftDiningOptionId,
+    draftTableId,
+    draftCustomerId,
+    draftOrderName,
+    draftNotes,
+    activeSeatNumber,
+    bootstrap,
+    openShift,
+    dismissShiftPrompt,
+    updatePosLayoutPrefs,
+    setActiveSeatNumber,
+    setPosViewMode,
+    setActivePageId,
+    addPosPage,
+    renamePosPage,
+    setPageSlot,
+    swapPageSlots,
+    deletePosPage,
+    triggerManualSync,
+    createCustomer,
+    assignCustomerToActiveOrder,
+    saveOpenTicketAndSend,
+    startNewOrder,
+    selectOpenOrder,
+    setOrderDiningOption,
+    selectTable,
+    moveOrderToTable,
+    mergeOpenOrders,
+    addSingleItem,
+    addComboItem,
+    updateOrderItem,
+    removeDraftItem,
+    clearDraftItems,
+    voidSentItem,
+    sendActiveOrderToKitchen,
+    payOrder,
+    markOrderItemsServed,
+  } = usePosStore();
+
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [categoryMenuVisible, setCategoryMenuVisible] = useState(false);
+  const [diningMenuVisible, setDiningMenuVisible] = useState(false);
+  const [ticketMenuVisible, setTicketMenuVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moveTableOpen, setMoveTableOpen] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [saveTicketModalMode, setSaveTicketModalMode] =
+    useState<SaveTicketModalMode | null>(null);
+  const [shiftOpeningInput, setShiftOpeningInput] = useState('1000.00');
+
+  // On-grid Loyverse page customization state (supports gaps & tap/swap moving)
+  const [isEditingLayout, setIsEditingLayout] = useState(false);
+  const [movingFromSlot, setMovingFromSlot] = useState<number | null>(null);
+  const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
+  const [newPageDialogOpen, setNewPageDialogOpen] = useState(false);
+  const [newPageNameInput, setNewPageNameInput] = useState('');
+
+  const [singleModalProductId, setSingleModalProductId] = useState<string | null>(null);
+  const [comboModalProductId, setComboModalProductId] = useState<string | null>(null);
+  const [checkoutOrder, setCheckoutOrder] = useState<PersistedOrderRecord | null>(null);
+  const [thermalPreview, setThermalPreview] = useState<{
+    order: PersistedOrderRecord;
+    kind: ThermalTicketKind;
+    payment: ThermalTicketPaymentInfo | null;
+  } | null>(null);
+  const [openOrdersOpen, setOpenOrdersOpen] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
+  const [visibleSeatCount, setVisibleSeatCount] = useState(3);
+  const [snackMsg, setSnackMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (!snackMsg) return;
+    const timer = setTimeout(() => setSnackMsg(null), 2200);
+    return () => clearTimeout(timer);
+  }, [snackMsg]);
+
+  const activeOrder = useMemo(
+    () => orders.find((o) => o.id === activeOrderId) ?? null,
+    [orders, activeOrderId]
+  );
+
+  // Only count real saved open tickets (never an unsaved Mostrador draft currently being typed)
+  const openOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.status === 'OPEN' &&
+          (o.batches.length > 0 ||
+            o.tableId !== null ||
+            (o.items.length > 0 && o.id !== activeOrderId))
+      ),
+    [orders, activeOrderId]
+  );
+
+  const paidOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'PAID').length,
+    [orders]
+  );
+
+  const activeShift = useMemo(
+    () => shifts.find((s) => s.status === 'OPEN') ?? null,
+    [shifts]
+  );
+
+  const isBasicPosMode = posLayoutPrefs.operationMode === 'BASIC_POS';
+  const readyAlertsCount = useMemo(
+    () =>
+      openOrders.filter((o) => deriveOrderKitchenSummary(o.items).shouldNotifyPickup)
+        .length,
+    [openOrders]
+  );
+
+  if (!isReady || !catalog) {
+    return (
+      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.inkSecondary }]}>
+          {error ?? (isLoading ? 'Cargando menú y base local...' : 'Iniciando...')}
+        </Text>
+      </SafeAreaView>
+    );
+  }
+
+  const activeDiningOptionId =
+    activeOrder?.diningOptionId ??
+    draftDiningOptionId ??
+    catalog.diningOptions[0]?.id ??
+    null;
+  const activeDiningOption =
+    catalog.diningOptions.find((d) => d.id === activeDiningOptionId) ??
+    catalog.diningOptions[0];
+  const activeTableId = activeOrder ? activeOrder.tableId : draftTableId;
+  const activeTable = activeTableId
+    ? catalog.tables.find((t) => t.id === activeTableId) ?? null
+    : null;
+  const activeCustomerId = activeOrder ? (activeOrder.customerId ?? null) : draftCustomerId;
+  const activeCustomer = activeCustomerId
+    ? customers.find((c) => c.id === activeCustomerId) ?? null
+    : null;
+  const activeTicketNotes = activeOrder ? (activeOrder.notes ?? '') : draftNotes;
+  const isUnsavedMostradorTicket = !activeOrder || activeOrder.batches.length === 0;
+  const activePage = posPages.find((p) => p.id === activePageId) ?? null;
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const useBoardSlotsMode =
+    posViewMode === 'GRID' &&
+    Boolean(activePage) &&
+    selectedCategoryId === 'ALL' &&
+    normalizedQuery.length === 0;
+
+  const flatProducts = catalog.products.filter((meta) => {
+    if (!meta.product.sellStandalone) return false;
+    if (normalizedQuery.length > 0) {
+      return meta.product.name.toLowerCase().includes(normalizedQuery);
+    }
+    if (selectedCategoryId !== 'ALL') {
+      return meta.product.categoryId === selectedCategoryId;
+    }
+    if (activePage) {
+      const ids = new Set(Object.values(activePage.slots));
+      return ids.has(meta.product.id);
+    }
+    return true;
+  });
+
+  const effectiveCols = isPhone
+    ? posLayoutPrefs.mobileColumns
+    : posLayoutPrefs.tabletColumns;
+  const flatGridRows: (typeof flatProducts)[] = [];
+  for (let i = 0; i < flatProducts.length; i += effectiveCols) {
+    flatGridRows.push(flatProducts.slice(i, i + effectiveCols));
+  }
+
+  const activeCategoryLabel =
+    selectedCategoryId === 'ALL'
+      ? activePage
+        ? activePage.name
+        : 'Todos los artículos'
+      : (catalog.categories.find((c) => c.id === selectedCategoryId)?.name ??
+        'Categoría');
+
+  const draftItemsCount = activeOrder
+    ? activeOrder.items.filter((i) => i.prepStatus === 'DRAFT' && !i.parentItemId).length
+    : 0;
+
+  const activeOrderSummary = activeOrder
+    ? deriveOrderKitchenSummary(activeOrder.items)
+    : null;
+
+  const rootItems = activeOrder
+    ? activeOrder.items.filter((i) => i.parentItemId === null)
+    : [];
+  const totalCartUnits = rootItems
+    .filter((i) => i.prepStatus !== 'VOIDED')
+    .reduce((sum, i) => sum + i.quantity, 0);
+
+  const distinctSeatsInTicket = Array.from(
+    new Set(rootItems.map((i) => i.seatNumber))
+  ).sort((a, b) => {
+    if (a === 0) return 1;
+    if (b === 0) return -1;
+    return a - b;
+  });
+  const shouldGroupTicketByPlate =
+    distinctSeatsInTicket.length > 1 ||
+    distinctSeatsInTicket.some((s) => s !== 1) ||
+    activeSeatNumber !== 1;
+  const maxSeatShown = Math.max(
+    visibleSeatCount,
+    activeSeatNumber,
+    ...distinctSeatsInTicket.filter((s) => s > 0)
+  );
+
+  const editingItem =
+    editingItemId && activeOrder
+      ? (activeOrder.items.find((i) => i.id === editingItemId) ?? null)
+      : null;
+  const editingItemChildren =
+    editingItem && activeOrder
+      ? activeOrder.items.filter((i) => i.parentItemId === editingItem.id)
+      : [];
+
+  const handleProductPress = (productId: string) => {
+    const meta = catalog.products.find((p) => p.product.id === productId);
+    if (!meta) return;
+
+    if (meta.product.productType === 'COMBO') {
+      setComboModalProductId(productId);
+      return;
+    }
+
+    const productVariants = catalog.variants.filter((v) => v.productId === productId);
+    const attachedGroups = catalog.productModifierGroups.filter(
+      (g) => g.productId === productId
+    );
+
+    if (productVariants.length === 1 && attachedGroups.length === 0) {
+      const onlyVariant = productVariants[0];
+      void addSingleItem({
+        productId,
+        variantId: onlyVariant.id,
+        quantity: 1,
+      })
+        .then(() => {
+          playPosSound('TAP', posLayoutPrefs.enableSounds);
+          setSnackMsg(`+1 ${meta.product.name} agregado`);
+        })
+        .catch((err) =>
+          setSnackMsg(err instanceof Error ? err.message : 'Artículo no disponible')
+        );
+      return;
+    }
+
+    setSingleModalProductId(productId);
+  };
+
+  const handleBoardSlotPressInEditMode = (slotIndex: number, hasProduct: boolean) => {
+    if (!activePage) return;
+
+    if (movingFromSlot !== null) {
+      if (movingFromSlot === slotIndex) {
+        setMovingFromSlot(null);
+        return;
+      }
+      swapPageSlots(activePage.id, movingFromSlot, slotIndex);
+      setMovingFromSlot(null);
+      setSnackMsg('Posición actualizada');
+      return;
+    }
+
+    if (hasProduct) {
+      setMovingFromSlot(slotIndex);
+    } else {
+      setSlotPickerIndex(slotIndex);
+    }
+  };
+
+  const handleSaveButtonPress = () => {
+    if (isUnsavedMostradorTicket) {
+      setSaveTicketModalMode('SAVE_AND_SEND');
+      return;
+    }
+    void handleSendToKitchen();
+  };
+
+  const handleSendToKitchen = async () => {
+    try {
+      await sendActiveOrderToKitchen();
+      playPosSound('SENT', posLayoutPrefs.enableSounds);
+      setSnackMsg('Nuevos artículos enviados a cocina');
+    } catch (err) {
+      setSnackMsg(err instanceof Error ? err.message : 'No hay artículos nuevos');
+    }
+  };
+
+  const handleSidebarNavigate = (dest: SidebarDestination) => {
+    switch (dest) {
+      case 'SALES':
+        return;
+      case 'OPEN_TICKETS':
+        setOpenOrdersOpen(true);
+        return;
+      case 'RECEIPTS':
+        router.push('/receipts');
+        return;
+      case 'KDS':
+        router.push('/kds');
+        return;
+      case 'APPEARANCE':
+        router.push('/admin');
+        return;
+      case 'ITEMS':
+        router.push('/items');
+        return;
+      case 'SWITCH_MODE':
+        router.push('/');
+        return;
+      case 'SHIFT':
+        router.push('/shift');
+        return;
+      case 'CUSTOMERS':
+        setCustomerModalOpen(true);
+        return;
+    }
+  };
+
+  const openCustomizeTicketModal = () => {
+    setTicketMenuVisible(false);
+    setSaveTicketModalMode('EDIT_META');
+  };
+
+  const renderBoardGrid = () => {
+    if (!activePage) return null;
+    const productsById = new Map(catalog.products.map((m) => [m.product.id, m]));
+
+    // On phones in normal selling mode, reflow page products into configurable mobileColumns (2 or 3)
+    if (isPhone && !isEditingLayout) {
+      const mobileCols = posLayoutPrefs.mobileColumns;
+      const orderedMetas = Object.entries(activePage.slots)
+        .map(([idx, pid]) => ({ idx: Number(idx), meta: productsById.get(pid) ?? null }))
+        .filter((entry): entry is { idx: number; meta: NonNullable<typeof entry.meta> } =>
+          Boolean(entry.meta)
+        )
+        .sort((a, b) => a.idx - b.idx)
+        .map((e) => e.meta);
+
+      const mobileRows: (typeof orderedMetas)[] = [];
+      for (let i = 0; i < orderedMetas.length; i += mobileCols) {
+        mobileRows.push(orderedMetas.slice(i, i + mobileCols));
+      }
+
+      return (
+        <View style={styles.productGridRows}>
+          {mobileRows.map((row, rowIdx) => (
+            <View key={rowIdx} style={styles.productGridRow}>
+              {row.map((meta) => {
+                const defaultVar =
+                  catalog.variants.find(
+                    (v) => v.productId === meta.product.id && v.isDefault
+                  ) ?? catalog.variants.find((v) => v.productId === meta.product.id);
+                const resolved = defaultVar
+                  ? resolveVariantConfig(
+                      defaultVar,
+                      catalog.overrides,
+                      catalog.storeId,
+                      activeDiningOptionId
+                    )
+                  : null;
+                return (
+                  <ProductTile
+                    key={meta.product.id}
+                    meta={meta}
+                    priceCents={resolved?.priceCents ?? 0}
+                    isAvailable={resolved?.isAvailable ?? true}
+                    showImage={showProductImages}
+                    showPrice={posLayoutPrefs.showPriceOnGrid}
+                    viewMode="GRID"
+                    tileStyle={posLayoutPrefs.tileStyle}
+                    tileRadius={posLayoutPrefs.tileRadius}
+                    tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                    onPress={() => handleProductPress(meta.product.id)}
+                  />
+                );
+              })}
+              {Array.from({ length: mobileCols - row.length }).map((_, spIdx) => (
+                <View key={`msp-${spIdx}`} style={styles.emptyGapCell} />
+              ))}
+            </View>
+          ))}
+        </View>
+      );
+    }
+
+    const cols = isPhone ? posLayoutPrefs.mobileColumns : posLayoutPrefs.tabletColumns;
+    const maxAssignedSlot = Object.keys(activePage.slots).reduce(
+      (max, k) => Math.max(max, Number(k)),
+      -1
+    );
+    const rows = Math.max(
+      activePage.rows,
+      Math.ceil((maxAssignedSlot + 1) / cols)
+    );
+
+    return (
+      <View style={styles.productGridRows}>
+        {Array.from({ length: rows }).map((_, rowIdx) => (
+          <View key={rowIdx} style={styles.productGridRow}>
+            {Array.from({ length: cols }).map((__, colIdx) => {
+              const slotIndex = rowIdx * cols + colIdx;
+              const productId = activePage.slots[slotIndex] ?? null;
+              const meta = productId ? productsById.get(productId) ?? null : null;
+
+              if (!meta) {
+                if (!isEditingLayout) {
+                  // Intentional empty gap preserving spatial muscle memory
+                  return <View key={slotIndex} style={styles.emptyGapCell} />;
+                }
+
+                const isDropTarget = movingFromSlot !== null;
+                return (
+                  <Pressable
+                    key={slotIndex}
+                    onPress={() => handleBoardSlotPressInEditMode(slotIndex, false)}
+                    style={[
+                      styles.editableEmptyCell,
+                      {
+                        borderColor: isDropTarget ? colors.primary : colors.borderStrong,
+                        backgroundColor: isDropTarget
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    {isDropTarget ? (
+                      <>
+                        <ArrowLeftRight size={18} color={colors.primary} />
+                        <Text style={[styles.dropHintText, { color: colors.primary }]}>
+                          Mover aquí
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={20} color={colors.inkMuted} />
+                        <Text style={[styles.dropHintText, { color: colors.inkMuted }]}>
+                          Agregar
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                );
+              }
+
+              const defaultVar =
+                catalog.variants.find(
+                  (v) => v.productId === meta.product.id && v.isDefault
+                ) ?? catalog.variants.find((v) => v.productId === meta.product.id);
+              const resolved = defaultVar
+                ? resolveVariantConfig(
+                    defaultVar,
+                    catalog.overrides,
+                    catalog.storeId,
+                    activeDiningOptionId
+                  )
+                : null;
+
+              if (isEditingLayout) {
+                const isSelectedSource = movingFromSlot === slotIndex;
+                return (
+                  <View key={slotIndex} style={styles.editableTileWrap}>
+                    <ProductTile
+                      meta={meta}
+                      priceCents={resolved?.priceCents ?? 0}
+                      isAvailable={true}
+                      showImage={showProductImages}
+                      showPrice={posLayoutPrefs.showPriceOnGrid}
+                      viewMode="GRID"
+                      tileStyle={posLayoutPrefs.tileStyle}
+                      tileRadius={posLayoutPrefs.tileRadius}
+                      tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                      onPress={() => handleBoardSlotPressInEditMode(slotIndex, true)}
+                    />
+                    <Pressable
+                      onPress={() => setPageSlot(activePage.id, slotIndex, null)}
+                      style={[
+                        styles.clearSlotBadge,
+                        { backgroundColor: colors.danger },
+                      ]}>
+                      <X size={12} color="#FFFFFF" />
+                    </Pressable>
+                    {isSelectedSource ? (
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.movingRing,
+                          { borderColor: colors.primary },
+                        ]}>
+                        <View
+                          style={[
+                            styles.movingPill,
+                            { backgroundColor: colors.primary },
+                          ]}>
+                          <Text style={styles.movingPillText}>Moviendo...</Text>
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }
+
+              return (
+                <ProductTile
+                  key={slotIndex}
+                  meta={meta}
+                  priceCents={resolved?.priceCents ?? 0}
+                  isAvailable={resolved?.isAvailable ?? true}
+                  showImage={showProductImages}
+                  showPrice={posLayoutPrefs.showPriceOnGrid}
+                  viewMode="GRID"
+                  tileStyle={posLayoutPrefs.tileStyle}
+                  tileRadius={posLayoutPrefs.tileRadius}
+                  tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                  onPress={() => handleProductPress(meta.product.id)}
+                />
+              );
+            })}
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  const renderCatalogPane = () => (
+    <View style={[styles.catalogPane, { backgroundColor: colors.canvas }]}>
+      <View
+        style={[
+          styles.catalogToolbar,
+          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        ]}>
+        <Menu
+          visible={categoryMenuVisible}
+          onDismiss={() => setCategoryMenuVisible(false)}
+          anchor={
+            <Pressable
+              onPress={() => setCategoryMenuVisible(true)}
+              style={[
+                styles.categoryDropdown,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[styles.categoryDropdownText, { color: colors.ink }]}
+                numberOfLines={1}>
+                {activeCategoryLabel}
+              </Text>
+              <ChevronDown size={16} color={colors.inkSecondary} />
+            </Pressable>
+          }>
+          <Menu.Item
+            onPress={() => {
+              setSelectedCategoryId('ALL');
+              setCategoryMenuVisible(false);
+            }}
+            title="Todos los artículos"
+          />
+          <Divider />
+          {catalog.categories.map((cat) => (
+            <Menu.Item
+              key={cat.id}
+              onPress={() => {
+                setSelectedCategoryId(cat.id);
+                setActivePageId('ALL');
+                setIsEditingLayout(false);
+                setMovingFromSlot(null);
+                setCategoryMenuVisible(false);
+              }}
+              title={cat.name}
+            />
+          ))}
+        </Menu>
+
+        <View
+          style={[
+            styles.searchBox,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+            },
+          ]}>
+          <Search size={16} color={colors.inkMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={(txt) => {
+              setSearchQuery(txt);
+              if (txt.trim()) {
+                setIsEditingLayout(false);
+                setMovingFromSlot(null);
+              }
+            }}
+            placeholder="Buscar platillo o combo..."
+            placeholderTextColor={colors.inkMuted}
+            style={[styles.searchInput, { color: colors.ink }]}
+          />
+          {searchQuery.length > 0 ? (
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              <X size={15} color={colors.inkMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <Pressable
+          onPress={() => {
+            setIsEditingLayout(false);
+            setMovingFromSlot(null);
+            setPosViewMode(posViewMode === 'GRID' ? 'LIST' : 'GRID');
+          }}
+          style={[
+            styles.iconToggleBtn,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.border,
+            },
+          ]}>
+          {posViewMode === 'GRID' ? (
+            <List size={18} color={colors.inkSecondary} />
+          ) : (
+            <LayoutGrid size={18} color={colors.inkSecondary} />
+          )}
+        </Pressable>
+      </View>
+
+      {!isWide && posLayoutPrefs.enableSeatSelection ? (
+        <View
+          style={[
+            styles.mobileSeatBar,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.seatStripScroll}
+            contentContainerStyle={styles.seatStripContent}>
+            <Text style={[styles.seatStripLabel, { color: colors.inkMuted }]}>
+              Plato:
+            </Text>
+            {Array.from({ length: maxSeatShown }, (_, idx) => idx + 1).map((seat) => {
+              const active = activeSeatNumber === seat;
+              return (
+                <Pressable
+                  key={seat}
+                  onPress={() => setActiveSeatNumber(seat)}
+                  style={[
+                    styles.seatMiniChip,
+                    {
+                      borderColor: active ? colors.primary : colors.border,
+                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.seatMiniText,
+                      { color: active ? '#FFFFFF' : colors.inkSecondary },
+                    ]}>
+                    P{seat}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={() => setActiveSeatNumber(0)}
+              style={[
+                styles.seatMiniChip,
+                {
+                  borderColor: activeSeatNumber === 0 ? colors.primary : colors.border,
+                  backgroundColor:
+                    activeSeatNumber === 0 ? colors.primary : colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.seatMiniText,
+                  { color: activeSeatNumber === 0 ? '#FFFFFF' : colors.inkSecondary },
+                ]}>
+                Centro
+              </Text>
+            </Pressable>
+            {maxSeatShown < 10 ? (
+              <Pressable
+                onPress={() => {
+                  const next = maxSeatShown + 1;
+                  setVisibleSeatCount(next);
+                  setActiveSeatNumber(next);
+                }}
+                style={[
+                  styles.seatAddChip,
+                  { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                ]}>
+                <Plus size={12} color={colors.inkSecondary} />
+              </Pressable>
+            ) : null}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {isEditingLayout && activePage ? (
+        <View
+          style={[
+            styles.editLayoutBanner,
+            {
+              backgroundColor: colors.primarySoft,
+              borderBottomColor: colors.primaryBorder,
+            },
+          ]}>
+          <View style={styles.editBannerLeft}>
+            <TextInput
+              value={activePage.name}
+              onChangeText={(txt) => renamePosPage(activePage.id, txt)}
+              style={[
+                styles.pageNameInlineInput,
+                {
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.surface,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <Text style={[styles.editHintText, { color: colors.primary }]}>
+              {movingFromSlot !== null
+                ? 'Toca cualquier celda (vacía u ocupada) para mover o intercambiar'
+                : 'Toca un producto para moverlo o toca + para agregar en esa celda'}
+            </Text>
+          </View>
+          {posPages.length > 1 ? (
+            <Pressable
+              onPress={() => {
+                deletePosPage(activePage.id);
+                setIsEditingLayout(false);
+                setMovingFromSlot(null);
+                setSnackMsg('Página eliminada');
+              }}
+              style={[
+                styles.deletePageMiniBtn,
+                { backgroundColor: colors.dangerSoft },
+              ]}>
+              <Trash2 size={15} color={colors.danger} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      <ScrollView contentContainerStyle={styles.productsScroll}>
+        {useBoardSlotsMode ? (
+          renderBoardGrid()
+        ) : flatProducts.length === 0 ? (
+          <View style={styles.emptyCatalog}>
+            <Text style={[styles.emptyCatalogTitle, { color: colors.ink }]}>
+              No se encontraron productos
+            </Text>
+          </View>
+        ) : posViewMode === 'GRID' ? (
+          <View style={styles.productGridRows}>
+            {flatGridRows.map((row, rowIdx) => (
+              <View key={rowIdx} style={styles.productGridRow}>
+                {row.map((meta) => {
+                  const p = meta.product;
+                  const defaultVar =
+                    catalog.variants.find((v) => v.productId === p.id && v.isDefault) ??
+                    catalog.variants.find((v) => v.productId === p.id);
+                  const resolved = defaultVar
+                    ? resolveVariantConfig(
+                        defaultVar,
+                        catalog.overrides,
+                        catalog.storeId,
+                        activeDiningOptionId
+                      )
+                    : null;
+
+                  return (
+                    <ProductTile
+                      key={p.id}
+                      meta={meta}
+                      priceCents={resolved?.priceCents ?? 0}
+                      isAvailable={resolved?.isAvailable ?? true}
+                      showImage={showProductImages}
+                      showPrice={posLayoutPrefs.showPriceOnGrid}
+                      viewMode="GRID"
+                      tileStyle={posLayoutPrefs.tileStyle}
+                      tileRadius={posLayoutPrefs.tileRadius}
+                      tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                      onPress={() => handleProductPress(p.id)}
+                    />
+                  );
+                })}
+                {Array.from({ length: effectiveCols - row.length }).map((_, spacerIdx) => (
+                  <View key={`sp-${spacerIdx}`} style={styles.emptyGapCell} />
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.productList}>
+            {flatProducts.map((meta) => {
+              const p = meta.product;
+              const defaultVar =
+                catalog.variants.find((v) => v.productId === p.id && v.isDefault) ??
+                catalog.variants.find((v) => v.productId === p.id);
+              const resolved = defaultVar
+                ? resolveVariantConfig(
+                    defaultVar,
+                    catalog.overrides,
+                    catalog.storeId,
+                    activeDiningOptionId
+                  )
+                : null;
+
+              return (
+                <ProductTile
+                  key={p.id}
+                  meta={meta}
+                  priceCents={resolved?.priceCents ?? 0}
+                  isAvailable={resolved?.isAvailable ?? true}
+                  showImage={showProductImages}
+                  viewMode="LIST"
+                  onPress={() => handleProductPress(p.id)}
+                />
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      <PosPageBar
+        pages={posPages}
+        activePageId={selectedCategoryId === 'ALL' ? activePageId : 'ALL'}
+        isEditingLayout={isEditingLayout}
+        onSelectPage={(pageId) => {
+          setSelectedCategoryId('ALL');
+          setSearchQuery('');
+          setIsEditingLayout(false);
+          setMovingFromSlot(null);
+          setActivePageId(pageId);
+        }}
+        onToggleEditLayout={() => {
+          if (posViewMode !== 'GRID') setPosViewMode('GRID');
+          setSelectedCategoryId('ALL');
+          setSearchQuery('');
+          setMovingFromSlot(null);
+          setIsEditingLayout((prev) => !prev);
+        }}
+        onCreatePage={() => {
+          setNewPageNameInput(`Página ${posPages.length + 1}`);
+          setNewPageDialogOpen(true);
+        }}
+      />
+    </View>
+  );
+
+  const activeTicketDisplayTitle = (() => {
+    if (!activeOrder) {
+      return draftOrderName.trim() || 'Mostrador';
+    }
+    const raw = activeOrder.orderName?.trim() ?? '';
+    if (
+      !raw ||
+      raw === `Mostrador ${activeOrder.displayNumber}` ||
+      raw === `Ticket ${activeOrder.displayNumber}` ||
+      raw === `Pedido ${activeOrder.displayNumber}`
+    ) {
+      return activeTable?.name ?? 'Mostrador';
+    }
+    return raw;
+  })();
+
+  const renderTicketPane = () => (
+    <View
+      style={[
+        styles.ticketPane,
+        { backgroundColor: colors.surface, borderLeftColor: colors.border },
+      ]}>
+      <View style={[styles.ticketHeader, { borderBottomColor: colors.border }]}>
+        <View style={styles.ticketTitleRow}>
+          <Pressable onPress={openCustomizeTicketModal} style={styles.ticketTitleLeft}>
+            <View style={styles.ticketTitleInline}>
+              <Text style={[styles.ticketTitle, { color: colors.ink }]} numberOfLines={1}>
+                {activeTicketDisplayTitle}
+              </Text>
+              {activeOrder ? (
+                <Text style={[styles.folioPill, { color: colors.inkMuted }]}>
+                  #{activeOrder.displayNumber}
+                </Text>
+              ) : null}
+              <Pencil size={13} color={colors.inkMuted} />
+            </View>
+          </Pressable>
+
+          <View style={styles.ticketHeaderBtns}>
+            <Pressable
+              onPress={() => setCustomerModalOpen(true)}
+              style={[
+                styles.smallIconBtn,
+                {
+                  backgroundColor: activeCustomer
+                    ? colors.primarySoft
+                    : colors.surfaceSubtle,
+                  borderColor: activeCustomer ? colors.primaryBorder : colors.border,
+                },
+              ]}>
+              <UserPlus
+                size={16}
+                color={activeCustomer ? colors.primary : colors.inkSecondary}
+              />
+            </Pressable>
+
+            <Menu
+              visible={ticketMenuVisible}
+              onDismiss={() => setTicketMenuVisible(false)}
+              anchor={
+                <Pressable
+                  onPress={() => setTicketMenuVisible(true)}
+                  style={[
+                    styles.smallIconBtn,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <MoreVertical size={16} color={colors.inkSecondary} />
+                </Pressable>
+              }>
+              <Menu.Item
+                onPress={openCustomizeTicketModal}
+                title="Personalizar ticket / mesa"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  setCustomerModalOpen(true);
+                }}
+                title="Asignar / crear cliente"
+              />
+              <Menu.Item
+                disabled={!activeOrder}
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  setMoveTableOpen(true);
+                }}
+                title="Mover a otra mesa"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  startNewOrder();
+                  setSnackMsg('Nueva venta en mostrador lista');
+                }}
+                title="Nuevo pedido (Mostrador)"
+              />
+              <Menu.Item
+                disabled={!activeOrder || rootItems.length === 0}
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  if (activeOrder) {
+                    setThermalPreview({
+                      order: activeOrder,
+                      kind: 'PREBILL',
+                      payment: null,
+                    });
+                  }
+                }}
+                title="Pre-cuenta / Simular ticket"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  setOpenOrdersOpen(true);
+                }}
+                title="Ver tickets abiertos"
+              />
+              <Menu.Item
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  router.push('/receipts');
+                }}
+                title="Ver recibos cobrados"
+              />
+              <Divider />
+              <Menu.Item
+                disabled={draftItemsCount === 0}
+                onPress={() => {
+                  setTicketMenuVisible(false);
+                  void clearDraftItems();
+                  setSnackMsg('Borrador despejado');
+                }}
+                title="Despejar borrador"
+              />
+            </Menu>
+          </View>
+        </View>
+
+        {activeCustomer || activeTicketNotes ? (
+          <View style={styles.ticketBadgesRow}>
+            {activeCustomer ? (
+              <Pressable
+                onPress={() => setCustomerModalOpen(true)}
+                style={[
+                  styles.customerChip,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <User size={13} color={colors.primary} />
+                <Text
+                  style={[styles.customerChipText, { color: colors.primary }]}
+                  numberOfLines={1}>
+                  {activeCustomer.name}
+                  {activeCustomer.phone ? ` · ${activeCustomer.phone}` : ''}
+                </Text>
+              </Pressable>
+            ) : null}
+            {activeTicketNotes ? (
+              <Pressable
+                onPress={openCustomizeTicketModal}
+                style={[
+                  styles.noteChip,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <MessageSquare size={12} color={colors.inkSecondary} />
+                <Text
+                  style={[styles.noteChipText, { color: colors.inkSecondary }]}
+                  numberOfLines={1}>
+                  {activeTicketNotes}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* Compact Loyverse-style select row (no cluttered horizontal table scroll!) */}
+        <View style={styles.compactSelectorsRow}>
+          <Menu
+            visible={diningMenuVisible}
+            onDismiss={() => setDiningMenuVisible(false)}
+            anchor={
+              <Pressable
+                onPress={() => setDiningMenuVisible(true)}
+                style={[
+                  styles.compactSelect,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.compactSelectText, { color: colors.ink }]}>
+                  {activeDiningOption?.name ?? 'Aquí'}
+                </Text>
+                <ChevronDown size={15} color={colors.inkSecondary} />
+              </Pressable>
+            }>
+            {catalog.diningOptions.map((opt) => (
+              <Menu.Item
+                key={opt.id}
+                onPress={() => {
+                  setDiningMenuVisible(false);
+                  void setOrderDiningOption(opt.id);
+                }}
+                title={opt.name}
+              />
+            ))}
+          </Menu>
+
+          <Pressable
+            onPress={openCustomizeTicketModal}
+            style={[
+              styles.tableBadgeBtn,
+              {
+                borderColor: activeTable ? colors.primaryBorder : colors.border,
+                backgroundColor: activeTable
+                  ? colors.primarySoft
+                  : colors.surfaceSubtle,
+              },
+            ]}>
+            <Utensils
+              size={14}
+              color={activeTable ? colors.primary : colors.inkSecondary}
+            />
+            <Text
+              style={[
+                styles.tableBadgeText,
+                { color: activeTable ? colors.primary : colors.inkSecondary },
+              ]}
+              numberOfLines={1}>
+              {activeTable ? activeTable.name : 'Personalizar / Mesa'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Compact Plato / Persona selector (0 extra modifier taps!) */}
+        {posLayoutPrefs.enableSeatSelection ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.seatStripScroll}
+            contentContainerStyle={styles.seatStripContent}>
+            <Text style={[styles.seatStripLabel, { color: colors.inkMuted }]}>
+              Plato:
+            </Text>
+            {Array.from({ length: maxSeatShown }, (_, idx) => idx + 1).map((seat) => {
+              const active = activeSeatNumber === seat;
+              return (
+                <Pressable
+                  key={seat}
+                  onPress={() => setActiveSeatNumber(seat)}
+                  style={[
+                    styles.seatMiniChip,
+                    {
+                      borderColor: active ? colors.primary : colors.border,
+                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.seatMiniText,
+                      { color: active ? '#FFFFFF' : colors.inkSecondary },
+                    ]}>
+                    P{seat}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={() => setActiveSeatNumber(0)}
+              style={[
+                styles.seatMiniChip,
+                {
+                  borderColor: activeSeatNumber === 0 ? colors.primary : colors.border,
+                  backgroundColor:
+                    activeSeatNumber === 0 ? colors.primary : colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.seatMiniText,
+                  { color: activeSeatNumber === 0 ? '#FFFFFF' : colors.inkSecondary },
+                ]}>
+                Centro
+              </Text>
+            </Pressable>
+            {maxSeatShown < 10 ? (
+              <Pressable
+                onPress={() => {
+                  const next = maxSeatShown + 1;
+                  setVisibleSeatCount(next);
+                  setActiveSeatNumber(next);
+                }}
+                style={[
+                  styles.seatAddChip,
+                  { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                ]}>
+                <Plus size={12} color={colors.inkSecondary} />
+              </Pressable>
+            ) : null}
+          </ScrollView>
+        ) : null}
+
+        {activeOrderSummary?.shouldNotifyPickup && activeOrder ? (
+          <Pressable
+            onPress={() => void markOrderItemsServed(activeOrder.id)}
+            style={[
+              styles.pickupBanner,
+              {
+                backgroundColor: colors.successSoft,
+                borderColor: colors.successBorder,
+              },
+            ]}>
+            <View style={styles.pickupLeft}>
+              <Bell size={15} color={colors.success} />
+              <Text style={[styles.pickupText, { color: colors.success }]}>
+                {activeOrderSummary.readyCount} platillo(s) LISTO para entregar
+              </Text>
+            </View>
+            <Text style={[styles.pickupAction, { color: colors.success }]}>
+              Entregado
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      <ScrollView contentContainerStyle={styles.ticketItemsList}>
+        {rootItems.length === 0 ? (
+          <View style={styles.emptyTicket}>
+            <View
+              style={[
+                styles.emptyIconCircle,
+                { backgroundColor: colors.surfaceMuted },
+              ]}>
+              <ShoppingBag size={24} color={colors.inkMuted} />
+            </View>
+            <Text style={[styles.emptyTicketTitle, { color: colors.ink }]}>
+              Mostrador listo
+            </Text>
+            <Text style={[styles.emptyTicketBody, { color: colors.inkMuted }]}>
+              Toca un producto para iniciar una venta.
+            </Text>
+          </View>
+        ) : (
+          (shouldGroupTicketByPlate ? distinctSeatsInTicket : [null]).map(
+            (seatGroup) => {
+              const itemsInGroup =
+                seatGroup === null
+                  ? rootItems
+                  : rootItems.filter((i) => i.seatNumber === seatGroup);
+
+              return (
+                <View key={seatGroup === null ? 'all' : `seat-${seatGroup}`} style={styles.plateGroup}>
+                  {seatGroup !== null ? (
+                    <Pressable
+                      onPress={() => setActiveSeatNumber(seatGroup)}
+                      style={[
+                        styles.plateDividerRow,
+                        {
+                          backgroundColor:
+                            activeSeatNumber === seatGroup
+                              ? colors.primarySoft
+                              : colors.surfaceMuted,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.plateDividerText,
+                          {
+                            color:
+                              activeSeatNumber === seatGroup
+                                ? colors.primary
+                                : colors.inkSecondary,
+                          },
+                        ]}>
+                        {seatGroup === 0 ? 'CENTRO / COMPARTIR' : `PLATO ${seatGroup}`}
+                      </Text>
+                      <Text style={[styles.plateDividerCount, { color: colors.inkMuted }]}>
+                        {itemsInGroup
+                          .filter((i) => i.prepStatus !== 'VOIDED')
+                          .reduce((s, i) => s + i.quantity, 0)}{' '}
+                        art.
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
+                  {itemsInGroup.map((item) => {
+            const children = activeOrder
+              ? activeOrder.items.filter((c) => c.parentItemId === item.id)
+              : [];
+            const isCombo = children.length > 0;
+            const isVoided = item.prepStatus === 'VOIDED';
+            const itemTotalCents = isCombo
+              ? Math.max(
+                  0,
+                  item.unitPriceCents * item.quantity -
+                    item.discountCents +
+                    children.reduce((sum, c) => sum + c.totalCents, 0)
+                )
+              : item.totalCents;
+
+            const statusColor =
+              item.prepStatus === 'READY'
+                ? colors.success
+                : item.prepStatus === 'VOIDED'
+                  ? colors.danger
+                  : item.prepStatus === 'COOKING' || item.prepStatus === 'QUEUED'
+                    ? colors.warning
+                    : colors.inkMuted;
+
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => setEditingItemId(item.id)}
+                style={({ pressed }) => [
+                  styles.lineCard,
+                  {
+                    borderColor: colors.border,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                  pressed && { backgroundColor: colors.surfaceMuted },
+                  isVoided && styles.voidedCard,
+                ]}>
+                <View style={styles.lineTop}>
+                  <View style={styles.lineMain}>
+                    <Text
+                      style={[
+                        styles.lineName,
+                        { color: colors.ink },
+                        isVoided && styles.strikeText,
+                      ]}>
+                      {item.quantity}× {item.productNameSnapshot}
+                      {item.variantNameSnapshot ? ` (${item.variantNameSnapshot})` : ''}
+                    </Text>
+                    {item.prepStatus !== 'DRAFT' ||
+                    (item.discountCents > 0 && !isVoided) ||
+                    item.hasAllergy ? (
+                      <View style={styles.lineMetaRow}>
+                        {item.prepStatus !== 'DRAFT' ? (
+                          <Text style={[styles.lineStatusTag, { color: statusColor }]}>
+                            {item.prepStatus === 'READY'
+                              ? 'LISTO'
+                              : item.prepStatus === 'SERVED'
+                                ? 'Entregado'
+                                : item.prepStatus === 'VOIDED'
+                                  ? `Anulado${item.voidReason ? `: ${item.voidReason}` : ''}`
+                                  : 'En cocina'}
+                          </Text>
+                        ) : null}
+                        {item.discountCents > 0 && !isVoided ? (
+                          <Text style={[styles.discountTag, { color: colors.success }]}>
+                            -{formatCurrencyCents(item.discountCents)}
+                          </Text>
+                        ) : null}
+                        {item.hasAllergy ? (
+                          <Text
+                            style={[
+                              styles.allergyPill,
+                              { backgroundColor: colors.danger },
+                            ]}>
+                            ALERGIA
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.lineRightCol}>
+                    <Text
+                      style={[
+                        styles.linePrice,
+                        { color: colors.ink },
+                        isVoided && styles.strikeText,
+                      ]}>
+                      {formatCurrencyCents(itemTotalCents)}
+                    </Text>
+
+                    {item.prepStatus === 'DRAFT' && !isCombo && activeOrder ? (
+                      <View
+                        style={[
+                          styles.inlineStepper,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.borderStrong,
+                          },
+                        ]}>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            if (item.quantity <= 1) {
+                              void removeDraftItem(item.id);
+                            } else {
+                              void updateOrderItem(activeOrder.id, item.id, {
+                                quantity: item.quantity - 1,
+                              });
+                            }
+                          }}
+                          style={styles.stepperBtn}>
+                          <Minus size={13} color={colors.inkSecondary} />
+                        </Pressable>
+                        <Text style={[styles.stepperQty, { color: colors.ink }]}>
+                          {item.quantity}
+                        </Text>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            void updateOrderItem(activeOrder.id, item.id, {
+                              quantity: item.quantity + 1,
+                            });
+                          }}
+                          style={styles.stepperBtn}>
+                          <Plus size={13} color={colors.primary} />
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+
+                {!isCombo && item.modifiers.length > 0 ? (
+                  <Text style={[styles.modsText, { color: colors.inkSecondary }]}>
+                    {item.modifiers.map((m) => m.modifierNameSnapshot).join(' · ')}
+                  </Text>
+                ) : null}
+
+                {isCombo ? (
+                  <View
+                    style={[
+                      styles.comboChildrenBox,
+                      { borderLeftColor: colors.primaryBorder },
+                    ]}>
+                    {children.map((child) => {
+                      const stationName = catalog.stations.find(
+                        (s) => s.id === child.stationId
+                      )?.name;
+                      return (
+                        <View key={child.id} style={styles.comboChildRow}>
+                          <Text style={[styles.comboChildName, { color: colors.ink }]}>
+                            {child.quantity}× {child.productNameSnapshot}
+                            {child.variantNameSnapshot
+                              ? ` (${child.variantNameSnapshot})`
+                              : ''}
+                            {stationName ? ` · ${stationName}` : ''}
+                          </Text>
+                          {child.modifiers.length > 0 ? (
+                            <Text
+                              style={[
+                                styles.comboChildMods,
+                                {
+                                  color: child.hasAllergy
+                                    ? colors.danger
+                                    : colors.inkSecondary,
+                                },
+                              ]}>
+                              {child.modifiers
+                                .map((m) =>
+                                  m.unitPriceDeltaCents > 0
+                                    ? `${m.modifierNameSnapshot} (+${formatCurrencyCents(
+                                        m.unitPriceDeltaCents
+                                      )})`
+                                    : m.modifierNameSnapshot
+                                )
+                                .join(', ')}
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {item.notes ? (
+                  <Text style={[styles.noteText, { color: colors.inkSecondary }]}>
+                    Nota: {item.notes}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+                </View>
+              );
+            }
+          )
+        )}
+      </ScrollView>
+
+      {/* Classic 2-button Loyverse footer: Save/Open Tickets + Charge */}
+      <View
+        style={[
+          styles.ticketFooter,
+          { borderTopColor: colors.border, backgroundColor: colors.surface },
+        ]}>
+        <View style={styles.totalRow}>
+          <Text style={[styles.totalLabel, { color: colors.inkSecondary }]}>Total</Text>
+          <Text style={[styles.totalAmount, { color: colors.ink }]}>
+            {formatCurrencyCents(activeOrder?.totalCents ?? 0)}
+          </Text>
+        </View>
+
+        <View style={styles.footerActions}>
+          {draftItemsCount > 0 ? (
+            <Pressable
+              onPress={handleSaveButtonPress}
+              style={({ pressed }) => [
+                styles.leftPrimaryBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+                pressed && { opacity: 0.8 },
+              ]}>
+              <Send size={16} color={colors.primary} />
+              <Text style={[styles.leftPrimaryText, { color: colors.primary }]}>
+                {isUnsavedMostradorTicket
+                  ? `Guardar (${draftItemsCount})`
+                  : `Guardar / Cocina (${draftItemsCount})`}
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => setOpenOrdersOpen(true)}
+              style={({ pressed }) => [
+                styles.leftPrimaryBtn,
+                {
+                  backgroundColor:
+                    readyAlertsCount > 0 ? colors.successSoft : colors.surfaceSubtle,
+                  borderColor:
+                    readyAlertsCount > 0 ? colors.successBorder : colors.borderStrong,
+                },
+                pressed && { opacity: 0.8 },
+              ]}>
+              <Ticket
+                size={16}
+                color={readyAlertsCount > 0 ? colors.success : colors.ink}
+              />
+              <Text
+                style={[
+                  styles.leftPrimaryText,
+                  { color: readyAlertsCount > 0 ? colors.success : colors.ink },
+                ]}>
+                Tickets ({openOrders.length})
+                {readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}
+              </Text>
+            </Pressable>
+          )}
+
+          <Pressable
+            disabled={!activeOrder || activeOrder.totalCents <= 0}
+            onPress={() => {
+              if (activeOrder) setCheckoutOrder(activeOrder);
+            }}
+            style={({ pressed }) => [
+              styles.chargeBtn,
+              { backgroundColor: colors.primary },
+              pressed && { backgroundColor: colors.primaryPressed },
+              (!activeOrder || activeOrder.totalCents <= 0) && styles.disabledBtn,
+            ]}>
+            <Text style={styles.chargeBtnText}>
+              Cobrar {formatCurrencyCents(activeOrder?.totalCents ?? 0)}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+
   return (
-    <ModePlaceholderScreen
-      title="Caja / Ventas"
-      subtitle="Cuadrícula y lista de productos, armado rápido de combos, cuenta abierta, cobro e impresión térmica."
-      badge="Modo Caja"
-      accentColor="#16A34A"
-    />
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
+      <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
+        <View style={styles.topLeft}>
+          <Pressable
+            onPress={() => setSidebarOpen(true)}
+            style={({ pressed }) => [
+              styles.menuBtn,
+              pressed && { backgroundColor: 'rgba(255,255,255,0.2)' },
+            ]}
+            hitSlop={8}>
+            <MenuIcon size={22} color="#FFFFFF" />
+          </Pressable>
+          <View>
+            <Text style={styles.topTitle}>Ventas</Text>
+            <Text style={styles.topSub}>{catalog.storeName}</Text>
+          </View>
+        </View>
+
+        <View style={styles.topActions}>
+          <Pressable
+            onPress={() => setOpenOrdersOpen(true)}
+            style={[
+              styles.topActionBtn,
+              readyAlertsCount > 0 && { backgroundColor: colors.success },
+            ]}>
+            <Ticket size={16} color="#FFFFFF" />
+            <Text style={styles.topActionText}>
+              Abiertos ({openOrders.length})
+              {readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}
+            </Text>
+          </Pressable>
+
+          {!isBasicPosMode ? (
+            <Pressable onPress={() => router.push('/kds')} style={styles.topActionBtn}>
+              <ChefHat size={16} color="#FFFFFF" />
+              <Text style={styles.topActionText}>Cocina</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      {!isWide ? (
+        <View
+          style={[
+            styles.mobileSwitchBar,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}>
+          <Pressable
+            onPress={() => setMobilePane('MENU')}
+            style={[
+              styles.mobileTab,
+              mobilePane === 'MENU' && { borderBottomColor: colors.primary },
+            ]}>
+            <Text
+              style={[
+                styles.mobileTabText,
+                {
+                  color:
+                    mobilePane === 'MENU' ? colors.primary : colors.inkSecondary,
+                },
+              ]}>
+              Menú
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setMobilePane('TICKET')}
+            style={[
+              styles.mobileTab,
+              mobilePane === 'TICKET' && { borderBottomColor: colors.primary },
+            ]}>
+            <Text
+              style={[
+                styles.mobileTabText,
+                {
+                  color:
+                    mobilePane === 'TICKET' ? colors.primary : colors.inkSecondary,
+                },
+              ]}>
+              Cuenta ({rootItems.length}) ·{' '}
+              {formatCurrencyCents(activeOrder?.totalCents ?? 0)}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.workspace}>
+        {isWide ? (
+          <>
+            {renderCatalogPane()}
+            {renderTicketPane()}
+          </>
+        ) : mobilePane === 'MENU' ? (
+          renderCatalogPane()
+        ) : (
+          renderTicketPane()
+        )}
+      </View>
+
+      {!isWide && mobilePane === 'MENU' && activeOrder && totalCartUnits > 0 ? (
+        <View
+          style={[
+            styles.mobileBottomBar,
+            { backgroundColor: colors.surface, borderTopColor: colors.border },
+          ]}>
+          <Pressable
+            onPress={() => setMobilePane('TICKET')}
+            style={[
+              styles.mobileTicketBtn,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+              },
+            ]}>
+            <ShoppingBag size={16} color={colors.primary} />
+            <Text style={[styles.mobileTicketBtnText, { color: colors.primary }]}>
+              Ver cuenta ({totalCartUnits})
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              if (activeOrder) setCheckoutOrder(activeOrder);
+            }}
+            style={[styles.mobileChargeBtn, { backgroundColor: colors.primary }]}>
+            <Text style={styles.mobileChargeBtnText}>
+              Cobrar {formatCurrencyCents(activeOrder.totalCents)}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <PosSidebar
+        visible={sidebarOpen}
+        storeName={storeProfile.storeName}
+        organizationName={storeProfile.organizationName}
+        logoUrl={storeProfile.logoUrl}
+        isShiftOpen={Boolean(activeShift)}
+        openTicketsCount={openOrders.length}
+        readyAlertsCount={readyAlertsCount}
+        paidReceiptsCount={paidOrdersCount}
+        lastSyncedAt={lastSyncedAt}
+        onClose={() => setSidebarOpen(false)}
+        onNavigate={handleSidebarNavigate}
+        onSyncNow={() => {
+          void triggerManualSync().then(() =>
+            setSnackMsg('Catálogo y cuentas sincronizados localmente')
+          );
+        }}
+      />
+
+      <SlotPickerModal
+        visible={slotPickerIndex !== null}
+        slotIndex={slotPickerIndex}
+        currentProductId={
+          slotPickerIndex !== null && activePage
+            ? (activePage.slots[slotPickerIndex] ?? null)
+            : null
+        }
+        products={catalog.products}
+        onClose={() => setSlotPickerIndex(null)}
+        onSelectProduct={(productId) => {
+          if (activePage && slotPickerIndex !== null) {
+            setPageSlot(activePage.id, slotPickerIndex, productId);
+          }
+        }}
+      />
+
+      <EditOrderItemModal
+        visible={Boolean(editingItem)}
+        item={editingItem}
+        childrenItems={editingItemChildren}
+        onClose={() => setEditingItemId(null)}
+        onSave={async (patch) => {
+          if (!activeOrder || !editingItem) return;
+          await updateOrderItem(activeOrder.id, editingItem.id, patch);
+          setSnackMsg('Línea actualizada');
+        }}
+        onRemoveDraft={async () => {
+          if (!editingItem) return;
+          await removeDraftItem(editingItem.id);
+          setSnackMsg('Artículo quitado');
+        }}
+        onVoidSent={async (reason) => {
+          if (!activeOrder || !editingItem) return;
+          await voidSentItem(activeOrder.id, editingItem.id, reason);
+          setSnackMsg('Artículo anulado y notificado a cocina');
+        }}
+      />
+
+      <MoveTableModal
+        visible={moveTableOpen}
+        order={activeOrder}
+        tables={catalog.tables}
+        openOrders={openOrders}
+        onClose={() => setMoveTableOpen(false)}
+        onMove={async (targetTableId) => {
+          if (!activeOrder) return;
+          await moveOrderToTable(activeOrder.id, targetTableId);
+          setSnackMsg('Cuenta movida de mesa');
+        }}
+      />
+
+      <SingleItemModal
+        visible={Boolean(singleModalProductId)}
+        productId={singleModalProductId}
+        diningOptionId={activeDiningOptionId}
+        catalog={catalog}
+        modifierControlStyle={posLayoutPrefs.modifierStyle}
+        enableSeatSelection={posLayoutPrefs.enableSeatSelection}
+        defaultSeatNumber={activeSeatNumber}
+        onChangeActiveSeat={setActiveSeatNumber}
+        onClose={() => setSingleModalProductId(null)}
+        onConfirm={async (params) => {
+          await addSingleItem(params);
+          playPosSound('TAP', posLayoutPrefs.enableSounds);
+          setSnackMsg('Artículo agregado a la cuenta');
+        }}
+      />
+
+      <ComboBuilderModal
+        visible={Boolean(comboModalProductId)}
+        comboProductId={comboModalProductId}
+        diningOptionId={activeDiningOptionId}
+        catalog={catalog}
+        modifierControlStyle={posLayoutPrefs.modifierStyle}
+        enableSeatSelection={posLayoutPrefs.enableSeatSelection}
+        defaultSeatNumber={activeSeatNumber}
+        onChangeActiveSeat={setActiveSeatNumber}
+        onClose={() => setComboModalProductId(null)}
+        onConfirm={async (params) => {
+          await addComboItem(params);
+          playPosSound('TAP', posLayoutPrefs.enableSounds);
+          setSnackMsg(
+            params.quantity > 1
+              ? `${params.quantity} combos agregados a la cuenta`
+              : 'Combo agregado a la cuenta'
+          );
+        }}
+      />
+
+      <CheckoutModal
+        visible={Boolean(checkoutOrder)}
+        order={checkoutOrder}
+        paymentMethods={catalog.paymentMethods}
+        enableSounds={posLayoutPrefs.enableSounds}
+        onClose={() => setCheckoutOrder(null)}
+        onOpenTicketPreview={(paidOrder, paymentInfo) => {
+          setCheckoutOrder(null);
+          setThermalPreview({
+            order: paidOrder,
+            kind: 'RECEIPT',
+            payment: paymentInfo,
+          });
+        }}
+        onPay={payOrder}
+      />
+
+      <ThermalTicketModal
+        visible={Boolean(thermalPreview)}
+        order={thermalPreview?.order ?? null}
+        store={storeProfile}
+        diningOptionName={
+          thermalPreview?.order
+            ? (catalog.diningOptions.find(
+                (d) => d.id === thermalPreview.order.diningOptionId
+              )?.name ?? 'En sitio')
+            : undefined
+        }
+        payment={thermalPreview?.payment ?? null}
+        initialKind={thermalPreview?.kind ?? 'RECEIPT'}
+        defaultPaperWidth={posLayoutPrefs.thermalPaperWidth}
+        onChangePaperWidth={(w) => updatePosLayoutPrefs({ thermalPaperWidth: w })}
+        onClose={() => setThermalPreview(null)}
+      />
+
+      <OpenOrdersModal
+        visible={openOrdersOpen}
+        orders={orders}
+        tables={catalog.tables}
+        activeOrderId={activeOrderId}
+        showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        onClose={() => setOpenOrdersOpen(false)}
+        onSelectOrder={selectOpenOrder}
+        onSelectTable={selectTable}
+        onMarkServed={async (orderId) => {
+          await markOrderItemsServed(orderId);
+          setSnackMsg('Pedido marcado como entregado');
+        }}
+        onMergeOrders={async (orderIds) => {
+          const targetLabel = await mergeOpenOrders(orderIds);
+          setSnackMsg(`Tickets fusionados en ${targetLabel}`);
+        }}
+        onNewOrder={startNewOrder}
+      />
+
+      <SaveTicketModal
+        visible={saveTicketModalMode !== null}
+        mode={saveTicketModalMode ?? 'SAVE_AND_SEND'}
+        order={activeOrder}
+        diningOptionLabel={activeDiningOption?.name}
+        showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        initialTableId={activeTableId}
+        initialOrderName={activeOrder?.orderName ?? draftOrderName}
+        initialNotes={activeTicketNotes}
+        initialCustomerId={activeCustomerId}
+        tables={catalog.tables}
+        openOrders={openOrders}
+        customers={customers}
+        onClose={() => setSaveTicketModalMode(null)}
+        onCreateCustomer={createCustomer}
+        onConfirm={async (params) => {
+          const label = await saveOpenTicketAndSend(params);
+          playPosSound('SENT', posLayoutPrefs.enableSounds);
+          setSnackMsg(
+            params.clearActiveAfterSave
+              ? `Ticket ${label} guardado y enviado a cocina`
+              : `Ticket ${label} actualizado`
+          );
+        }}
+      />
+
+      <CustomerModal
+        visible={customerModalOpen}
+        customers={customers}
+        selectedCustomerId={activeCustomerId}
+        onClose={() => setCustomerModalOpen(false)}
+        onCreateCustomer={createCustomer}
+        onSelectCustomer={async (nextCustomerId) => {
+          await assignCustomerToActiveOrder(nextCustomerId);
+          const selected = nextCustomerId
+            ? customers.find((c) => c.id === nextCustomerId)
+            : null;
+          setSnackMsg(
+            selected
+              ? `Cliente ${selected.name} asignado al ticket`
+              : 'Cliente quitado del ticket'
+          );
+        }}
+      />
+
+      <Modal
+        visible={isReady && !activeShift && !shiftPromptDismissed}
+        transparent
+        animationType="fade"
+        onRequestClose={dismissShiftPrompt}>
+        <View style={styles.shiftOverlay}>
+          <View style={[styles.shiftCard, { backgroundColor: colors.surface }]}>
+            <View
+              style={[
+                styles.shiftIconCircle,
+                { backgroundColor: colors.primarySoft },
+              ]}>
+              <Clock size={26} color={colors.primary} />
+            </View>
+            <Text style={[styles.shiftCardTitle, { color: colors.ink }]}>
+              Abrir turno de caja
+            </Text>
+            <Text style={[styles.shiftCardSub, { color: colors.inkSecondary }]}>
+              Ingresa el efectivo inicial en caja para llevar control de ventas,
+              entradas, retiros y corte Z.
+            </Text>
+
+            <View style={styles.shiftChipsRow}>
+              {[50000, 100000, 150000, 200000].map((presetCents) => {
+                const formatted = (presetCents / 100).toFixed(2);
+                const selected = shiftOpeningInput === formatted;
+                return (
+                  <Pressable
+                    key={presetCents}
+                    onPress={() => setShiftOpeningInput(formatted)}
+                    style={[
+                      styles.shiftChip,
+                      {
+                        borderColor: selected ? colors.primary : colors.borderStrong,
+                        backgroundColor: selected
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.shiftChipText,
+                        { color: selected ? colors.primary : colors.ink },
+                      ]}>
+                      {formatCurrencyCents(presetCents)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.shiftInputWrap}>
+              <Text style={[styles.shiftInputLabel, { color: colors.inkSecondary }]}>
+                Fondo inicial de caja
+              </Text>
+              <TextInput
+                value={shiftOpeningInput}
+                onChangeText={setShiftOpeningInput}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.shiftAmountInput,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+            </View>
+
+            <Pressable
+              onPress={() => {
+                const parsed = Number(shiftOpeningInput.replace(',', '.'));
+                const cents =
+                  Number.isFinite(parsed) && parsed >= 0
+                    ? Math.round(parsed * 100)
+                    : 0;
+                openShift(cents);
+                playPosSound('SENT', posLayoutPrefs.enableSounds);
+                setSnackMsg(`Turno abierto · fondo ${formatCurrencyCents(cents)}`);
+              }}
+              style={[styles.shiftPrimaryBtn, { backgroundColor: colors.primary }]}>
+              <Text style={styles.shiftPrimaryBtnText}>Abrir turno y vender</Text>
+            </Pressable>
+
+            <Pressable onPress={dismissShiftPrompt} style={styles.shiftSkipBtn}>
+              <Text style={[styles.shiftSkipText, { color: colors.inkSecondary }]}>
+                Omitir por ahora
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Portal>
+        <Dialog
+          visible={newPageDialogOpen}
+          onDismiss={() => setNewPageDialogOpen(false)}
+          style={{ backgroundColor: colors.surface }}>
+          <Dialog.Title>Nueva página personalizable</Dialog.Title>
+          <Dialog.Content>
+            <TextInput
+              value={newPageNameInput}
+              onChangeText={setNewPageNameInput}
+              placeholder="Ej. Página 3, Favoritos, Barra..."
+              placeholderTextColor={colors.inkMuted}
+              style={[
+                styles.dialogInput,
+                { borderColor: colors.borderStrong, color: colors.ink },
+              ]}
+            />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setNewPageDialogOpen(false)}>Cancelar</Button>
+            <Button
+              mode="contained"
+              onPress={() => {
+                if (!newPageNameInput.trim()) return;
+                addPosPage(newPageNameInput.trim());
+                setSelectedCategoryId('ALL');
+                setSearchQuery('');
+                setIsEditingLayout(true);
+                setNewPageDialogOpen(false);
+                setSnackMsg('Página creada · toca + para acomodar productos');
+              }}>
+              Crear y acomodar
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      {snackMsg ? (
+        <View pointerEvents="none" style={styles.toastAnchor}>
+          <View style={[styles.toastPill, { backgroundColor: colors.ink }]}>
+            <Text style={styles.toastText} numberOfLines={1}>
+              {snackMsg}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 15,
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  menuBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  topSub: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.8)',
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  topActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  mobileSwitchBar: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+  },
+  mobileTab: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderBottomWidth: 3,
+    borderBottomColor: 'transparent',
+  },
+  mobileTabText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  workspace: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  catalogPane: {
+    flex: 3,
+  },
+  catalogToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  categoryDropdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    maxWidth: 190,
+  },
+  categoryDropdownText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  iconToggleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editLayoutBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  editBannerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  pageNameInlineInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    fontSize: 13,
+    fontWeight: '700',
+    minWidth: 120,
+  },
+  editHintText: {
+    fontSize: 12,
+    fontWeight: '700',
+    flex: 1,
+  },
+  deletePageMiniBtn: {
+    padding: 8,
+    borderRadius: 8,
+  },
+  productsScroll: {
+    padding: GRID_PADDING,
+    flexGrow: 1,
+  },
+  productGridRows: {
+    gap: GRID_GAP,
+  },
+  productGridRow: {
+    flexDirection: 'row',
+    gap: GRID_GAP,
+  },
+  emptyGapCell: {
+    flex: 1,
+    aspectRatio: 1.06,
+  },
+  editableEmptyCell: {
+    flex: 1,
+    aspectRatio: 1.06,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  dropHintText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  editableTileWrap: {
+    flex: 1,
+    position: 'relative',
+  },
+  clearSlotBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  movingRing: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 10,
+    borderWidth: 3,
+    backgroundColor: 'rgba(15, 76, 92, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  movingPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  movingPillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  productList: {
+    gap: 8,
+  },
+  emptyCatalog: {
+    paddingVertical: 48,
+    alignItems: 'center',
+  },
+  emptyCatalogTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  ticketPane: {
+    flex: 2,
+    borderLeftWidth: 1,
+  },
+  ticketHeader: {
+    padding: 14,
+    gap: 10,
+    borderBottomWidth: 1,
+  },
+  ticketTitleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  ticketTitleLeft: {
+    flex: 1,
+    gap: 2,
+  },
+  ticketTitleInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ticketTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  folioPill: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  ticketBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  customerChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  customerChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  noteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  noteChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  ticketHeaderBtns: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  smallIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactSelectorsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compactSelect: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  compactSelectText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tableBadgeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  tableBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mobileSeatBar: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+  },
+  seatStripScroll: {
+    flexGrow: 0,
+  },
+  seatStripContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  seatStripLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginRight: 2,
+  },
+  seatMiniChip: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  seatMiniText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  seatAddChip: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plateGroup: {
+    gap: 8,
+  },
+  plateDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  plateDividerText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  plateDividerCount: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  pickupBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  pickupLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pickupText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pickupAction: {
+    fontSize: 12,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
+  },
+  ticketItemsList: {
+    padding: 14,
+    gap: 10,
+    flexGrow: 1,
+  },
+  emptyTicket: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+    gap: 8,
+  },
+  emptyIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTicketTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  emptyTicketBody: {
+    fontSize: 13,
+    textAlign: 'center',
+    maxWidth: 270,
+  },
+  lineCard: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 6,
+  },
+  voidedCard: {
+    opacity: 0.55,
+  },
+  strikeText: {
+    textDecorationLine: 'line-through',
+  },
+  lineTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  lineMain: {
+    flex: 1,
+    gap: 3,
+  },
+  lineName: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  lineMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  lineStatusTag: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  discountTag: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  allergyPill: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  lineRightCol: {
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  linePrice: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  inlineStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  stepperBtn: {
+    width: 26,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperQty: {
+    minWidth: 20,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modsText: {
+    fontSize: 12,
+  },
+  comboChildrenBox: {
+    paddingLeft: 10,
+    borderLeftWidth: 2,
+    gap: 4,
+  },
+  comboChildRow: {
+    gap: 1,
+  },
+  comboChildName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  comboChildMods: {
+    fontSize: 12,
+  },
+  noteText: {
+    fontSize: 12,
+    fontStyle: 'italic',
+  },
+  ticketFooter: {
+    padding: 14,
+    borderTopWidth: 1,
+    gap: 12,
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  totalLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  totalAmount: {
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  footerActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  leftPrimaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  leftPrimaryText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  chargeBtn: {
+    flex: 1.15,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chargeBtnText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  disabledBtn: {
+    opacity: 0.42,
+  },
+  dialogInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  mobileBottomBar: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+  },
+  mobileTicketBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  mobileTicketBtnText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  mobileChargeBtn: {
+    flex: 1.1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 11,
+  },
+  mobileChargeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  toastAnchor: {
+    position: 'absolute',
+    top: 66,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 50,
+  },
+  toastPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    maxWidth: 420,
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  shiftOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  shiftCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 18,
+    padding: 22,
+    gap: 14,
+    alignItems: 'center',
+  },
+  shiftIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shiftCardTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  shiftCardSub: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  shiftChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    width: '100%',
+  },
+  shiftChip: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  shiftChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  shiftInputWrap: {
+    width: '100%',
+    gap: 5,
+  },
+  shiftInputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  shiftAmountInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  shiftPrimaryBtn: {
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  shiftPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  shiftSkipBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  shiftSkipText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+});

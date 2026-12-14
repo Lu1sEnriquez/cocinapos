@@ -141,10 +141,12 @@ export function dispatchKitchenBatch(
 
     const isComboParent = comboParentIds.has(item.id);
     if (isComboParent) {
+      const parentTargetStatus: PrepStatus =
+        item.courseNumber <= activeCourseNumber ? activeTargetStatus : 'HOLD';
       return {
         ...item,
         kitchenBatchId: batch.id,
-        prepStatus: item.courseNumber <= activeCourseNumber ? activeTargetStatus : 'HOLD',
+        prepStatus: parentTargetStatus,
       };
     }
 

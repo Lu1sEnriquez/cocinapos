@@ -84,6 +84,8 @@ export interface Modifier {
   isAvailable: boolean;
   triggersGroupId: string | null;
   sortOrder: number;
+  iconName?: string | null;
+  imageUrl?: string | null;
 }
 
 export interface ComboSlot {

@@ -1,0 +1,2504 @@
+import { create } from 'zustand';
+import { getPosRepository } from '@/data';
+import type { PosViewMode } from '@/data/device-config/schemas';
+import type { PersistedOrderRecord } from '@/data/repository';
+import type {
+  PosPageConfig,
+  SeedCategory,
+  SeedCustomer,
+  SeedDiningTable,
+  SeedProductMeta,
+  TableShape,
+  TaqueriaCatalogSnapshot,
+} from '@/data/seed/taqueriaSeed';
+import type { BrandThemeId } from '@/ui/theme';
+import {
+  buildComboOrderItems,
+  resolveEffectiveModifiers,
+  type ComboSlotSelection,
+  type GroupModifierInput,
+} from '@/domain/combos/builder';
+import {
+  dispatchKitchenBatch,
+  transitionPrepStatus,
+} from '@/domain/kitchen/kds';
+import {
+  calculateCashChange,
+  calculateModifierLineCents,
+  calculateOrderTotals,
+  resolveVariantConfig,
+} from '@/domain/pricing/calculator';
+import type {
+  ThermalPaperWidth,
+  ThermalTicketPaymentInfo,
+} from '@/domain/printing/escpos';
+import {
+  computeShiftSummary,
+  type CashMovementRecord,
+  type CashMovementType,
+  type ShiftPaymentEntry,
+  type ShiftRecord,
+} from '@/domain/shifts/shift';
+import type {
+  KdsMode,
+  KitchenEvent,
+  Modifier,
+  ModifierGroup,
+  OrderItemDraft,
+  PrepStatus,
+  ProductVariant,
+  VariantStoreOverride,
+} from '@/domain/types';
+import { getLocalBusinessDate } from '@/utils/format';
+import { createUuid } from '@/utils/id';
+
+export type TileVisualStyle = 'MODERN_PHOTO' | 'LOYVERSE_CLASSIC';
+export type TileBorderRadiusPreset = 'SQUARE' | 'SOFT' | 'ROUNDED';
+export type ModifierControlStyle = 'CARDS_WITH_INDICATORS' | 'LOYVERSE_LIST';
+export type PosOperationMode = 'RESTAURANT' | 'BASIC_POS';
+
+export interface StoreProfile {
+  organizationName: string;
+  storeName: string;
+  logoUrl: string | null;
+  phone: string;
+  address: string;
+  receiptFooter: string;
+}
+
+export interface RefundRecord {
+  id: string;
+  orderId: string;
+  orderDisplayNumber: string;
+  amountCents: number;
+  reason: string;
+  itemIds: string[];
+  methodType: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
+  createdAt: string;
+}
+
+export interface PosLayoutPrefs {
+  operationMode: PosOperationMode;
+  mobileColumns: 2 | 3;
+  tabletColumns: 3 | 4 | 5;
+  tileStyle: TileVisualStyle;
+  tileRadius: TileBorderRadiusPreset;
+  tileBorderWidth: 0 | 1 | 2;
+  modifierStyle: ModifierControlStyle;
+  showPriceOnGrid: boolean;
+  showTableZoneAndCapacity: boolean;
+  enableSeatSelection: boolean;
+  enableSounds: boolean;
+  thermalPaperWidth: ThermalPaperWidth;
+}
+
+export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
+  operationMode: 'RESTAURANT',
+  mobileColumns: 2,
+  tabletColumns: 4,
+  tileStyle: 'MODERN_PHOTO',
+  tileRadius: 'SOFT',
+  tileBorderWidth: 1,
+  modifierStyle: 'CARDS_WITH_INDICATORS',
+  showPriceOnGrid: true,
+  showTableZoneAndCapacity: false,
+  enableSeatSelection: true,
+  enableSounds: true,
+  thermalPaperWidth: 80,
+};
+
+interface AddSingleItemParams {
+  productId: string;
+  variantId: string;
+  quantity?: number;
+  modifierInputs?: readonly GroupModifierInput[];
+  notes?: string | null;
+  seatNumber?: number;
+}
+
+interface AddComboItemParams {
+  comboProductId: string;
+  comboVariantId: string;
+  slotSelections: readonly ComboSlotSelection[];
+  quantity?: number;
+  notes?: string | null;
+  seatNumber?: number;
+}
+
+interface PayOrderParams {
+  orderId: string;
+  paymentMethodId: string;
+  tenderedCents: number;
+  tipCents?: number;
+}
+
+interface PosStoreState {
+  isReady: boolean;
+  isLoading: boolean;
+  error: string | null;
+  catalog: TaqueriaCatalogSnapshot | null;
+  orders: PersistedOrderRecord[];
+  activeOrderId: string | null;
+  posViewMode: PosViewMode;
+  kdsMode: KdsMode;
+  brandThemeId: BrandThemeId;
+  showProductImages: boolean;
+  storeProfile: StoreProfile;
+  posLayoutPrefs: PosLayoutPrefs;
+  posPages: PosPageConfig[];
+  activePageId: string;
+  lastSyncedAt: string | null;
+  customers: SeedCustomer[];
+  shifts: ShiftRecord[];
+  refunds: RefundRecord[];
+  paymentInfoByOrderId: Record<string, ThermalTicketPaymentInfo>;
+  shiftPromptDismissed: boolean;
+  draftDiningOptionId: string | null;
+  draftTableId: string | null;
+  draftCustomerId: string | null;
+  draftOrderName: string;
+  draftNotes: string;
+  activeSeatNumber: number;
+
+  bootstrap: () => Promise<void>;
+  setActiveSeatNumber: (seatNumber: number) => void;
+  setPosViewMode: (mode: PosViewMode) => void;
+  setKdsMode: (mode: KdsMode) => void;
+  setBrandTheme: (brandThemeId: BrandThemeId) => void;
+  setShowProductImages: (show: boolean) => void;
+  updateStoreProfile: (patch: Partial<StoreProfile>) => void;
+  updatePosLayoutPrefs: (patch: Partial<PosLayoutPrefs>) => void;
+  applyOperationMode: (mode: PosOperationMode) => void;
+  openShift: (openingCashCents: number, openedByName?: string) => ShiftRecord;
+  addCashMovement: (input: {
+    type: CashMovementType;
+    amountCents: number;
+    reason: string;
+  }) => CashMovementRecord;
+  closeShift: (input: {
+    countedCashCents: number;
+    notes?: string | null;
+  }) => ShiftRecord;
+  dismissShiftPrompt: () => void;
+  refundOrder: (input: {
+    orderId: string;
+    amountCents: number;
+    reason: string;
+    itemIds?: string[];
+    methodType?: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
+  }) => RefundRecord;
+  setActivePageId: (pageId: string) => void;
+  addPosPage: (name: string) => void;
+  renamePosPage: (pageId: string, name: string) => void;
+  setPageSlot: (pageId: string, slotIndex: number, productId: string | null) => void;
+  swapPageSlots: (pageId: string, fromSlotIndex: number, toSlotIndex: number) => void;
+  deletePosPage: (pageId: string) => void;
+  triggerManualSync: () => Promise<void>;
+  createCustomer: (input: {
+    name: string;
+    phone?: string;
+    defaultAddress?: string;
+    notes?: string;
+  }) => SeedCustomer;
+  assignCustomerToActiveOrder: (customerId: string | null) => Promise<void>;
+  saveOpenTicketAndSend: (params: {
+    tableId: string | null;
+    orderName: string;
+    notes: string | null;
+    customerId: string | null;
+    clearActiveAfterSave?: boolean;
+    sendDraftsToKitchen?: boolean;
+  }) => Promise<string>;
+  startNewOrder: () => void;
+  selectOpenOrder: (orderId: string) => void;
+  setOrderDiningOption: (diningOptionId: string) => Promise<void>;
+  selectTable: (tableId: string | null) => void;
+  moveOrderToTable: (orderId: string, targetTableId: string | null) => Promise<void>;
+  mergeOpenOrders: (orderIds: readonly string[]) => Promise<string>;
+  setOrderName: (orderName: string) => Promise<void>;
+  addSingleItem: (params: AddSingleItemParams) => Promise<void>;
+  addComboItem: (params: AddComboItemParams) => Promise<void>;
+  updateOrderItem: (
+    orderId: string,
+    itemId: string,
+    patch: {
+      quantity?: number;
+      notes?: string | null;
+      discountCents?: number;
+      seatNumber?: number;
+    }
+  ) => Promise<void>;
+  removeDraftItem: (itemId: string) => Promise<void>;
+  clearDraftItems: () => Promise<void>;
+  voidSentItem: (orderId: string, itemId: string, reason: string) => Promise<void>;
+  addCategory: (name: string, color: string) => void;
+  updateCategory: (categoryId: string, name: string, color: string) => void;
+  addProduct: (input: {
+    name: string;
+    priceCents: number;
+    categoryId: string | null;
+    stationId: string | null;
+    tileColor: string;
+    imageUrl: string | null;
+    attachedModifierGroupIds?: string[];
+  }) => void;
+  updateProductAppearance: (
+    productId: string,
+    patch: {
+      name?: string;
+      categoryId?: string | null;
+      tileColor?: string;
+      imageUrl?: string | null;
+      defaultPriceCents?: number;
+      attachedModifierGroupIds?: string[];
+    }
+  ) => void;
+  addVariant: (
+    productId: string,
+    input: { option1Value: string; priceCents: number }
+  ) => void;
+  updateVariant: (
+    variantId: string,
+    patch: { option1Value?: string | null; priceCents?: number }
+  ) => void;
+  deleteVariant: (variantId: string) => void;
+  addModifierGroup: (input: {
+    name: string;
+    isRequired: boolean;
+    maxSelect: number;
+  }) => string;
+  updateModifierGroup: (
+    groupId: string,
+    patch: { name?: string; isRequired?: boolean; maxSelect?: number }
+  ) => void;
+  deleteModifierGroup: (groupId: string) => void;
+  addModifier: (
+    groupId: string,
+    input: {
+      name: string;
+      priceDeltaCents: number;
+      isDefault?: boolean;
+      isAllergy?: boolean;
+      iconName?: string | null;
+      imageUrl?: string | null;
+    }
+  ) => void;
+  updateModifier: (
+    modifierId: string,
+    patch: {
+      name?: string;
+      priceDeltaCents?: number;
+      isDefault?: boolean;
+      isAllergy?: boolean;
+      iconName?: string | null;
+      imageUrl?: string | null;
+    }
+  ) => void;
+  deleteModifier: (modifierId: string) => void;
+  addTable: (input: {
+    name: string;
+    zone?: string;
+    capacity?: number;
+    color?: string;
+    shape?: TableShape;
+  }) => void;
+  updateTable: (
+    tableId: string,
+    patch: {
+      name: string;
+      zone?: string;
+      capacity?: number;
+      color?: string;
+      shape?: TableShape;
+    }
+  ) => void;
+  moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
+  deleteTable: (tableId: string) => void;
+  sendActiveOrderToKitchen: () => Promise<void>;
+  payOrder: (params: PayOrderParams) => Promise<{
+    changeCents: number;
+    closed: boolean;
+    paidOrder: PersistedOrderRecord;
+    paymentInfo: ThermalTicketPaymentInfo;
+  }>;
+  advanceKitchenItem: (
+    orderId: string,
+    itemId: string,
+    nextStatus: PrepStatus
+  ) => Promise<void>;
+  completeKitchenTicket: (
+    orderId: string,
+    stationId: string | null
+  ) => Promise<void>;
+  recallKitchenItem: (orderId: string, itemId: string) => Promise<void>;
+  recallKitchenTicket: (orderId: string, stationId: string | null) => Promise<void>;
+  markOrderItemsServed: (orderId: string) => Promise<void>;
+  toggleVariantAvailability: (
+    variantId: string,
+    isAvailable: boolean
+  ) => Promise<void>;
+}
+
+const UI_PREFS_STORAGE_KEY = 'cocina_pos_ui_prefs_v1';
+
+interface StoredUiPrefs {
+  brandThemeId?: BrandThemeId;
+  showProductImages?: boolean;
+  posViewMode?: PosViewMode;
+  storeProfile?: Partial<StoreProfile>;
+  posLayoutPrefs?: Partial<PosLayoutPrefs>;
+  posPages?: PosPageConfig[];
+  customers?: SeedCustomer[];
+  shifts?: ShiftRecord[];
+  refunds?: RefundRecord[];
+  paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
+  categories?: SeedCategory[];
+  tables?: SeedDiningTable[];
+  products?: SeedProductMeta[];
+  variants?: ProductVariant[];
+  overrides?: VariantStoreOverride[];
+  modifierGroups?: ModifierGroup[];
+  modifiers?: Modifier[];
+  productModifierGroups?: {
+    id: string;
+    productId: string;
+    modifierGroupId: string;
+    sortOrder: number;
+  }[];
+}
+
+function loadStoredUiPrefs(): StoredUiPrefs {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as StoredUiPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredUiPrefs(prefs: StoredUiPrefs): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Best effort on web
+  }
+}
+
+function recomputeOrderRecord(
+  order: PersistedOrderRecord,
+  items: OrderItemDraft[],
+  tipCents: number = order.tipCents,
+  paidCents: number = order.paidCents
+): PersistedOrderRecord {
+  const totals = calculateOrderTotals({
+    items,
+    tipCents,
+    paidCents,
+  });
+  return {
+    ...order,
+    items,
+    subtotalCents: totals.subtotalCents,
+    discountCents: totals.discountCents,
+    taxCents: totals.taxCents,
+    tipCents: totals.tipCents,
+    totalCents: totals.totalCents,
+    paidCents,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export const usePosStore = create<PosStoreState>((set, get) => {
+  async function ensureActiveOrder(): Promise<PersistedOrderRecord> {
+    const state = get();
+    const catalog = state.catalog;
+    if (!catalog) {
+      throw new Error('El catálogo aún no está inicializado.');
+    }
+
+    if (state.activeOrderId) {
+      const existing = state.orders.find((o) => o.id === state.activeOrderId);
+      if (existing && existing.status === 'OPEN') {
+        return existing;
+      }
+    }
+
+    const repo = getPosRepository();
+    const businessDate = getLocalBusinessDate();
+    const displayNumber = await repo.nextOrderDisplayNumber(
+      catalog.deviceCode,
+      businessDate
+    );
+    const now = new Date().toISOString();
+    const defaultDiningId =
+      state.draftDiningOptionId ??
+      catalog.diningOptions.find((d) => d.isDefault)?.id ??
+      catalog.diningOptions[0]?.id ??
+      null;
+
+    const tableName = state.draftTableId
+      ? catalog.tables.find((t) => t.id === state.draftTableId)?.name ?? null
+      : null;
+    const customer = state.draftCustomerId
+      ? state.customers.find((c) => c.id === state.draftCustomerId) ?? null
+      : null;
+
+    const newOrder: PersistedOrderRecord = {
+      id: createUuid(),
+      storeId: catalog.storeId,
+      deviceId: catalog.deviceId,
+      businessDate,
+      displayNumber,
+      source: 'POS',
+      approvalStatus: 'APPROVED',
+      status: 'OPEN',
+      diningOptionId: defaultDiningId,
+      tableId: state.draftTableId,
+      customerId: customer?.id ?? null,
+      customerNameSnapshot: customer?.name ?? null,
+      customerPhoneSnapshot: customer?.phone ?? null,
+      orderName: state.draftOrderName.trim() || tableName || `Mostrador ${displayNumber}`,
+      subtotalCents: 0,
+      discountCents: 0,
+      taxCents: 0,
+      tipCents: 0,
+      totalCents: 0,
+      paidCents: 0,
+      notes: state.draftNotes.trim() || null,
+      createdBy: catalog.defaultUserId,
+      createdAt: now,
+      updatedAt: now,
+      closedAt: null,
+      batches: [],
+      items: [],
+    };
+
+    await repo.saveOrder(newOrder);
+    set((prev) => ({
+      orders: [newOrder, ...prev.orders],
+      activeOrderId: newOrder.id,
+    }));
+    return newOrder;
+  }
+
+  async function persistUpdatedOrder(
+    updatedOrder: PersistedOrderRecord,
+    events: readonly KitchenEvent[] = []
+  ): Promise<void> {
+    const repo = getPosRepository();
+    await repo.saveOrder(updatedOrder, events);
+    set((prev) => ({
+      orders: prev.orders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)),
+    }));
+  }
+
+  function persistUiPrefs(): void {
+    const {
+      brandThemeId,
+      showProductImages,
+      posViewMode,
+      storeProfile,
+      posLayoutPrefs,
+      posPages,
+      customers,
+      shifts,
+      refunds,
+      paymentInfoByOrderId,
+      catalog,
+    } = get();
+    const payload: StoredUiPrefs = {
+      brandThemeId,
+      showProductImages,
+      posViewMode,
+      storeProfile,
+      posLayoutPrefs,
+      posPages,
+      customers,
+      shifts,
+      refunds,
+      paymentInfoByOrderId,
+      categories: catalog?.categories,
+      tables: catalog?.tables,
+      products: catalog?.products,
+      variants: catalog?.variants,
+      overrides: catalog?.overrides,
+      modifierGroups: catalog?.modifierGroups,
+      modifiers: catalog?.modifiers,
+      productModifierGroups: catalog?.productModifierGroups,
+    };
+    saveStoredUiPrefs(payload);
+    void getPosRepository()
+      .saveLocalConfig(UI_PREFS_STORAGE_KEY, JSON.stringify(payload))
+      .catch(() => {
+        // Best-effort native SQLite persistence
+      });
+  }
+
+  return {
+    isReady: false,
+    isLoading: false,
+    error: null,
+    catalog: null,
+    orders: [],
+    activeOrderId: null,
+    posViewMode: 'GRID',
+    kdsMode: 'ONE_TAP',
+    brandThemeId: 'PETROL',
+    showProductImages: true,
+    storeProfile: {
+      organizationName: 'Taquería El Buen Sabor',
+      storeName: 'Sucursal Centro',
+      logoUrl: null,
+      phone: '',
+      address: '',
+      receiptFooter: '¡Gracias por su preferencia!',
+    },
+    posLayoutPrefs: DEFAULT_POS_LAYOUT_PREFS,
+    posPages: [],
+    activePageId: 'page-1',
+    lastSyncedAt: null,
+    customers: [],
+    shifts: [],
+    refunds: [],
+    paymentInfoByOrderId: {},
+    shiftPromptDismissed: false,
+    draftDiningOptionId: null,
+    draftTableId: null,
+    draftCustomerId: null,
+    draftOrderName: '',
+    draftNotes: '',
+    activeSeatNumber: 1,
+
+    setActiveSeatNumber: (activeSeatNumber) =>
+      set({ activeSeatNumber: Math.max(0, Math.min(12, Math.trunc(activeSeatNumber))) }),
+
+    bootstrap: async () => {
+      if (get().isReady || get().isLoading) {
+        return;
+      }
+      set({ isLoading: true, error: null });
+      try {
+        const repo = getPosRepository();
+        await repo.initialize();
+        const [catalog, orders, storedConfigRaw] = await Promise.all([
+          repo.loadCatalog(),
+          repo.loadOrders(),
+          repo.loadLocalConfig(UI_PREFS_STORAGE_KEY),
+        ]);
+        const defaultDining =
+          catalog.diningOptions.find((d) => d.isDefault)?.id ??
+          catalog.diningOptions[0]?.id ??
+          null;
+        let prefs: StoredUiPrefs = {};
+        if (storedConfigRaw) {
+          try {
+            prefs = JSON.parse(storedConfigRaw) as StoredUiPrefs;
+          } catch {
+            prefs = loadStoredUiPrefs();
+          }
+        } else {
+          prefs = loadStoredUiPrefs();
+        }
+        const normalizedStoredPages = prefs.posPages
+          ?.map((p) => {
+            const legacy = p as PosPageConfig & { productIds?: string[] };
+            if (legacy.slots && typeof legacy.slots === 'object') {
+              return {
+                id: legacy.id,
+                name: legacy.name,
+                columns: legacy.columns || 4,
+                rows: legacy.rows || 4,
+                slots: legacy.slots,
+              };
+            }
+            if (Array.isArray(legacy.productIds)) {
+              const slots: Record<number, string> = {};
+              legacy.productIds.forEach((pid, idx) => {
+                slots[idx] = pid;
+              });
+              return {
+                id: legacy.id,
+                name: legacy.name,
+                columns: 4,
+                rows: 4,
+                slots,
+              };
+            }
+            return null;
+          })
+          .filter((p): p is PosPageConfig => p !== null);
+
+        const pages =
+          normalizedStoredPages && normalizedStoredPages.length > 0
+            ? normalizedStoredPages
+            : catalog.defaultPages;
+
+        const customers =
+          prefs.customers && prefs.customers.length > 0
+            ? prefs.customers
+            : catalog.customers;
+
+        const storeProfile: StoreProfile = {
+          organizationName:
+            prefs.storeProfile?.organizationName?.trim() || catalog.organizationName,
+          storeName: prefs.storeProfile?.storeName?.trim() || catalog.storeName,
+          logoUrl: prefs.storeProfile?.logoUrl ?? null,
+          phone: prefs.storeProfile?.phone ?? '',
+          address: prefs.storeProfile?.address ?? '',
+          receiptFooter:
+            prefs.storeProfile?.receiptFooter ?? '¡Gracias por su preferencia!',
+        };
+
+        const posLayoutPrefs: PosLayoutPrefs = {
+          ...DEFAULT_POS_LAYOUT_PREFS,
+          ...prefs.posLayoutPrefs,
+        };
+
+        const hydratedCatalog: TaqueriaCatalogSnapshot = {
+          ...catalog,
+          organizationName: storeProfile.organizationName,
+          storeName: storeProfile.storeName,
+          categories:
+            prefs.categories && prefs.categories.length > 0
+              ? prefs.categories
+              : catalog.categories,
+          tables:
+            prefs.tables && prefs.tables.length > 0 ? prefs.tables : catalog.tables,
+          products:
+            prefs.products && prefs.products.length > 0
+              ? prefs.products
+              : catalog.products,
+          variants:
+            prefs.variants && prefs.variants.length > 0
+              ? prefs.variants
+              : catalog.variants,
+          overrides:
+            prefs.overrides && prefs.overrides.length > 0
+              ? prefs.overrides
+              : catalog.overrides,
+          modifierGroups:
+            prefs.modifierGroups && prefs.modifierGroups.length > 0
+              ? prefs.modifierGroups
+              : catalog.modifierGroups,
+          modifiers:
+            prefs.modifiers && prefs.modifiers.length > 0
+              ? prefs.modifiers
+              : catalog.modifiers,
+          productModifierGroups:
+            prefs.productModifierGroups && prefs.productModifierGroups.length > 0
+              ? prefs.productModifierGroups
+              : catalog.productModifierGroups,
+        };
+
+        // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
+        set({
+          catalog: hydratedCatalog,
+          orders,
+          customers,
+          shifts: Array.isArray(prefs.shifts) ? prefs.shifts : [],
+          refunds: Array.isArray(prefs.refunds) ? prefs.refunds : [],
+          paymentInfoByOrderId: prefs.paymentInfoByOrderId ?? {},
+          storeProfile,
+          posLayoutPrefs,
+          posViewMode: prefs.posViewMode ?? 'GRID',
+          activeOrderId: null,
+          draftDiningOptionId: defaultDining,
+          draftTableId: null,
+          draftCustomerId: null,
+          draftOrderName: '',
+          draftNotes: '',
+          brandThemeId: prefs.brandThemeId ?? 'PETROL',
+          showProductImages: prefs.showProductImages ?? true,
+          posPages: pages,
+          activePageId: pages[0]?.id ?? 'ALL',
+          lastSyncedAt: new Date().toISOString(),
+          isReady: true,
+          isLoading: false,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Error al iniciar la base de datos.';
+        set({ error: message, isLoading: false });
+      }
+    },
+
+    setPosViewMode: (posViewMode) => {
+      set({ posViewMode });
+      persistUiPrefs();
+    },
+
+    setKdsMode: (mode) => set({ kdsMode: mode }),
+
+    setBrandTheme: (brandThemeId) => {
+      set({ brandThemeId });
+      persistUiPrefs();
+    },
+
+    setShowProductImages: (showProductImages) => {
+      set({ showProductImages });
+      persistUiPrefs();
+    },
+
+    updateStoreProfile: (patch) => {
+      const nextProfile: StoreProfile = {
+        ...get().storeProfile,
+        ...patch,
+      };
+      const catalog = get().catalog;
+      set({
+        storeProfile: nextProfile,
+        catalog: catalog
+          ? {
+              ...catalog,
+              organizationName:
+                nextProfile.organizationName.trim() || catalog.organizationName,
+              storeName: nextProfile.storeName.trim() || catalog.storeName,
+            }
+          : null,
+      });
+      persistUiPrefs();
+    },
+
+    updatePosLayoutPrefs: (patch) => {
+      set((prev) => ({
+        posLayoutPrefs: { ...prev.posLayoutPrefs, ...patch },
+      }));
+      persistUiPrefs();
+    },
+
+    applyOperationMode: (mode) => {
+      set((prev) => ({
+        posLayoutPrefs: {
+          ...prev.posLayoutPrefs,
+          operationMode: mode,
+          enableSeatSelection: mode === 'RESTAURANT',
+        },
+        activeSeatNumber: 1,
+      }));
+      persistUiPrefs();
+    },
+
+    openShift: (openingCashCents, openedByName) => {
+      const { shifts, catalog } = get();
+      if (shifts.some((s) => s.status === 'OPEN')) {
+        throw new Error('Ya existe un turno abierto.');
+      }
+      const safeOpening = Math.max(0, Math.round(openingCashCents));
+      const newShift: ShiftRecord = {
+        id: createUuid(),
+        storeId: catalog?.storeId ?? 'store-local',
+        openedByName:
+          openedByName?.trim() || catalog?.defaultUserName || 'Caja Principal',
+        closedByName: null,
+        openingCashCents: safeOpening,
+        status: 'OPEN',
+        openedAt: new Date().toISOString(),
+        closedAt: null,
+        countedCashCents: null,
+        closingNotes: null,
+        movements: [],
+        payments: [],
+        closedSummary: null,
+      };
+      set({ shifts: [newShift, ...shifts] });
+      persistUiPrefs();
+      return newShift;
+    },
+
+    addCashMovement: ({ type, amountCents, reason }) => {
+      const { shifts, catalog } = get();
+      const activeShift = shifts.find((s) => s.status === 'OPEN');
+      if (!activeShift) {
+        throw new Error('Debes abrir un turno antes de registrar movimientos de caja.');
+      }
+      const safeAmount = Math.round(amountCents);
+      if (safeAmount <= 0) {
+        throw new Error('Ingresa un monto mayor a $0.00.');
+      }
+      const trimmedReason = reason.trim();
+      if (!trimmedReason) {
+        throw new Error('Escribe el motivo del movimiento.');
+      }
+      const movement: CashMovementRecord = {
+        id: createUuid(),
+        shiftId: activeShift.id,
+        type,
+        amountCents: safeAmount,
+        reason: trimmedReason,
+        actorName: catalog?.defaultUserName ?? 'Caja Principal',
+        createdAt: new Date().toISOString(),
+      };
+      const nextShifts = shifts.map((s) =>
+        s.id === activeShift.id
+          ? { ...s, movements: [movement, ...s.movements] }
+          : s
+      );
+      set({ shifts: nextShifts });
+      persistUiPrefs();
+      return movement;
+    },
+
+    closeShift: ({ countedCashCents, notes = null }) => {
+      const { shifts, catalog } = get();
+      const activeShift = shifts.find((s) => s.status === 'OPEN');
+      if (!activeShift) {
+        throw new Error('No hay un turno abierto para cerrar.');
+      }
+      const safeCounted = Math.max(0, Math.round(countedCashCents));
+      const summary = computeShiftSummary({
+        openingCashCents: activeShift.openingCashCents,
+        movements: activeShift.movements,
+        payments: activeShift.payments,
+        countedCashCents: safeCounted,
+      });
+      const closedShift: ShiftRecord = {
+        ...activeShift,
+        status: 'CLOSED',
+        closedByName: catalog?.defaultUserName ?? 'Caja Principal',
+        closedAt: new Date().toISOString(),
+        countedCashCents: safeCounted,
+        closingNotes: notes?.trim() || null,
+        closedSummary: summary,
+      };
+      const nextShifts = shifts.map((s) =>
+        s.id === activeShift.id ? closedShift : s
+      );
+      set({ shifts: nextShifts });
+      persistUiPrefs();
+      return closedShift;
+    },
+
+    dismissShiftPrompt: () => set({ shiftPromptDismissed: true }),
+
+    refundOrder: ({
+      orderId,
+      amountCents,
+      reason,
+      itemIds = [],
+      methodType = 'CASH',
+    }) => {
+      const { orders, refunds, shifts, catalog } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) {
+        throw new Error('Recibo no encontrado.');
+      }
+      const alreadyRefunded = refunds
+        .filter((r) => r.orderId === orderId)
+        .reduce((sum, r) => sum + r.amountCents, 0);
+      const remainingRefundable = Math.max(0, order.totalCents - alreadyRefunded);
+      const safeAmount = Math.min(remainingRefundable, Math.max(0, Math.round(amountCents)));
+      if (safeAmount <= 0) {
+        throw new Error('Este recibo ya no tiene saldo disponible para reembolsar.');
+      }
+      const trimmedReason = reason.trim() || 'Reembolso a cliente';
+      const nowIso = new Date().toISOString();
+      const refund: RefundRecord = {
+        id: createUuid(),
+        orderId,
+        orderDisplayNumber: order.displayNumber,
+        amountCents: safeAmount,
+        reason: trimmedReason,
+        itemIds,
+        methodType,
+        createdAt: nowIso,
+      };
+
+      // If cash refund during an open shift, automatically record a PAY_OUT in the cash drawer
+      const openShift = shifts.find((s) => s.status === 'OPEN');
+      const nextShifts =
+        openShift && methodType === 'CASH'
+          ? shifts.map((s) => {
+              if (s.id !== openShift.id) return s;
+              const mv: CashMovementRecord = {
+                id: createUuid(),
+                shiftId: s.id,
+                type: 'PAY_OUT',
+                amountCents: safeAmount,
+                reason: `Reembolso #${order.displayNumber}: ${trimmedReason}`,
+                actorName: catalog?.defaultUserName ?? 'Caja Principal',
+                createdAt: nowIso,
+              };
+              return { ...s, movements: [mv, ...s.movements] };
+            })
+          : shifts;
+
+      set({
+        refunds: [refund, ...refunds],
+        shifts: nextShifts,
+      });
+      persistUiPrefs();
+      return refund;
+    },
+
+    setActivePageId: (activePageId) => set({ activePageId }),
+
+    addPosPage: (name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const newPage: PosPageConfig = {
+        id: `page-${createUuid().slice(0, 8)}`,
+        name: trimmed,
+        columns: 4,
+        rows: 4,
+        slots: {},
+      };
+      const nextPages = [...get().posPages, newPage];
+      set({ posPages: nextPages, activePageId: newPage.id });
+      persistUiPrefs();
+    },
+
+    renamePosPage: (pageId, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const nextPages = get().posPages.map((p) =>
+        p.id === pageId ? { ...p, name: trimmed } : p
+      );
+      set({ posPages: nextPages });
+      persistUiPrefs();
+    },
+
+    setPageSlot: (pageId, slotIndex, productId) => {
+      const nextPages = get().posPages.map((p) => {
+        if (p.id !== pageId) return p;
+        const nextSlots = { ...p.slots };
+        if (productId === null) {
+          delete nextSlots[slotIndex];
+        } else {
+          nextSlots[slotIndex] = productId;
+        }
+        return { ...p, slots: nextSlots };
+      });
+      set({ posPages: nextPages });
+      persistUiPrefs();
+    },
+
+    swapPageSlots: (pageId, fromSlotIndex, toSlotIndex) => {
+      if (fromSlotIndex === toSlotIndex) return;
+      const nextPages = get().posPages.map((p) => {
+        if (p.id !== pageId) return p;
+        const nextSlots = { ...p.slots };
+        const fromVal = nextSlots[fromSlotIndex];
+        const toVal = nextSlots[toSlotIndex];
+
+        if (toVal !== undefined) {
+          nextSlots[fromSlotIndex] = toVal;
+        } else {
+          delete nextSlots[fromSlotIndex];
+        }
+        if (fromVal !== undefined) {
+          nextSlots[toSlotIndex] = fromVal;
+        } else {
+          delete nextSlots[toSlotIndex];
+        }
+        return { ...p, slots: nextSlots };
+      });
+      set({ posPages: nextPages });
+      persistUiPrefs();
+    },
+
+    deletePosPage: (pageId) => {
+      const nextPages = get().posPages.filter((p) => p.id !== pageId);
+      const nextActive =
+        get().activePageId === pageId ? (nextPages[0]?.id ?? 'ALL') : get().activePageId;
+      set({ posPages: nextPages, activePageId: nextActive });
+      persistUiPrefs();
+    },
+
+    triggerManualSync: async () => {
+      const repo = getPosRepository();
+      const [catalog, orders] = await Promise.all([
+        repo.loadCatalog(),
+        repo.loadOrders(),
+      ]);
+      set({ catalog, orders, lastSyncedAt: new Date().toISOString() });
+    },
+
+    createCustomer: ({ name, phone, defaultAddress, notes }) => {
+      const catalog = get().catalog;
+      const trimmed = name.trim();
+      if (!trimmed) {
+        throw new Error('El nombre del cliente es obligatorio.');
+      }
+      const newCustomer: SeedCustomer = {
+        id: createUuid(),
+        organizationId: catalog?.organizationId ?? 'org-local',
+        name: trimmed,
+        phone: phone?.trim() || null,
+        defaultAddress: defaultAddress?.trim() || null,
+        notes: notes?.trim() || null,
+      };
+      const nextCustomers = [newCustomer, ...get().customers];
+      set({ customers: nextCustomers });
+      persistUiPrefs();
+      return newCustomer;
+    },
+
+    assignCustomerToActiveOrder: async (customerId) => {
+      const customer = customerId
+        ? get().customers.find((c) => c.id === customerId) ?? null
+        : null;
+      set({ draftCustomerId: customer?.id ?? null });
+
+      const activeId = get().activeOrderId;
+      if (!activeId) return;
+      const order = get().orders.find((o) => o.id === activeId);
+      if (!order || order.status !== 'OPEN') return;
+
+      await persistUpdatedOrder({
+        ...order,
+        customerId: customer?.id ?? null,
+        customerNameSnapshot: customer?.name ?? null,
+        customerPhoneSnapshot: customer?.phone ?? null,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    saveOpenTicketAndSend: async ({
+      tableId,
+      orderName,
+      notes,
+      customerId,
+      clearActiveAfterSave = true,
+      sendDraftsToKitchen = true,
+    }) => {
+      const { activeOrderId, catalog, kdsMode, orders, customers } = get();
+      if (!catalog) {
+        throw new Error('Catálogo no disponible.');
+      }
+
+      const tableName = tableId
+        ? catalog.tables.find((t) => t.id === tableId)?.name ?? null
+        : null;
+      const customer = customerId
+        ? customers.find((c) => c.id === customerId) ?? null
+        : null;
+
+      if (!activeOrderId) {
+        const label =
+          orderName.trim() ||
+          (tableName && customer ? `${tableName} · ${customer.name}` : '') ||
+          tableName ||
+          customer?.name ||
+          '';
+        set({
+          draftTableId: tableId,
+          draftOrderName: label,
+          draftNotes: notes?.trim() || '',
+          draftCustomerId: customer?.id ?? null,
+        });
+        return label || 'Mostrador';
+      }
+
+      let order = orders.find((o) => o.id === activeOrderId);
+      if (!order) {
+        throw new Error('Pedido activo no encontrado.');
+      }
+
+      const diningOpt = catalog.diningOptions.find(
+        (d) => d.id === order!.diningOptionId
+      );
+      const isTakeoutOrDelivery =
+        diningOpt?.code === 'TAKEOUT' || diningOpt?.code === 'DELIVERY';
+      const nowIso = new Date().toISOString();
+      const clockLabel = new Date(nowIso).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+
+      const autoName =
+        tableName && customer
+          ? `${tableName} · ${customer.name}`
+          : tableName
+            ? tableName
+            : customer
+              ? isTakeoutOrDelivery && diningOpt
+                ? `${diningOpt.name} · ${customer.name}`
+                : customer.name
+              : isTakeoutOrDelivery && diningOpt
+                ? `${diningOpt.name} · ${clockLabel}`
+                : `Ticket · ${clockLabel}`;
+
+      const finalName = orderName.trim() || autoName;
+      let events: KitchenEvent[] = [];
+
+      order = {
+        ...order,
+        tableId,
+        orderName: finalName,
+        notes: notes?.trim() || null,
+        customerId: customer?.id ?? null,
+        customerNameSnapshot: customer?.name ?? null,
+        customerPhoneSnapshot: customer?.phone ?? null,
+        updatedAt: nowIso,
+      };
+
+      if (sendDraftsToKitchen && order.items.some((i) => i.prepStatus === 'DRAFT')) {
+        const dispatched = dispatchKitchenBatch({
+          storeId: catalog.storeId,
+          orderId: order.id,
+          items: order.items,
+          existingBatches: order.batches,
+          kdsMode,
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        order = {
+          ...recomputeOrderRecord(order, dispatched.updatedItems),
+          batches: [...order.batches, dispatched.batch],
+        };
+        events = dispatched.events;
+      }
+
+      await persistUpdatedOrder(order, events);
+
+      if (clearActiveAfterSave) {
+        const defaultDining =
+          catalog.diningOptions.find((d) => d.isDefault)?.id ??
+          catalog.diningOptions[0]?.id ??
+          null;
+        set({
+          activeOrderId: null,
+          draftDiningOptionId: defaultDining,
+          draftTableId: null,
+          draftCustomerId: null,
+          draftOrderName: '',
+          draftNotes: '',
+          activeSeatNumber: 1,
+        });
+      } else {
+        set({
+          draftTableId: order.tableId,
+          draftCustomerId: order.customerId ?? null,
+          draftOrderName: order.orderName ?? '',
+          draftNotes: order.notes ?? '',
+        });
+      }
+
+      return `${order.displayNumber} (${finalName})`;
+    },
+
+    startNewOrder: () => {
+      const catalog = get().catalog;
+      const defaultDining =
+        catalog?.diningOptions.find((d) => d.isDefault)?.id ??
+        catalog?.diningOptions[0]?.id ??
+        null;
+      set({
+        activeOrderId: null,
+        draftDiningOptionId: defaultDining,
+        draftTableId: null,
+        draftCustomerId: null,
+        draftOrderName: '',
+        draftNotes: '',
+        activeSeatNumber: 1,
+      });
+    },
+
+    selectOpenOrder: (orderId) => {
+      const order = get().orders.find((o) => o.id === orderId);
+      if (!order) return;
+      set({
+        activeOrderId: order.id,
+        draftDiningOptionId: order.diningOptionId,
+        draftTableId: order.tableId,
+        draftCustomerId: order.customerId ?? null,
+        draftOrderName: order.orderName ?? '',
+        draftNotes: order.notes ?? '',
+        activeSeatNumber: 1,
+      });
+    },
+
+    setOrderDiningOption: async (diningOptionId) => {
+      set({ draftDiningOptionId: diningOptionId });
+      const activeId = get().activeOrderId;
+      if (!activeId) return;
+      const order = get().orders.find((o) => o.id === activeId);
+      if (!order || order.status !== 'OPEN') return;
+      await persistUpdatedOrder({
+        ...order,
+        diningOptionId,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    selectTable: (tableId) => {
+      const { catalog, orders } = get();
+      if (!catalog) return;
+
+      if (tableId === null) {
+        const defaultDining =
+          catalog.diningOptions.find((d) => d.isDefault)?.id ??
+          catalog.diningOptions[0]?.id ??
+          null;
+        set({
+          activeOrderId: null,
+          draftTableId: null,
+          draftDiningOptionId: defaultDining,
+          draftCustomerId: null,
+          draftOrderName: '',
+          draftNotes: '',
+        });
+        return;
+      }
+
+      const existingTableOrder = orders.find(
+        (o) => o.status === 'OPEN' && o.tableId === tableId
+      );
+      if (existingTableOrder) {
+        set({
+          activeOrderId: existingTableOrder.id,
+          draftDiningOptionId: existingTableOrder.diningOptionId,
+          draftTableId: existingTableOrder.tableId,
+          draftCustomerId: existingTableOrder.customerId ?? null,
+          draftOrderName: existingTableOrder.orderName ?? '',
+          draftNotes: existingTableOrder.notes ?? '',
+        });
+        return;
+      }
+
+      const tableName =
+        catalog.tables.find((t) => t.id === tableId)?.name ?? 'Mesa';
+      const dineInOption =
+        catalog.diningOptions.find((d) => d.code === 'DINE_IN')?.id ??
+        catalog.diningOptions[0]?.id ??
+        null;
+      set({
+        activeOrderId: null,
+        draftTableId: tableId,
+        draftDiningOptionId: dineInOption,
+        draftCustomerId: null,
+        draftOrderName: tableName,
+        draftNotes: '',
+      });
+    },
+
+    moveOrderToTable: async (orderId, targetTableId) => {
+      const { catalog, orders } = get();
+      if (!catalog) return;
+      const order = orders.find((o) => o.id === orderId);
+      if (!order || order.status !== 'OPEN') return;
+
+      const targetName = targetTableId
+        ? (catalog.tables.find((t) => t.id === targetTableId)?.name ?? order.orderName)
+        : `Pedido ${order.displayNumber}`;
+
+      const updated: PersistedOrderRecord = {
+        ...order,
+        tableId: targetTableId,
+        orderName: targetName,
+        updatedAt: new Date().toISOString(),
+      };
+      await persistUpdatedOrder(updated);
+      if (get().activeOrderId === orderId) {
+        set({ draftTableId: targetTableId, draftOrderName: targetName ?? '' });
+      }
+    },
+
+    mergeOpenOrders: async (orderIds) => {
+      const uniqueIds = Array.from(new Set(orderIds));
+      if (uniqueIds.length < 2) {
+        throw new Error('Selecciona al menos 2 tickets para fusionar.');
+      }
+      const { orders } = get();
+      const targets = uniqueIds
+        .map((id) => orders.find((o) => o.id === id && o.status === 'OPEN'))
+        .filter((o): o is PersistedOrderRecord => Boolean(o));
+
+      if (targets.length < 2) {
+        throw new Error('No se encontraron suficientes tickets abiertos para fusionar.');
+      }
+
+      const [primary, ...sources] = targets;
+      const nowIso = new Date().toISOString();
+
+      let mergedItems = [...primary.items];
+      let mergedBatches = [...primary.batches];
+      let mergedPaidCents = primary.paidCents;
+      const mergedNotes = [primary.notes, ...sources.map((s) => s.notes)]
+        .filter((n): n is string => Boolean(n && n.trim()))
+        .join(' · ');
+
+      for (const src of sources) {
+        const batchOffset = mergedBatches.length;
+        const remappedBatches = src.batches.map((b, idx) => ({
+          ...b,
+          orderId: primary.id,
+          batchNumber: batchOffset + idx + 1,
+        }));
+        const remappedItems = src.items.map((item) => ({
+          ...item,
+          orderId: primary.id,
+        }));
+        mergedBatches = [...mergedBatches, ...remappedBatches];
+        mergedItems = [...mergedItems, ...remappedItems];
+        mergedPaidCents += src.paidCents;
+      }
+
+      const updatedPrimary: PersistedOrderRecord = {
+        ...recomputeOrderRecord(primary, mergedItems, primary.tipCents, mergedPaidCents),
+        batches: mergedBatches,
+        notes: mergedNotes || null,
+        updatedAt: nowIso,
+      };
+
+      const repo = getPosRepository();
+      await repo.saveOrder(updatedPrimary);
+
+      const mergedSourceIds = new Set(sources.map((s) => s.id));
+      const updatedSources: PersistedOrderRecord[] = sources.map((src) => ({
+        ...src,
+        status: 'MERGED',
+        items: [],
+        subtotalCents: 0,
+        discountCents: 0,
+        taxCents: 0,
+        totalCents: 0,
+        closedAt: nowIso,
+        updatedAt: nowIso,
+      }));
+      for (const closedSrc of updatedSources) {
+        await repo.saveOrder(closedSrc);
+      }
+
+      const sourceMap = new Map(updatedSources.map((s) => [s.id, s]));
+      set((prev) => ({
+        orders: prev.orders.map((o) => {
+          if (o.id === updatedPrimary.id) return updatedPrimary;
+          return sourceMap.get(o.id) ?? o;
+        }),
+        activeOrderId:
+          prev.activeOrderId && mergedSourceIds.has(prev.activeOrderId)
+            ? updatedPrimary.id
+            : prev.activeOrderId,
+      }));
+
+      return updatedPrimary.orderName ?? updatedPrimary.displayNumber;
+    },
+
+    setOrderName: async (orderName) => {
+      set({ draftOrderName: orderName });
+      const activeId = get().activeOrderId;
+      if (!activeId) return;
+      const order = get().orders.find((o) => o.id === activeId);
+      if (!order || order.status !== 'OPEN') return;
+      await persistUpdatedOrder({
+        ...order,
+        orderName: orderName.trim() || order.orderName,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    addSingleItem: async ({
+      productId,
+      variantId,
+      quantity = 1,
+      modifierInputs = [],
+      notes = null,
+      seatNumber,
+    }) => {
+      const catalog = get().catalog;
+      if (!catalog) throw new Error('Catálogo no disponible.');
+      const effectiveSeat = seatNumber ?? get().activeSeatNumber;
+
+      const productMeta = catalog.products.find((p) => p.product.id === productId);
+      const variant = catalog.variants.find((v) => v.id === variantId);
+      if (!productMeta || !variant) {
+        throw new Error('Producto o variante no encontrado.');
+      }
+
+      const order = await ensureActiveOrder();
+      const resolved = resolveVariantConfig(
+        variant,
+        catalog.overrides,
+        catalog.storeId,
+        order.diningOptionId
+      );
+      if (
+        !resolved.isAvailable ||
+        (resolved.remainingQty !== null && resolved.remainingQty < quantity)
+      ) {
+        throw new Error(`"${productMeta.product.name}" está agotado (86).`);
+      }
+
+      const itemId = createUuid();
+      const attachedGroupIds = catalog.productModifierGroups
+        .filter((link) => link.productId === productId)
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((link) => link.modifierGroupId);
+
+      const resolvedModifiers = resolveEffectiveModifiers({
+        orderItemId: itemId,
+        itemQuantity: quantity,
+        attachedGroupIds,
+        modifierGroups: catalog.modifierGroups,
+        modifiers: catalog.modifiers,
+        groupInputs: modifierInputs,
+        idGenerator: createUuid,
+      });
+
+      const modPriceSum = resolvedModifiers.reduce(
+        (sum, m) => sum + m.totalPriceDeltaCents,
+        0
+      );
+      const modCostSum = resolvedModifiers.reduce((sum, m) => sum + m.costDeltaCents, 0);
+      const variantLabel = [variant.option1Value, variant.option2Value]
+        .filter(Boolean)
+        .join(' / ');
+
+      const newItem: OrderItemDraft = {
+        id: itemId,
+        orderId: order.id,
+        kitchenBatchId: null,
+        parentItemId: null,
+        comboSlotId: null,
+        productId: productMeta.product.id,
+        variantId: variant.id,
+        stationId: resolved.stationId,
+        productNameSnapshot: productMeta.product.name,
+        variantNameSnapshot: variantLabel || null,
+        seatNumber: effectiveSeat,
+        courseNumber: 1,
+        quantity,
+        unitPriceCents: resolved.priceCents,
+        allocatedPriceCents: resolved.priceCents * quantity,
+        unitCostCents: variant.costCents + Math.round(modCostSum / quantity),
+        discountCents: 0,
+        taxCents: 0,
+        totalCents: resolved.priceCents * quantity + modPriceSum,
+        prepMinutes: productMeta.product.prepMinutes,
+        prepStatus: 'DRAFT',
+        fireAt: null,
+        startedAt: null,
+        readyAt: null,
+        servedAt: null,
+        notes,
+        hasAllergy: resolvedModifiers.some((m) => m.isAllergy),
+        voidReason: null,
+        voidedBy: null,
+        voidedAt: null,
+        modifiers: resolvedModifiers,
+      };
+
+      const updatedOrder = recomputeOrderRecord(order, [...order.items, newItem]);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
+    addComboItem: async ({
+      comboProductId,
+      comboVariantId,
+      slotSelections,
+      quantity = 1,
+      notes = null,
+      seatNumber,
+    }) => {
+      const catalog = get().catalog;
+      if (!catalog) throw new Error('Catálogo no disponible.');
+      const effectiveSeat = seatNumber ?? get().activeSeatNumber;
+      const repeatCount = Math.max(1, Math.min(20, Math.trunc(quantity)));
+
+      const comboMeta = catalog.products.find((p) => p.product.id === comboProductId);
+      const comboVariant = catalog.variants.find((v) => v.id === comboVariantId);
+      if (!comboMeta || !comboVariant) {
+        throw new Error('Combo no encontrado.');
+      }
+
+      const order = await ensureActiveOrder();
+      const productsById = new Map(catalog.products.map((p) => [p.product.id, p.product]));
+      const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+      const modifierGroupIdsByProductId = new Map<string, string[]>();
+      for (const link of [...catalog.productModifierGroups].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      )) {
+        const list = modifierGroupIdsByProductId.get(link.productId) ?? [];
+        list.push(link.modifierGroupId);
+        modifierGroupIdsByProductId.set(link.productId, list);
+      }
+
+      const allAdded: OrderItemDraft[] = [];
+      for (let i = 0; i < repeatCount; i += 1) {
+        const built = buildComboOrderItems({
+          orderId: order.id,
+          storeId: catalog.storeId,
+          diningOptionId: order.diningOptionId,
+          comboProduct: comboMeta.product,
+          comboVariant,
+          notes,
+          slots: catalog.comboSlots,
+          slotOptions: catalog.comboSlotOptions,
+          slotSelections,
+          productsById,
+          variantsById,
+          overrides: catalog.overrides,
+          modifierGroupIdsByProductId,
+          modifierGroups: catalog.modifierGroups,
+          modifiers: catalog.modifiers,
+          idGenerator: createUuid,
+        });
+        for (const it of built.allItems) {
+          allAdded.push({ ...it, seatNumber: effectiveSeat });
+        }
+      }
+
+      const updatedOrder = recomputeOrderRecord(order, [
+        ...order.items,
+        ...allAdded,
+      ]);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
+    updateOrderItem: async (orderId, itemId, patch) => {
+      const order = get().orders.find((o) => o.id === orderId);
+      if (!order) return;
+
+      const target = order.items.find((i) => i.id === itemId);
+      if (!target) return;
+
+      const isComboParent = order.items.some((i) => i.parentItemId === itemId);
+      const nextItems = order.items.map((item) => {
+        if (item.parentItemId === itemId && patch.seatNumber !== undefined) {
+          return {
+            ...item,
+            seatNumber: Math.max(0, Math.min(12, Math.trunc(patch.seatNumber))),
+          };
+        }
+        if (item.id !== itemId) return item;
+
+        const nextQty =
+          patch.quantity !== undefined && item.prepStatus === 'DRAFT' && !isComboParent
+            ? Math.max(1, Math.trunc(patch.quantity))
+            : item.quantity;
+        const nextNotes = patch.notes !== undefined ? patch.notes : item.notes;
+        const nextDiscount =
+          patch.discountCents !== undefined
+            ? Math.max(0, Math.trunc(patch.discountCents))
+            : item.discountCents;
+        const nextSeat =
+          patch.seatNumber !== undefined
+            ? Math.max(0, Math.min(12, Math.trunc(patch.seatNumber)))
+            : item.seatNumber;
+
+        const updatedModifiers = item.modifiers.map((m) => ({
+          ...m,
+          totalPriceDeltaCents: calculateModifierLineCents(
+            m.unitPriceDeltaCents,
+            m.quantity,
+            nextQty
+          ),
+        }));
+        const modSum = updatedModifiers.reduce(
+          (s, m) => s + m.totalPriceDeltaCents,
+          0
+        );
+        const gross = item.unitPriceCents * nextQty + modSum;
+        const totalCents = Math.max(0, gross - Math.min(gross, nextDiscount));
+
+        return {
+          ...item,
+          quantity: nextQty,
+          seatNumber: nextSeat,
+          notes: nextNotes,
+          discountCents: nextDiscount,
+          totalCents,
+          allocatedPriceCents: isComboParent ? item.allocatedPriceCents : totalCents,
+          modifiers: updatedModifiers,
+        };
+      });
+
+      const updatedOrder = recomputeOrderRecord(order, nextItems);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
+    removeDraftItem: async (itemId) => {
+      const activeId = get().activeOrderId;
+      if (!activeId) return;
+      const order = get().orders.find((o) => o.id === activeId);
+      if (!order) return;
+
+      const target = order.items.find((i) => i.id === itemId);
+      if (!target || target.prepStatus !== 'DRAFT') return;
+
+      const remaining = order.items.filter(
+        (i) => i.id !== itemId && i.parentItemId !== itemId
+      );
+      if (remaining.length === 0 && order.batches.length === 0 && !order.tableId) {
+        const voidedOrder: PersistedOrderRecord = {
+          ...recomputeOrderRecord(order, []),
+          status: 'VOIDED',
+          closedAt: new Date().toISOString(),
+        };
+        await persistUpdatedOrder(voidedOrder);
+        set({ activeOrderId: null, draftOrderName: '', draftNotes: '' });
+        return;
+      }
+      const updatedOrder = recomputeOrderRecord(order, remaining);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
+    clearDraftItems: async () => {
+      const activeId = get().activeOrderId;
+      if (!activeId) return;
+      const order = get().orders.find((o) => o.id === activeId);
+      if (!order) return;
+
+      const sentItems = order.items.filter((i) => i.prepStatus !== 'DRAFT');
+      if (sentItems.length === 0 && order.batches.length === 0 && !order.tableId) {
+        const voidedOrder: PersistedOrderRecord = {
+          ...recomputeOrderRecord(order, []),
+          status: 'VOIDED',
+          closedAt: new Date().toISOString(),
+        };
+        await persistUpdatedOrder(voidedOrder);
+        set({ activeOrderId: null, draftOrderName: '', draftNotes: '' });
+        return;
+      }
+      const updatedOrder = recomputeOrderRecord(order, sentItems);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
+    voidSentItem: async (orderId, itemId, reason) => {
+      const catalog = get().catalog;
+      const order = get().orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const nowIso = new Date().toISOString();
+      const events: KitchenEvent[] = [];
+      const nextItems = order.items.map((item) => {
+        if (item.id !== itemId && item.parentItemId !== itemId) {
+          return item;
+        }
+        if (item.prepStatus === 'VOIDED' || item.prepStatus === 'SERVED') {
+          return item;
+        }
+        const transitioned = transitionPrepStatus({
+          storeId: catalog.storeId,
+          item,
+          nextStatus: 'VOIDED',
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          voidReason: reason,
+          idGenerator: createUuid,
+        });
+        events.push(transitioned.event);
+        return transitioned.updatedItem;
+      });
+
+      const updatedOrder = recomputeOrderRecord(order, nextItems);
+      await persistUpdatedOrder(updatedOrder, events);
+    },
+
+    sendActiveOrderToKitchen: async () => {
+      const { activeOrderId, catalog, kdsMode, orders } = get();
+      if (!activeOrderId || !catalog) {
+        throw new Error('No hay un pedido activo para enviar a cocina.');
+      }
+      const order = orders.find((o) => o.id === activeOrderId);
+      if (!order) {
+        throw new Error('Pedido activo no encontrado.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const dispatched = dispatchKitchenBatch({
+        storeId: catalog.storeId,
+        orderId: order.id,
+        items: order.items,
+        existingBatches: order.batches,
+        kdsMode,
+        actorUserId: catalog.defaultUserId,
+        nowIso,
+        idGenerator: createUuid,
+      });
+
+      const updatedOrder: PersistedOrderRecord = {
+        ...recomputeOrderRecord(order, dispatched.updatedItems),
+        batches: [...order.batches, dispatched.batch],
+      };
+
+      await persistUpdatedOrder(updatedOrder, dispatched.events);
+    },
+
+    payOrder: async ({ orderId, paymentMethodId, tenderedCents, tipCents = 0 }) => {
+      const { catalog, kdsMode, orders } = get();
+      if (!catalog) throw new Error('Catálogo no disponible.');
+      let order = orders.find((o) => o.id === orderId);
+      if (!order) throw new Error('Pedido no encontrado.');
+
+      const nowIso = new Date().toISOString();
+      const pendingEvents: KitchenEvent[] = [];
+
+      // Auto-send any remaining DRAFT items to kitchen on checkout so nothing is lost
+      if (order.items.some((i) => i.prepStatus === 'DRAFT')) {
+        const dispatched = dispatchKitchenBatch({
+          storeId: catalog.storeId,
+          orderId: order.id,
+          items: order.items,
+          existingBatches: order.batches,
+          kdsMode,
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        order = {
+          ...order,
+          batches: [...order.batches, dispatched.batch],
+          items: dispatched.updatedItems,
+        };
+        pendingEvents.push(...dispatched.events);
+      }
+
+      const totalsBeforePay = calculateOrderTotals({
+        items: order.items,
+        tipCents,
+        paidCents: order.paidCents,
+      });
+      const cashResult = calculateCashChange(
+        totalsBeforePay.balanceDueCents,
+        tenderedCents
+      );
+      const newPaidCents = order.paidCents + cashResult.appliedAmountCents;
+      const closed = newPaidCents >= totalsBeforePay.totalCents;
+
+      const updatedOrder: PersistedOrderRecord = {
+        ...recomputeOrderRecord(order, order.items, tipCents, newPaidCents),
+        status: closed ? 'PAID' : 'OPEN',
+        closedAt: closed ? nowIso : null,
+      };
+
+      const repo = getPosRepository();
+      if (pendingEvents.length > 0) {
+        await repo.saveOrder(updatedOrder, pendingEvents);
+      }
+      const paymentId = createUuid();
+      await repo.recordPayment(
+        {
+          id: paymentId,
+          orderId: order.id,
+          paymentMethodId,
+          idempotencyKey: createUuid(),
+          amountCents: cashResult.appliedAmountCents,
+          tenderedCents: cashResult.tenderedCents,
+          changeCents: cashResult.changeCents,
+          tipCents,
+          createdBy: catalog.defaultUserId,
+          createdAt: nowIso,
+        },
+        updatedOrder
+      );
+
+      const methodMeta = catalog.paymentMethods.find((m) => m.id === paymentMethodId);
+      const paymentInfo: ThermalTicketPaymentInfo = {
+        methodName: methodMeta?.name ?? 'Pago',
+        tenderedCents: cashResult.tenderedCents,
+        changeCents: cashResult.changeCents,
+      };
+
+      set((prev) => {
+        const shouldReset = closed && prev.activeOrderId === updatedOrder.id;
+        const openShift = prev.shifts.find((s) => s.status === 'OPEN');
+        const nextShifts = openShift
+          ? prev.shifts.map((s) => {
+              if (s.id !== openShift.id) return s;
+              const entry: ShiftPaymentEntry = {
+                id: paymentId,
+                shiftId: s.id,
+                orderId: order.id,
+                paymentMethodId,
+                paymentMethodName: methodMeta?.name ?? 'Pago',
+                methodType: methodMeta?.methodType ?? 'OTHER',
+                amountCents: cashResult.appliedAmountCents,
+                tenderedCents: cashResult.tenderedCents,
+                changeCents: cashResult.changeCents,
+                tipCents,
+                createdAt: nowIso,
+              };
+              return { ...s, payments: [entry, ...s.payments] };
+            })
+          : prev.shifts;
+
+        return {
+          orders: prev.orders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)),
+          shifts: nextShifts,
+          paymentInfoByOrderId: {
+            ...prev.paymentInfoByOrderId,
+            [order.id]: paymentInfo,
+          },
+          activeOrderId: shouldReset ? null : prev.activeOrderId,
+          draftTableId: shouldReset ? null : prev.draftTableId,
+          draftCustomerId: shouldReset ? null : prev.draftCustomerId,
+          draftOrderName: shouldReset ? '' : prev.draftOrderName,
+          draftNotes: shouldReset ? '' : prev.draftNotes,
+          activeSeatNumber: shouldReset ? 1 : prev.activeSeatNumber,
+        };
+      });
+      persistUiPrefs();
+
+      return {
+        changeCents: cashResult.changeCents,
+        closed,
+        paidOrder: updatedOrder,
+        paymentInfo,
+      };
+    },
+
+    advanceKitchenItem: async (orderId, itemId, nextStatus) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const target = order.items.find((i) => i.id === itemId);
+      if (!target) return;
+
+      const nowIso = new Date().toISOString();
+      const { updatedItem, event } = transitionPrepStatus({
+        storeId: catalog.storeId,
+        item: target,
+        nextStatus,
+        actorUserId: catalog.defaultUserId,
+        nowIso,
+        idGenerator: createUuid,
+      });
+
+      const updatedItems = order.items.map((i) => (i.id === itemId ? updatedItem : i));
+      const updatedOrder = recomputeOrderRecord(order, updatedItems);
+      await persistUpdatedOrder(updatedOrder, [event]);
+    },
+
+    completeKitchenTicket: async (orderId, stationId) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const comboParentIds = new Set(
+        order.items.map((i) => i.parentItemId).filter((id): id is string => Boolean(id))
+      );
+      const nowIso = new Date().toISOString();
+      const events: KitchenEvent[] = [];
+
+      const updatedItems = order.items.map((item) => {
+        if (comboParentIds.has(item.id)) return item;
+        if (stationId && item.stationId !== stationId) return item;
+        if (item.prepStatus !== 'QUEUED' && item.prepStatus !== 'COOKING') return item;
+
+        const { updatedItem, event } = transitionPrepStatus({
+          storeId: catalog.storeId,
+          item,
+          nextStatus: 'READY',
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        events.push(event);
+        return updatedItem;
+      });
+
+      if (events.length === 0) return;
+      const updatedOrder = recomputeOrderRecord(order, updatedItems);
+      await persistUpdatedOrder(updatedOrder, events);
+    },
+
+    recallKitchenItem: async (orderId, itemId) => {
+      await get().advanceKitchenItem(orderId, itemId, 'COOKING');
+    },
+
+    recallKitchenTicket: async (orderId, stationId) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const comboParentIds = new Set(
+        order.items.map((i) => i.parentItemId).filter((id): id is string => Boolean(id))
+      );
+      const nowIso = new Date().toISOString();
+      const events: KitchenEvent[] = [];
+
+      const updatedItems = order.items.map((item) => {
+        if (comboParentIds.has(item.id)) return item;
+        if (stationId && item.stationId !== stationId) return item;
+        if (item.prepStatus !== 'READY') return item;
+
+        const { updatedItem, event } = transitionPrepStatus({
+          storeId: catalog.storeId,
+          item,
+          nextStatus: 'COOKING',
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        events.push(event);
+        return updatedItem;
+      });
+
+      if (events.length === 0) return;
+      const updatedBatches = order.batches.map((b, idx) =>
+        idx === order.batches.length - 1
+          ? { ...b, recallCount: b.recallCount + 1 }
+          : b
+      );
+      const updatedOrder: PersistedOrderRecord = {
+        ...recomputeOrderRecord(order, updatedItems),
+        batches: updatedBatches,
+      };
+      await persistUpdatedOrder(updatedOrder, events);
+    },
+
+    markOrderItemsServed: async (orderId) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return;
+
+      const nowIso = new Date().toISOString();
+      const events: KitchenEvent[] = [];
+      const updatedItems = order.items.map((item) => {
+        if (item.prepStatus !== 'READY') return item;
+        const { updatedItem, event } = transitionPrepStatus({
+          storeId: catalog.storeId,
+          item,
+          nextStatus: 'SERVED',
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+        events.push(event);
+        return updatedItem;
+      });
+
+      if (events.length === 0) return;
+      const updatedOrder = recomputeOrderRecord(order, updatedItems);
+      await persistUpdatedOrder(updatedOrder, events);
+    },
+
+    toggleVariantAvailability: async (variantId, isAvailable) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+
+      const repo = getPosRepository();
+      await repo.setVariantAvailability(catalog.storeId, variantId, isAvailable, null);
+      set((prev) => {
+        if (!prev.catalog) return prev;
+        return {
+          catalog: {
+            ...prev.catalog,
+            overrides: prev.catalog.overrides.map((ov) =>
+              ov.storeId === prev.catalog!.storeId &&
+              ov.variantId === variantId &&
+              ov.diningOptionId === null
+                ? { ...ov, isAvailable }
+                : ov
+            ),
+          },
+        };
+      });
+    },
+
+    addCategory: (name, color) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      const newCat = {
+        id: `cat-${createUuid().slice(0, 8)}`,
+        organizationId: catalog.organizationId,
+        name: trimmed,
+        color,
+        sortOrder: catalog.categories.length + 1,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          categories: [...catalog.categories, newCat],
+        },
+      });
+      persistUiPrefs();
+    },
+
+    updateCategory: (categoryId, name, color) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          categories: catalog.categories.map((c) =>
+            c.id === categoryId ? { ...c, name: trimmed, color } : c
+          ),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    addProduct: ({
+      name,
+      priceCents,
+      categoryId,
+      stationId,
+      tileColor,
+      imageUrl,
+      attachedModifierGroupIds = [],
+    }) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+
+      const productId = createUuid();
+      const variantId = createUuid();
+      const overrideId = createUuid();
+      const safePrice = Math.max(0, Math.round(priceCents));
+
+      const newProductMeta: SeedProductMeta = {
+        product: {
+          id: productId,
+          organizationId: catalog.organizationId,
+          categoryId,
+          name: trimmed,
+          productType: 'SINGLE',
+          prepMinutes: 5,
+          sellStandalone: true,
+        },
+        tileForm: 'SQUARE',
+        tileColor,
+        imageUrl: imageUrl?.trim() || null,
+      };
+
+      const newVariant: ProductVariant = {
+        id: variantId,
+        productId,
+        sku: `SKU-${productId.slice(0, 6).toUpperCase()}`,
+        option1Value: null,
+        option2Value: null,
+        pricingType: 'FIXED',
+        defaultPriceCents: safePrice,
+        costCents: Math.round(safePrice * 0.35),
+        isDefault: true,
+      };
+
+      const newOverride: VariantStoreOverride = {
+        id: overrideId,
+        variantId,
+        storeId: catalog.storeId,
+        diningOptionId: null,
+        stationId: stationId ?? catalog.stations[0]?.id ?? null,
+        priceCents: null,
+        isAvailable: true,
+        remainingQty: null,
+      };
+
+      const newLinks = attachedModifierGroupIds.map((modifierGroupId, idx) => ({
+        id: createUuid(),
+        productId,
+        modifierGroupId,
+        sortOrder: idx + 1,
+      }));
+
+      // Also place on the first free slot of Page 1 for instant POS visibility
+      const nextPages = get().posPages.map((page, idx) => {
+        if (idx !== 0) return page;
+        const totalSlots = page.columns * page.rows;
+        for (let slot = 0; slot < totalSlots; slot += 1) {
+          if (!page.slots[slot]) {
+            return { ...page, slots: { ...page.slots, [slot]: productId } };
+          }
+        }
+        return page;
+      });
+
+      set({
+        catalog: {
+          ...catalog,
+          products: [...catalog.products, newProductMeta],
+          variants: [...catalog.variants, newVariant],
+          overrides: [...catalog.overrides, newOverride],
+          productModifierGroups: [...catalog.productModifierGroups, ...newLinks],
+        },
+        posPages: nextPages,
+      });
+      persistUiPrefs();
+    },
+
+    updateProductAppearance: (productId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+
+      const nextLinks =
+        patch.attachedModifierGroupIds !== undefined
+          ? [
+              ...catalog.productModifierGroups.filter((l) => l.productId !== productId),
+              ...patch.attachedModifierGroupIds.map((modifierGroupId, idx) => ({
+                id: createUuid(),
+                productId,
+                modifierGroupId,
+                sortOrder: idx + 1,
+              })),
+            ]
+          : catalog.productModifierGroups;
+
+      set({
+        catalog: {
+          ...catalog,
+          products: catalog.products.map((meta) => {
+            if (meta.product.id !== productId) return meta;
+            return {
+              ...meta,
+              tileColor: patch.tileColor ?? meta.tileColor,
+              imageUrl: patch.imageUrl !== undefined ? patch.imageUrl : meta.imageUrl,
+              product: {
+                ...meta.product,
+                name: patch.name?.trim() || meta.product.name,
+                categoryId:
+                  patch.categoryId !== undefined
+                    ? patch.categoryId
+                    : meta.product.categoryId,
+              },
+            };
+          }),
+          variants:
+            patch.defaultPriceCents !== undefined
+              ? catalog.variants.map((v) =>
+                  v.productId === productId && v.isDefault
+                    ? { ...v, defaultPriceCents: Math.max(0, patch.defaultPriceCents!) }
+                    : v
+                )
+              : catalog.variants,
+          productModifierGroups: nextLinks,
+        },
+      });
+      persistUiPrefs();
+    },
+
+    addVariant: (productId, { option1Value, priceCents }) => {
+      const catalog = get().catalog;
+      const trimmed = option1Value.trim();
+      if (!catalog || !trimmed) return;
+
+      const existingVariants = catalog.variants.filter((v) => v.productId === productId);
+      const firstOverride = existingVariants[0]
+        ? catalog.overrides.find(
+            (o) => o.variantId === existingVariants[0].id && o.diningOptionId === null
+          )
+        : null;
+      const variantId = createUuid();
+      const safePrice = Math.max(0, Math.round(priceCents));
+
+      const newVariant: ProductVariant = {
+        id: variantId,
+        productId,
+        sku: `VAR-${variantId.slice(0, 6).toUpperCase()}`,
+        option1Value: trimmed,
+        option2Value: null,
+        pricingType: 'FIXED',
+        defaultPriceCents: safePrice,
+        costCents: Math.round(safePrice * 0.35),
+        isDefault: existingVariants.length === 0,
+      };
+      const newOverride: VariantStoreOverride = {
+        id: createUuid(),
+        variantId,
+        storeId: catalog.storeId,
+        diningOptionId: null,
+        stationId: firstOverride?.stationId ?? catalog.stations[0]?.id ?? null,
+        priceCents: null,
+        isAvailable: true,
+        remainingQty: null,
+      };
+
+      set({
+        catalog: {
+          ...catalog,
+          variants: [...catalog.variants, newVariant],
+          overrides: [...catalog.overrides, newOverride],
+        },
+      });
+      persistUiPrefs();
+    },
+
+    updateVariant: (variantId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          variants: catalog.variants.map((v) =>
+            v.id === variantId
+              ? {
+                  ...v,
+                  option1Value:
+                    patch.option1Value !== undefined
+                      ? patch.option1Value?.trim() || null
+                      : v.option1Value,
+                  defaultPriceCents:
+                    patch.priceCents !== undefined
+                      ? Math.max(0, Math.round(patch.priceCents))
+                      : v.defaultPriceCents,
+                }
+              : v
+          ),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    deleteVariant: (variantId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const target = catalog.variants.find((v) => v.id === variantId);
+      if (!target) return;
+      const siblings = catalog.variants.filter((v) => v.productId === target.productId);
+      if (siblings.length <= 1) {
+        throw new Error('Cada artículo debe conservar al menos una variante.');
+      }
+      const remaining = catalog.variants.filter((v) => v.id !== variantId);
+      // Ensure a default variant remains
+      const stillHasDefault = remaining.some(
+        (v) => v.productId === target.productId && v.isDefault
+      );
+      const normalizedVariants = stillHasDefault
+        ? remaining
+        : remaining.map((v) =>
+            v.productId === target.productId && v.id === siblings.find((s) => s.id !== variantId)?.id
+              ? { ...v, isDefault: true }
+              : v
+          );
+
+      set({
+        catalog: {
+          ...catalog,
+          variants: normalizedVariants,
+          overrides: catalog.overrides.filter((o) => o.variantId !== variantId),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    addModifierGroup: ({ name, isRequired, maxSelect }) => {
+      const catalog = get().catalog;
+      const trimmed = name.trim();
+      if (!catalog || !trimmed) {
+        throw new Error('Escribe el nombre del grupo de modificadores.');
+      }
+      const groupId = createUuid();
+      const safeMax = Math.max(1, Math.round(maxSelect) || 1);
+      const newGroup: ModifierGroup = {
+        id: groupId,
+        organizationId: catalog.organizationId,
+        name: trimmed,
+        minSelect: isRequired ? 1 : 0,
+        maxSelect: safeMax,
+        isRequired,
+        sortOrder: catalog.modifierGroups.length + 1,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          modifierGroups: [...catalog.modifierGroups, newGroup],
+        },
+      });
+      persistUiPrefs();
+      return groupId;
+    },
+
+    updateModifierGroup: (groupId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          modifierGroups: catalog.modifierGroups.map((g) => {
+            if (g.id !== groupId) return g;
+            const nextRequired =
+              patch.isRequired !== undefined ? patch.isRequired : g.isRequired;
+            const nextMax =
+              patch.maxSelect !== undefined
+                ? Math.max(1, Math.round(patch.maxSelect))
+                : g.maxSelect;
+            return {
+              ...g,
+              name: patch.name?.trim() || g.name,
+              isRequired: nextRequired,
+              minSelect: nextRequired ? 1 : 0,
+              maxSelect: nextMax,
+            };
+          }),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    deleteModifierGroup: (groupId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          modifierGroups: catalog.modifierGroups.filter((g) => g.id !== groupId),
+          modifiers: catalog.modifiers.filter((m) => m.groupId !== groupId),
+          productModifierGroups: catalog.productModifierGroups.filter(
+            (l) => l.modifierGroupId !== groupId
+          ),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    addModifier: (
+      groupId,
+      { name, priceDeltaCents, isDefault = false, isAllergy = false, iconName = null, imageUrl = null }
+    ) => {
+      const catalog = get().catalog;
+      const trimmed = name.trim();
+      if (!catalog || !trimmed) return;
+      const groupMods = catalog.modifiers.filter((m) => m.groupId === groupId);
+      const newMod: Modifier = {
+        id: createUuid(),
+        groupId,
+        name: trimmed,
+        priceDeltaCents: Math.max(0, Math.round(priceDeltaCents)),
+        costDeltaCents: 0,
+        isAllergy,
+        isDefault,
+        isAvailable: true,
+        triggersGroupId: null,
+        sortOrder: groupMods.length + 1,
+        iconName,
+        imageUrl,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          modifiers: [...catalog.modifiers, newMod],
+        },
+      });
+      persistUiPrefs();
+    },
+
+    updateModifier: (modifierId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          modifiers: catalog.modifiers.map((m) =>
+            m.id === modifierId
+              ? {
+                  ...m,
+                  name: patch.name?.trim() || m.name,
+                  priceDeltaCents:
+                    patch.priceDeltaCents !== undefined
+                      ? Math.max(0, Math.round(patch.priceDeltaCents))
+                      : m.priceDeltaCents,
+                  isDefault:
+                    patch.isDefault !== undefined ? patch.isDefault : m.isDefault,
+                  isAllergy:
+                    patch.isAllergy !== undefined ? patch.isAllergy : m.isAllergy,
+                  iconName:
+                    patch.iconName !== undefined ? patch.iconName : m.iconName,
+                  imageUrl:
+                    patch.imageUrl !== undefined ? patch.imageUrl : m.imageUrl,
+                }
+              : m
+          ),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    deleteModifier: (modifierId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          modifiers: catalog.modifiers.filter((m) => m.id !== modifierId),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    addTable: ({ name, zone = '', capacity = 4, color = '#0F4C5C', shape = 'SQUARE' }) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      const newTable: SeedDiningTable = {
+        id: createUuid(),
+        storeId: catalog.storeId,
+        name: trimmed,
+        zone: zone.trim(),
+        capacity: Math.max(1, Math.min(30, Math.round(capacity) || 4)),
+        sortOrder: catalog.tables.length + 1,
+        color,
+        shape,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          tables: [...catalog.tables, newTable],
+        },
+      });
+      persistUiPrefs();
+    },
+
+    updateTable: (tableId, { name, zone, capacity, color, shape }) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      set({
+        catalog: {
+          ...catalog,
+          tables: catalog.tables.map((t) =>
+            t.id === tableId
+              ? {
+                  ...t,
+                  name: trimmed,
+                  zone: zone !== undefined ? zone.trim() : t.zone,
+                  capacity:
+                    capacity !== undefined
+                      ? Math.max(1, Math.min(30, Math.round(capacity) || t.capacity))
+                      : t.capacity,
+                  color: color ?? t.color,
+                  shape: shape ?? t.shape,
+                }
+              : t
+          ),
+        },
+      });
+      persistUiPrefs();
+    },
+
+    moveTableOrder: (tableId, direction) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const list = [...catalog.tables];
+      const idx = list.findIndex((t) => t.id === tableId);
+      if (idx === -1) return;
+      const targetIdx = direction === 'UP' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= list.length) return;
+      const [moved] = list.splice(idx, 1);
+      list.splice(targetIdx, 0, moved);
+      const reindexed = list.map((t, i) => ({ ...t, sortOrder: i + 1 }));
+      set({
+        catalog: {
+          ...catalog,
+          tables: reindexed,
+        },
+      });
+      persistUiPrefs();
+    },
+
+    deleteTable: (tableId) => {
+      const { catalog, orders } = get();
+      if (!catalog) return;
+      const isOccupied = orders.some(
+        (o) => o.status === 'OPEN' && o.tableId === tableId
+      );
+      if (isOccupied) {
+        throw new Error('No puedes eliminar una mesa que tiene un ticket abierto.');
+      }
+      set({
+        catalog: {
+          ...catalog,
+          tables: catalog.tables.filter((t) => t.id !== tableId),
+        },
+      });
+      persistUiPrefs();
+    },
+  };
+});
