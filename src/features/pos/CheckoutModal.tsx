@@ -1,4 +1,4 @@
-import { CheckCircle2, Printer, Users, X } from 'lucide-react-native';
+import { Check, CheckCircle2, Minus, Plus, Printer, Trash2, Users, X } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
@@ -15,7 +15,9 @@ import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedPaymentMethod } from '@/data/seed/taqueriaSeed';
 import { calculateCashChange } from '@/domain/pricing/calculator';
 import {
+  buildEqualSplitAmountsCents,
   buildSeatBreakdown,
+  buildSmartCashBillsCents,
   computeOptionalTipCents,
 } from '@/domain/pricing/seatSplit';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
@@ -47,8 +49,16 @@ interface CheckoutModalProps {
   }>;
 }
 
-const QUICK_CASH_BILLS = [10000, 20000, 50000, 100000];
 type TipSelectionMode = 'NONE' | 'PCT_10' | 'PCT_15' | 'CUSTOM';
+
+interface SplitPaymentRow {
+  id: string;
+  label?: string;
+  methodId: string;
+  amountInput: string;
+  paid: boolean;
+  paidAmountCents?: number;
+}
 
 interface CheckoutModalContentProps {
   order: PersistedOrderRecord;
@@ -105,6 +115,9 @@ function CheckoutModalContent({
   );
   const [tipMode, setTipMode] = useState<TipSelectionMode>('NONE');
   const [customTipInput, setCustomTipInput] = useState<string>('');
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitRows, setSplitRows] = useState<SplitPaymentRow[]>([]);
+  const [chargingRowId, setChargingRowId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receiptFeedback, setReceiptFeedback] = useState<{
     changeCents: number;
@@ -140,6 +153,134 @@ function CheckoutModalContent({
     paymentMethods.find((m) => m.id === selectedMethodId) ?? paymentMethods[0];
   const isCash = activeMethod?.methodType === 'CASH';
   const showTipControls = enableCardTips && !isCash;
+  const smartCashBills = useMemo(
+    () => buildSmartCashBillsCents(balanceDueCents),
+    [balanceDueCents]
+  );
+
+  const buildRowsForCount = (
+    targetTotalCents: number,
+    partsCount: number,
+    existingPaidRows: SplitPaymentRow[] = []
+  ): SplitPaymentRow[] => {
+    const defaultMethodId = paymentMethods[0]?.id ?? '';
+    const shares = buildEqualSplitAmountsCents(targetTotalCents, partsCount);
+    const unpaidRows: SplitPaymentRow[] = shares.map((cents, idx) => ({
+      id: `split-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      methodId: defaultMethodId,
+      amountInput: (cents / 100).toFixed(2),
+      paid: false,
+    }));
+    return [...existingPaidRows, ...unpaidRows];
+  };
+
+  const handleEnterSplitMode = () => {
+    setErrorMsg(null);
+    setSplitMode(true);
+    setSplitRows(buildRowsForCount(balanceDueCents, 2));
+  };
+
+  const handleLoadSplitBySeats = () => {
+    const defaultMethodId = paymentMethods[0]?.id ?? '';
+    const paidRows = splitRows.filter((r) => r.paid);
+    let remaining = balanceDueCents;
+    const seatRows: SplitPaymentRow[] = seatBreakdown
+      .map((seat, idx) => {
+        const share = Math.min(seat.subtotalCents, remaining);
+        remaining = Math.max(0, remaining - share);
+        return {
+          id: `seat-${seat.seatNumber}-${idx}-${Date.now()}`,
+          label: seat.label,
+          methodId: defaultMethodId,
+          amountInput: (share / 100).toFixed(2),
+          paid: false,
+        };
+      })
+      .filter((r) => Number.parseFloat(r.amountInput) > 0);
+    if (seatRows.length > 0) {
+      setSplitRows([...paidRows, ...seatRows]);
+      setErrorMsg(null);
+    }
+  };
+
+  const handleAdjustSplitCount = (delta: number) => {
+    const paidRows = splitRows.filter((r) => r.paid);
+    const unpaidRows = splitRows.filter((r) => !r.paid);
+    const nextUnpaidCount = Math.max(1, Math.min(10, unpaidRows.length + delta));
+    setSplitRows(buildRowsForCount(balanceDueCents, nextUnpaidCount, paidRows));
+    setErrorMsg(null);
+  };
+
+  const handleRemoveSplitRow = (rowId: string) => {
+    const paidRows = splitRows.filter((r) => r.paid);
+    const unpaidRemaining = splitRows.filter((r) => !r.paid && r.id !== rowId);
+    if (unpaidRemaining.length === 0) return;
+    setSplitRows(buildRowsForCount(balanceDueCents, unpaidRemaining.length, paidRows));
+  };
+
+  const handlePaySplitRow = async (row: SplitPaymentRow) => {
+    if (submitting || chargingRowId || row.paid) return;
+    const parsed = Number.parseFloat(row.amountInput.replace(',', '.'));
+    const cents = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) : 0;
+    if (cents <= 0) {
+      setErrorMsg('Ingresa un monto mayor a $0.00 en ese pago.');
+      return;
+    }
+    setErrorMsg(null);
+    setChargingRowId(row.id);
+    try {
+      const result = await onPay({
+        orderId: currentOrder.id,
+        paymentMethodId: row.methodId,
+        tenderedCents: cents,
+        tipCents: 0,
+      });
+      playPosSound('PAYMENT_SUCCESS', enableSounds);
+
+      if (result.closed) {
+        setCurrentOrder(result.paidOrder);
+        setReceiptFeedback(result);
+        return;
+      }
+
+      const nextOrder = result.paidOrder;
+      const nextBalance = Math.max(0, nextOrder.totalCents - nextOrder.paidCents);
+      setCurrentOrder(nextOrder);
+      setAmountInput((nextBalance / 100).toFixed(2));
+      setSplitRows((prev) => {
+        const updated = prev.map((r) =>
+          r.id === row.id ? { ...r, paid: true, paidAmountCents: cents } : r
+        );
+        const stillUnpaid = updated.filter((r) => !r.paid);
+        if (stillUnpaid.length === 0 && nextBalance > 0) {
+          return [
+            ...updated,
+            {
+              id: `split-rem-${Date.now()}`,
+              methodId: paymentMethods[0]?.id ?? '',
+              amountInput: (nextBalance / 100).toFixed(2),
+              paid: false,
+            },
+          ];
+        }
+        if (stillUnpaid.length > 0) {
+          const shares = buildEqualSplitAmountsCents(nextBalance, stillUnpaid.length);
+          let shareIdx = 0;
+          return updated.map((r) => {
+            if (r.paid) return r;
+            const nextAmt = shares[shareIdx] ?? 0;
+            shareIdx += 1;
+            return { ...r, amountInput: (nextAmt / 100).toFixed(2) };
+          });
+        }
+        return updated;
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar el pago.');
+    } finally {
+      setChargingRowId(null);
+    }
+  };
 
   const parsedPesos = Number.parseFloat(amountInput.replace(',', '.'));
   const baseTenderedCents =
@@ -230,9 +371,28 @@ function CheckoutModalContent({
           <Text style={styles.title} numberOfLines={1}>
             {receiptFeedback
               ? 'Pago completado'
-              : `Cobrar · ${getOrderDisplayTitle(currentOrder)}`}
+              : splitMode
+                ? `Restante ${formatCurrencyCents(balanceDueCents)}`
+                : `Cobrar · ${getOrderDisplayTitle(currentOrder)}`}
           </Text>
         </View>
+        {!receiptFeedback && balanceDueCents > 0 ? (
+          <Pressable
+            onPress={() => {
+              if (splitMode) {
+                setSplitMode(false);
+                setErrorMsg(null);
+              } else {
+                handleEnterSplitMode();
+              }
+            }}
+            style={styles.headerSplitBtn}
+            hitSlop={6}>
+            <Text style={styles.headerSplitBtnText}>
+              {splitMode ? 'Normal' : 'Dividir'}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {receiptFeedback ? (
@@ -354,6 +514,209 @@ function CheckoutModalContent({
             </Pressable>
           </View>
         </View>
+      ) : splitMode ? (
+        <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
+          {/* Loyverse-style - N Pagos + stepper */}
+          <View
+            style={[
+              styles.splitStepperCard,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <View style={styles.splitStepperRow}>
+              <Pressable
+                disabled={splitRows.filter((r) => !r.paid).length <= 1}
+                onPress={() => handleAdjustSplitCount(-1)}
+                style={[
+                  styles.splitCircleBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                  splitRows.filter((r) => !r.paid).length <= 1 && styles.disabled,
+                ]}>
+                <Minus size={20} color={colors.ink} />
+              </Pressable>
+
+              <View style={styles.splitCountCenter}>
+                <Text style={[styles.splitCountNum, { color: colors.ink }]}>
+                  {splitRows.filter((r) => !r.paid).length}
+                </Text>
+                <Text style={[styles.splitCountLabel, { color: colors.inkSecondary }]}>
+                  {splitRows.filter((r) => !r.paid).length === 1
+                    ? 'Pago pendiente'
+                    : 'Pagos'}
+                </Text>
+              </View>
+
+              <Pressable
+                disabled={splitRows.filter((r) => !r.paid).length >= 10}
+                onPress={() => handleAdjustSplitCount(1)}
+                style={[
+                  styles.splitCircleBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                  splitRows.filter((r) => !r.paid).length >= 10 && styles.disabled,
+                ]}>
+                <Plus size={20} color={colors.ink} />
+              </Pressable>
+            </View>
+
+            {seatBreakdown.length >= 2 ? (
+              <Pressable
+                onPress={handleLoadSplitBySeats}
+                style={[
+                  styles.loadSeatsBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <Users size={14} color={colors.primary} />
+                <Text style={[styles.loadSeatsText, { color: colors.primary }]}>
+                  Cargar montos por plato ({seatBreakdown.length})
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {splitRows.map((row, idx) => {
+            const isCharging = chargingRowId === row.id;
+            const unpaidCount = splitRows.filter((r) => !r.paid).length;
+            return (
+              <View
+                key={row.id}
+                style={[
+                  styles.splitRowCard,
+                  {
+                    backgroundColor: row.paid
+                      ? colors.successSoft
+                      : colors.surface,
+                    borderColor: row.paid ? colors.successBorder : colors.border,
+                  },
+                ]}>
+                <View style={styles.splitRowTop}>
+                  <Text style={[styles.splitRowTitle, { color: colors.ink }]}>
+                    {row.label ? row.label : `Pago ${idx + 1}`}
+                  </Text>
+                  {row.paid ? (
+                    <View style={styles.splitPaidBadge}>
+                      <Check size={13} color={colors.success} />
+                      <Text
+                        style={[styles.splitPaidText, { color: colors.success }]}>
+                        Pagado
+                      </Text>
+                    </View>
+                  ) : unpaidCount > 1 ? (
+                    <Pressable
+                      onPress={() => handleRemoveSplitRow(row.id)}
+                      hitSlop={8}
+                      style={styles.splitTrashBtn}>
+                      <Trash2 size={16} color={colors.inkMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={styles.rowWrap}>
+                  {paymentMethods.map((pm) => {
+                    const active = row.methodId === pm.id;
+                    return (
+                      <Pressable
+                        key={pm.id}
+                        disabled={row.paid}
+                        onPress={() =>
+                          setSplitRows((prev) =>
+                            prev.map((item) =>
+                              item.id === row.id
+                                ? { ...item, methodId: pm.id }
+                                : item
+                            )
+                          )
+                        }
+                        style={[
+                          styles.splitMethodChip,
+                          {
+                            borderColor: active
+                              ? colors.primary
+                              : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                          },
+                          row.paid && { opacity: 0.7 },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.splitMethodText,
+                            { color: active ? colors.primary : colors.ink },
+                          ]}>
+                          {pm.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.splitAmountActionRow}>
+                  <TextInput
+                    editable={!row.paid}
+                    value={row.amountInput}
+                    onChangeText={(txt) =>
+                      setSplitRows((prev) =>
+                        prev.map((item) =>
+                          item.id === row.id
+                            ? { ...item, amountInput: txt }
+                            : item
+                        )
+                      )
+                    }
+                    keyboardType="decimal-pad"
+                    style={[
+                      styles.splitAmountInput,
+                      {
+                        borderBottomColor: row.paid
+                          ? colors.successBorder
+                          : colors.borderStrong,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+
+                  <Pressable
+                    disabled={row.paid || Boolean(chargingRowId)}
+                    onPress={() => void handlePaySplitRow(row)}
+                    style={[
+                      styles.splitChargeBtn,
+                      {
+                        backgroundColor: row.paid
+                          ? colors.success
+                          : colors.primary,
+                      },
+                      isCharging && { opacity: 0.6 },
+                    ]}>
+                    <Text style={styles.splitChargeBtnText}>
+                      {row.paid
+                        ? 'COBRADO'
+                        : isCharging
+                          ? '...'
+                          : 'COBRAR'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
+
+          {errorMsg ? (
+            <Text style={[styles.errorText, { color: colors.danger }]}>
+              {errorMsg}
+            </Text>
+          ) : null}
+        </ScrollView>
       ) : (
         <>
           <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
@@ -522,7 +885,7 @@ function CheckoutModalContent({
                       Exacto
                     </Text>
                   </Pressable>
-                  {QUICK_CASH_BILLS.map((bill) => (
+                  {smartCashBills.map((bill) => (
                     <Pressable
                       key={bill}
                       onPress={() => setAmountInput((bill / 100).toFixed(2))}
@@ -731,6 +1094,125 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
+  },
+  headerSplitBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  headerSplitBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  splitStepperCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+    alignItems: 'center',
+  },
+  splitStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 28,
+  },
+  splitCircleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitCountCenter: {
+    alignItems: 'center',
+    minWidth: 72,
+  },
+  splitCountNum: {
+    fontSize: 28,
+    fontWeight: '900',
+  },
+  splitCountLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  loadSeatsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  loadSeatsText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  splitRowCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 13,
+    gap: 10,
+  },
+  splitRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  splitRowTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  splitPaidBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  splitPaidText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  splitTrashBtn: {
+    padding: 4,
+  },
+  splitMethodChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  splitMethodText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  splitAmountActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  splitAmountInput: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '800',
+    paddingVertical: 6,
+    borderBottomWidth: 1.5,
+  },
+  splitChargeBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 9,
+    minWidth: 96,
+    alignItems: 'center',
+  },
+  splitChargeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   scrollFlex: {
     flex: 1,

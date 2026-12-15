@@ -29,6 +29,8 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Modal,
   Pressable,
   ScrollView,
@@ -37,6 +39,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
 import { Button, Dialog, Divider, Menu, Portal } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -78,7 +81,7 @@ const GRID_GAP = 10;
 const GRID_PADDING = 12;
 
 export default function PosScreen() {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isWide = width >= 860;
   const isPhone = width < 640;
   const theme = useAppTheme();
@@ -184,6 +187,18 @@ export default function PosScreen() {
   const [headerTicketMenuVisible, setHeaderTicketMenuVisible] = useState(false);
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
+  const [ticketBadgeScale] = useState(() => new Animated.Value(1));
+  const [flyX] = useState(() => new Animated.Value(0));
+  const [flyY] = useState(() => new Animated.Value(0));
+  const [flyScale] = useState(() => new Animated.Value(1));
+  const [flyOpacity] = useState(() => new Animated.Value(0));
+  const [flyingChip, setFlyingChip] = useState<{
+    label: string;
+    color: string;
+  } | null>(null);
+  const [lastTapPoint, setLastTapPoint] = useState<{ x: number; y: number } | null>(
+    null
+  );
   const [pinPrompt, setPinPrompt] = useState<{
     title: string;
     subtitle: string;
@@ -374,9 +389,94 @@ export default function PosScreen() {
       ? activeOrder.items.filter((i) => i.parentItemId === editingItem.id)
       : [];
 
-  const handleProductPress = (productId: string) => {
+  const triggerFlyToTicket = (params: {
+    label: string;
+    color: string;
+    startX?: number;
+    startY?: number;
+  }) => {
+    const fromX = params.startX ?? lastTapPoint?.x ?? Math.round(width * 0.5);
+    const fromY = params.startY ?? lastTapPoint?.y ?? Math.round(height * 0.45);
+    const toX = isWide ? Math.round(width * 0.72) : 114;
+    const toY = isWide ? 82 : 26;
+
+    setFlyingChip({ label: params.label, color: params.color });
+    flyX.stopAnimation();
+    flyY.stopAnimation();
+    flyScale.stopAnimation();
+    flyOpacity.stopAnimation();
+    ticketBadgeScale.stopAnimation();
+
+    flyX.setValue(fromX - 24);
+    flyY.setValue(fromY - 18);
+    flyScale.setValue(1.06);
+    flyOpacity.setValue(1);
+    ticketBadgeScale.setValue(1);
+
+    Animated.parallel([
+      Animated.timing(flyX, {
+        toValue: toX - 24,
+        duration: 360,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
+      Animated.timing(flyY, {
+        toValue: toY - 14,
+        duration: 360,
+        easing: Easing.inOut(Easing.quad),
+        useNativeDriver: false,
+      }),
+      Animated.timing(flyScale, {
+        toValue: 0.42,
+        duration: 360,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
+      Animated.sequence([
+        Animated.delay(210),
+        Animated.timing(flyOpacity, {
+          toValue: 0,
+          duration: 150,
+          useNativeDriver: false,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(220),
+        Animated.spring(ticketBadgeScale, {
+          toValue: 1.36,
+          friction: 4,
+          tension: 180,
+          useNativeDriver: false,
+        }),
+        Animated.spring(ticketBadgeScale, {
+          toValue: 1,
+          friction: 5,
+          tension: 150,
+          useNativeDriver: false,
+        }),
+      ]),
+    ]).start(({ finished }) => {
+      if (finished) {
+        setFlyingChip(null);
+      }
+    });
+  };
+
+  const handleProductPress = (productId: string, event?: GestureResponderEvent) => {
     const meta = catalog.products.find((p) => p.product.id === productId);
     if (!meta) return;
+
+    const tapX = event?.nativeEvent?.pageX;
+    const tapY = event?.nativeEvent?.pageY;
+    if (
+      typeof tapX === 'number' &&
+      typeof tapY === 'number' &&
+      Number.isFinite(tapX) &&
+      Number.isFinite(tapY) &&
+      (tapX > 0 || tapY > 0)
+    ) {
+      setLastTapPoint({ x: tapX, y: tapY });
+    }
 
     if (meta.product.productType === 'COMBO') {
       setComboModalProductId(productId);
@@ -397,7 +497,12 @@ export default function PosScreen() {
       })
         .then(() => {
           playPosSound('TAP', posLayoutPrefs.enableSounds);
-          setSnackMsg(`+1 ${meta.product.name} agregado`);
+          triggerFlyToTicket({
+            label: '+1',
+            color: colors.success,
+            startX: tapX && tapX > 0 ? tapX : undefined,
+            startY: tapY && tapY > 0 ? tapY : undefined,
+          });
         })
         .catch((err) =>
           setSnackMsg(err instanceof Error ? err.message : 'Artículo no disponible')
@@ -627,7 +732,7 @@ export default function PosScreen() {
                     tileRadius={posLayoutPrefs.tileRadius}
                     tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                     cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
-                    onPress={() => handleProductPress(meta.product.id)}
+                    onPress={(e) => handleProductPress(meta.product.id, e)}
                   />
                 );
               })}
@@ -768,7 +873,7 @@ export default function PosScreen() {
                   tileRadius={posLayoutPrefs.tileRadius}
                   tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                   cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
-                  onPress={() => handleProductPress(meta.product.id)}
+                  onPress={(e) => handleProductPress(meta.product.id, e)}
                 />
               );
             })}
@@ -1111,7 +1216,7 @@ export default function PosScreen() {
                       tileRadius={posLayoutPrefs.tileRadius}
                       tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                       cartQty={cartQtyByProductId.get(p.id) ?? 0}
-                      onPress={() => handleProductPress(p.id)}
+                      onPress={(e) => handleProductPress(p.id, e)}
                     />
                   );
                 })}
@@ -1146,7 +1251,7 @@ export default function PosScreen() {
                   showImage={showProductImages}
                   viewMode="LIST"
                   cartQty={cartQtyByProductId.get(p.id) ?? 0}
-                  onPress={() => handleProductPress(p.id)}
+                  onPress={(e) => handleProductPress(p.id, e)}
                 />
               );
             })}
@@ -2080,9 +2185,13 @@ export default function PosScreen() {
                   ? 'Ticket'
                   : activeTicketDisplayTitle}
               </Text>
-              <View style={styles.ticketCountSquare}>
+              <Animated.View
+                style={[
+                  styles.ticketCountSquare,
+                  { transform: [{ scale: ticketBadgeScale }] },
+                ]}>
                 <Text style={styles.ticketCountSquareText}>{totalCartUnits}</Text>
-              </View>
+              </Animated.View>
             </Pressable>
           </View>
 
@@ -2249,7 +2358,10 @@ export default function PosScreen() {
         onConfirm={async (params) => {
           await addSingleItem(params);
           playPosSound('TAP', posLayoutPrefs.enableSounds);
-          setSnackMsg('Artículo agregado a la cuenta');
+          triggerFlyToTicket({
+            label: `+${params.quantity}`,
+            color: colors.success,
+          });
         }}
       />
 
@@ -2266,11 +2378,10 @@ export default function PosScreen() {
         onConfirm={async (params) => {
           await addComboItem(params);
           playPosSound('TAP', posLayoutPrefs.enableSounds);
-          setSnackMsg(
-            params.quantity > 1
-              ? `${params.quantity} combos agregados a la cuenta`
-              : 'Combo agregado a la cuenta'
-          );
+          triggerFlyToTicket({
+            label: `+${params.quantity}`,
+            color: colors.primary,
+          });
         }}
       />
 
@@ -2537,6 +2648,25 @@ export default function PosScreen() {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+
+      {flyingChip ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.flyingChip,
+            {
+              backgroundColor: flyingChip.color,
+              opacity: flyOpacity,
+              transform: [
+                { translateX: flyX },
+                { translateY: flyY },
+                { scale: flyScale },
+              ],
+            },
+          ]}>
+          <Text style={styles.flyingChipText}>{flyingChip.label}</Text>
+        </Animated.View>
+      ) : null}
 
       {snackMsg ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
@@ -3349,6 +3479,25 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
+  },
+  flyingChip: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    minWidth: 42,
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 80,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  flyingChipText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
   },
   toastAnchor: {
     position: 'absolute',

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { OrderItemDraft, PrepStatus } from '@/domain/types';
-import { buildSeatBreakdown, computeOptionalTipCents } from './seatSplit';
+import {
+  buildEqualSplitAmountsCents,
+  buildSeatBreakdown,
+  buildSmartCashBillsCents,
+  computeOptionalTipCents,
+} from './seatSplit';
 
 function makeItem(
   overrides: Partial<OrderItemDraft> & { id: string; seatNumber: number }
@@ -75,5 +80,19 @@ describe('seatSplit helpers', () => {
     expect(computeOptionalTipCents(12500, 1500, 0)).toBe(1875);
     expect(computeOptionalTipCents(10000, null, 2000)).toBe(2000);
     expect(computeOptionalTipCents(10000, 0, 500)).toBe(0);
+  });
+
+  it('splits totals into exact integer shares preserving sum without cent drift', () => {
+    expect(buildEqualSplitAmountsCents(18000, 2)).toEqual([9000, 9000]);
+    expect(buildEqualSplitAmountsCents(10000, 3)).toEqual([3334, 3333, 3333]);
+    expect(
+      buildEqualSplitAmountsCents(24550, 4).reduce((s, x) => s + x, 0)
+    ).toBe(24550);
+  });
+
+  it('returns only smart MXN cash bills strictly greater than the balance due', () => {
+    expect(buildSmartCashBillsCents(24000)).toEqual([25000, 30000, 50000, 100000]);
+    expect(buildSmartCashBillsCents(8500)).toEqual([10000, 20000, 50000, 100000]);
+    expect(buildSmartCashBillsCents(50000)).toEqual([55000, 60000, 100000]);
   });
 });

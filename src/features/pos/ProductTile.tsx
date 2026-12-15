@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Sparkles, UtensilsCrossed } from 'lucide-react-native';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import type { SeedProductMeta } from '@/data/seed/taqueriaSeed';
 import type {
   TileBorderRadiusPreset,
@@ -22,7 +22,7 @@ interface ProductTileProps {
   tileBorderWidth?: 0 | 1 | 2;
   tileWidth?: number;
   cartQty?: number;
-  onPress: () => void;
+  onPress: (event?: GestureResponderEvent) => void;
 }
 
 function resolveTileRadius(preset: TileBorderRadiusPreset): number {
