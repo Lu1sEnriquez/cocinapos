@@ -5,7 +5,6 @@ import {
   Bell,
   Check,
   CheckCircle2,
-  ChefHat,
   ClipboardList,
   Clock,
   Flame,
@@ -1899,29 +1898,6 @@ export default function WaiterScreen() {
                   Tickets ({openOrders.length})
                 </Text>
               </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  if (
-                    pinSecurity.pinLockEnabled &&
-                    (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
-                  ) {
-                    setPinPrompt({
-                      title: 'Acceso a Cocina (KDS)',
-                      subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
-                      requiredAction: 'OPEN_MODE_KDS',
-                      onAuthorized: () => {
-                        router.push('/kds');
-                      },
-                    });
-                    return;
-                  }
-                  router.push('/kds');
-                }}
-                style={styles.topActionBtn}>
-                <ChefHat size={15} color="#FFFFFF" />
-                <Text style={styles.topActionText}>KDS</Text>
-              </Pressable>
             </>
           ) : null}
 
@@ -1987,34 +1963,27 @@ export default function WaiterScreen() {
                 }}
                 title={`Unir / ver tickets (${openOrders.length})`}
               />
-              <Menu.Item
-                onPress={() => {
-                  setWaiterMenuOpen(false);
-                  if (
-                    pinSecurity.pinLockEnabled &&
-                    (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_KDS'))
-                  ) {
-                    setPinPrompt({
-                      title: 'Acceso a Cocina (KDS)',
-                      subtitle: 'Ingresa un PIN autorizado para abrir Cocina.',
-                      requiredAction: 'OPEN_MODE_KDS',
-                      onAuthorized: () => {
-                        router.push('/kds');
-                      },
-                    });
-                    return;
-                  }
-                  router.push('/kds');
-                }}
-                title="Abrir Cocina (KDS)"
-              />
               <Divider />
               <Menu.Item
                 onPress={() => {
                   setWaiterMenuOpen(false);
-                  router.push('/pos');
+                  if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                    setPinPrompt({
+                      title: 'Cambiar estación',
+                      subtitle:
+                        'Ingresa PIN de Dueño o Gerente para cambiar la estación de este dispositivo.',
+                      requiredAction: 'SWITCH_DEVICE_MODE',
+                      onAuthorized: () => {
+                        setLockedDeviceMode(null);
+                        router.replace('/');
+                      },
+                    });
+                    return;
+                  }
+                  setLockedDeviceMode(null);
+                  router.replace('/');
                 }}
-                title="Ir a Ventas (TPV)"
+                title="Cambiar estación"
               />
             </Menu>
           ) : null}

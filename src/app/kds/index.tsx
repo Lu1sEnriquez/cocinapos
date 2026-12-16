@@ -10,7 +10,6 @@ import {
   Layers,
   MoreVertical,
   RotateCcw,
-  ShoppingBag,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
@@ -118,10 +117,11 @@ export default function KdsScreen() {
           if (selectedStationId && item.stationId !== selectedStationId) {
             return false;
           }
-          // Show active items AND recently voided items that were already sent to kitchen
+          // Show active items, already-struck READY items (while ticket still has work), and sent VOIDED items
           if (
             item.prepStatus === 'QUEUED' ||
             item.prepStatus === 'COOKING' ||
+            item.prepStatus === 'READY' ||
             item.prepStatus === 'HOLD'
           ) {
             return true;
@@ -201,6 +201,24 @@ export default function KdsScreen() {
     </ScrollView>
   );
 
+  const handleTapKdsItem = (
+    orderId: string,
+    itemId: string,
+    prepStatus: string
+  ) => {
+    if (prepStatus === 'VOIDED' || prepStatus === 'HOLD') return;
+    if (prepStatus === 'READY') {
+      void advanceKitchenItem(orderId, itemId, 'COOKING');
+      return;
+    }
+    if (prepStatus === 'QUEUED' && kdsMode === 'TWO_STEP') {
+      void advanceKitchenItem(orderId, itemId, 'COOKING');
+      return;
+    }
+    playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+    void advanceKitchenItem(orderId, itemId, 'READY');
+  };
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
@@ -212,7 +230,7 @@ export default function KdsScreen() {
                 return;
               }
               setLockedDeviceMode(null);
-              router.back();
+              router.replace('/');
             }}
             style={styles.topIconBtn}
             hitSlop={8}>
@@ -266,15 +284,6 @@ export default function KdsScreen() {
                 style={[styles.topActionBtn, { backgroundColor: colors.danger }]}>
                 <Ban size={15} color="#FFFFFF" />
                 <Text style={styles.topActionText}>Agotados (86)</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => router.push('/pos')}
-                style={[styles.topActionBtn, { backgroundColor: colors.surface }]}>
-                <ShoppingBag size={15} color={colors.primary} />
-                <Text style={[styles.topActionText, { color: colors.primary }]}>
-                  Ventas
-                </Text>
               </Pressable>
             </>
           ) : null}
@@ -335,9 +344,14 @@ export default function KdsScreen() {
               <Menu.Item
                 onPress={() => {
                   setKdsMenuOpen(false);
-                  router.push('/pos');
+                  if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                    setExitPinOpen(true);
+                    return;
+                  }
+                  setLockedDeviceMode(null);
+                  router.replace('/');
                 }}
-                title="Ir a Ventas (TPV)"
+                title="Cambiar estación"
               />
             </Menu>
           ) : null}
@@ -452,6 +466,13 @@ export default function KdsScreen() {
                   stationSeats.length > 1 ||
                   (isMultiSeatOrder && stationItems.length > 1);
 
+                const actionableItems = stationItems.filter(
+                  (i) => i.prepStatus !== 'VOIDED' && i.prepStatus !== 'HOLD'
+                );
+                const doneCount = actionableItems.filter(
+                  (i) => i.prepStatus === 'READY'
+                ).length;
+
                 return (
                   <View
                     key={order.id}
@@ -464,20 +485,29 @@ export default function KdsScreen() {
                       },
                     ]}>
                     <View style={[styles.ticketHeader, { backgroundColor: slaBg }]}>
-                      <View>
-                        <Text style={styles.ticketNumber}>
+                      <View style={styles.ticketHeaderMain}>
+                        <Text style={styles.ticketNumber} numberOfLines={1}>
                           {order.orderName ?? `#${order.displayNumber}`}
                         </Text>
-                        <Text style={styles.ticketMeta}>
+                        <Text style={styles.ticketMeta} numberOfLines={1}>
                           #{order.displayNumber} · {diningOpt?.name ?? 'Aquí'}
                           {order.batches.length > 1
                             ? ` · Ronda #${order.batches.length}`
                             : ''}
                         </Text>
                       </View>
-                      <View style={styles.timerBadge}>
-                        <Clock size={13} color="#FFFFFF" />
-                        <Text style={styles.ticketTimer}>{elapsed.label}</Text>
+                      <View style={styles.ticketHeaderBadges}>
+                        {actionableItems.length > 0 ? (
+                          <View style={styles.progressBadge}>
+                            <Text style={styles.progressBadgeText}>
+                              {doneCount}/{actionableItems.length}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.timerBadge}>
+                          <Clock size={13} color="#FFFFFF" />
+                          <Text style={styles.ticketTimer}>{elapsed.label}</Text>
+                        </View>
                       </View>
                     </View>
 
@@ -521,19 +551,92 @@ export default function KdsScreen() {
                           (s) => s.id === item.stationId
                         )?.name;
                         const isVoided = item.prepStatus === 'VOIDED';
+                        const isReady = item.prepStatus === 'READY';
+                        const isHold = item.prepStatus === 'HOLD';
+                        const isTwoStepCooking =
+                          kdsMode === 'TWO_STEP' && item.prepStatus === 'COOKING';
 
                         return (
-                          <View
+                          <Pressable
                             key={item.id}
-                            style={[
+                            disabled={isVoided || isHold}
+                            onPress={() =>
+                              handleTapKdsItem(order.id, item.id, item.prepStatus)
+                            }
+                            style={({ pressed }) => [
                               styles.kdsItemRow,
                               { borderBottomColor: colors.border },
+                              isReady && {
+                                backgroundColor: colors.successSoft,
+                                borderRadius: 10,
+                                paddingHorizontal: 8,
+                              },
                               isVoided && {
                                 backgroundColor: colors.dangerSoft,
                                 padding: 8,
                                 borderRadius: 8,
                               },
+                              pressed && !isVoided && !isHold && { opacity: 0.72 },
                             ]}>
+                            <View style={styles.kdsCheckCol}>
+                              {isVoided ? (
+                                <View
+                                  style={[
+                                    styles.kdsCheckCircle,
+                                    {
+                                      backgroundColor: colors.danger,
+                                      borderColor: colors.danger,
+                                    },
+                                  ]}>
+                                  <Ban size={13} color="#FFFFFF" />
+                                </View>
+                              ) : isHold ? (
+                                <View
+                                  style={[
+                                    styles.kdsCheckCircle,
+                                    {
+                                      backgroundColor: colors.warningSoft,
+                                      borderColor: colors.warning,
+                                    },
+                                  ]}>
+                                  <Clock size={13} color={colors.warning} />
+                                </View>
+                              ) : isReady ? (
+                                <View
+                                  style={[
+                                    styles.kdsCheckCircle,
+                                    {
+                                      backgroundColor: colors.success,
+                                      borderColor: colors.success,
+                                    },
+                                  ]}>
+                                  <Check size={14} color="#FFFFFF" strokeWidth={3} />
+                                </View>
+                              ) : (
+                                <View
+                                  style={[
+                                    styles.kdsCheckCircle,
+                                    {
+                                      borderColor: isTwoStepCooking
+                                        ? colors.primary
+                                        : colors.borderStrong,
+                                      backgroundColor: isTwoStepCooking
+                                        ? colors.primarySoft
+                                        : colors.surface,
+                                    },
+                                  ]}>
+                                  {isTwoStepCooking ? (
+                                    <View
+                                      style={[
+                                        styles.kdsCookingDot,
+                                        { backgroundColor: colors.primary },
+                                      ]}
+                                    />
+                                  ) : null}
+                                </View>
+                              )}
+                            </View>
+
                             <View style={styles.kdsItemInfo}>
                               <View style={styles.kdsTagsRow}>
                                 {parentCombo ? (
@@ -577,13 +680,43 @@ export default function KdsScreen() {
                                     Tiempo {item.courseNumber}
                                   </Text>
                                 ) : null}
+                                {isTwoStepCooking ? (
+                                  <Text
+                                    style={[
+                                      styles.kdsSeatPill,
+                                      {
+                                        backgroundColor: colors.primarySoft,
+                                        color: colors.primary,
+                                      },
+                                    ]}>
+                                    Preparando
+                                  </Text>
+                                ) : null}
+                                {isHold ? (
+                                  <Text
+                                    style={[
+                                      styles.kdsSeatPill,
+                                      {
+                                        backgroundColor: colors.warningSoft,
+                                        color: colors.warning,
+                                      },
+                                    ]}>
+                                    En espera
+                                  </Text>
+                                ) : null}
                               </View>
 
                               <Text
                                 style={[
                                   styles.kdsItemName,
-                                  { color: isVoided ? colors.danger : colors.ink },
-                                  isVoided && styles.strikeText,
+                                  {
+                                    color: isVoided
+                                      ? colors.danger
+                                      : isReady
+                                        ? colors.inkMuted
+                                        : colors.ink,
+                                  },
+                                  (isVoided || isReady) && styles.strikeText,
                                 ]}>
                                 {item.quantity}× {item.productNameSnapshot}
                                 {item.variantNameSnapshot
@@ -616,9 +749,12 @@ export default function KdsScreen() {
                                           {
                                             color: mod.isAllergy
                                               ? colors.danger
-                                              : colors.inkSecondary,
+                                              : isReady
+                                                ? colors.inkMuted
+                                                : colors.inkSecondary,
                                           },
                                           mod.isAllergy && styles.kdsAllergyBold,
+                                          isReady && styles.strikeText,
                                         ]}>
                                         {mod.isAllergy ? 'ALERGIA: ' : '• '}
                                         {mod.modifierNameSnapshot}
@@ -632,7 +768,8 @@ export default function KdsScreen() {
                                 <Text
                                   style={[
                                     styles.kdsNote,
-                                    { color: colors.warning },
+                                    { color: isReady ? colors.inkMuted : colors.warning },
+                                    isReady && styles.strikeText,
                                   ]}>
                                   Nota: {item.notes}
                                 </Text>
@@ -648,61 +785,7 @@ export default function KdsScreen() {
                                 </Text>
                               ) : null}
                             </View>
-
-                            {!isVoided ? (
-                              <View style={styles.kdsActionCol}>
-                                {item.prepStatus === 'QUEUED' ? (
-                                  <Pressable
-                                    onPress={() =>
-                                      void advanceKitchenItem(
-                                        order.id,
-                                        item.id,
-                                        'COOKING'
-                                      )
-                                    }
-                                    style={[
-                                      styles.actionBtn,
-                                      { backgroundColor: colors.primary },
-                                    ]}>
-                                    <Text style={styles.actionBtnText}>
-                                      Preparar
-                                    </Text>
-                                  </Pressable>
-                                ) : item.prepStatus === 'COOKING' ? (
-                                  <Pressable
-                                    onPress={() => {
-                                      playPosSound(
-                                        'KITCHEN_READY',
-                                        posLayoutPrefs.enableSounds
-                                      );
-                                      void advanceKitchenItem(
-                                        order.id,
-                                        item.id,
-                                        'READY'
-                                      );
-                                    }}
-                                    style={[
-                                      styles.actionBtn,
-                                      { backgroundColor: colors.success },
-                                    ]}>
-                                    <Check size={14} color="#FFFFFF" />
-                                    <Text style={styles.actionBtnText}>Listo</Text>
-                                  </Pressable>
-                                ) : (
-                                  <Text
-                                    style={[
-                                      styles.holdBadge,
-                                      {
-                                        backgroundColor: colors.surfaceMuted,
-                                        color: colors.inkSecondary,
-                                      },
-                                    ]}>
-                                    En espera
-                                  </Text>
-                                )}
-                              </View>
-                            ) : null}
-                          </View>
+                          </Pressable>
                         );
                       })}
                           </View>
@@ -981,8 +1064,46 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 12,
+  },
+  ticketHeaderMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  ticketHeaderBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  progressBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  progressBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  kdsCheckCol: {
+    paddingTop: 2,
+  },
+  kdsCheckCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  kdsCookingDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 999,
   },
   ticketNumber: {
     fontSize: 16,

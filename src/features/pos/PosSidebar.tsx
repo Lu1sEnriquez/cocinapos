@@ -1,6 +1,5 @@
 import { Image } from 'expo-image';
 import {
-  ChefHat,
   Clock,
   History,
   Layers,
@@ -26,7 +25,6 @@ export type SidebarDestination =
   | 'REPORTS'
   | 'ITEMS'
   | 'CUSTOMERS'
-  | 'KDS'
   | 'APPEARANCE'
   | 'SWITCH_MODE';
 
@@ -121,7 +119,6 @@ export function PosSidebar({
     { id: 'REPORTS', label: 'Reportes de ventas', icon: History },
     { id: 'ITEMS', label: 'Artículos y combos', icon: Package },
     { id: 'CUSTOMERS', label: 'Clientes', icon: Users },
-    { id: 'KDS', label: 'Cocina (KDS)', icon: ChefHat },
   ];
 
   const configItems: {
@@ -138,9 +135,9 @@ export function PosSidebar({
     },
     {
       id: 'SWITCH_MODE',
-      label: 'Cambiar modo de dispositivo',
+      label: 'Cambiar estación',
       icon: Layers,
-      subtitle: 'Caja · Mesero · KDS · Admin',
+      subtitle: 'Caja · Mesero · Cocina · Entrega',
     },
   ];
 

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
 import {
   ChefHat,
@@ -6,10 +7,18 @@ import {
   Monitor,
   Settings,
   ShoppingBag,
+  Store,
   User,
 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { DeviceMode } from '@/data/device-config/schemas';
 import {
@@ -21,7 +30,7 @@ import { PinPadModal } from '@/features/auth/PinPadModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 
-interface ModeOption {
+interface StationOption {
   id: string;
   deviceMode: DeviceMode;
   action: ProtectedAction;
@@ -31,13 +40,13 @@ interface ModeOption {
   icon: typeof ShoppingBag;
 }
 
-const MODE_OPTIONS: readonly ModeOption[] = [
+const STATION_OPTIONS: readonly StationOption[] = [
   {
     id: 'pos',
     deviceMode: 'POS',
     action: 'OPEN_MODE_POS',
-    title: 'Caja / Ventas',
-    description: 'Venta rápida, combos por piezas, páginas personalizables, cobro y tickets.',
+    title: 'Caja / TPV',
+    description: 'Cobro rápido, pedidos en mostrador, mesas, turnos y recibos.',
     href: '/pos',
     icon: ShoppingBag,
   },
@@ -46,7 +55,7 @@ const MODE_OPTIONS: readonly ModeOption[] = [
     deviceMode: 'WAITER',
     action: 'OPEN_MODE_WAITER',
     title: 'Mesero',
-    description: 'Mesas, rondas parciales a cocina, marchar tiempos y avisos.',
+    description: 'Mapa de mesas, rondas a cocina, división y avisos de platillos listos.',
     href: '/waiter',
     icon: ClipboardList,
   },
@@ -55,144 +64,155 @@ const MODE_OPTIONS: readonly ModeOption[] = [
     deviceMode: 'KDS',
     action: 'OPEN_MODE_KDS',
     title: 'Cocina (KDS)',
-    description: 'Comandas por estación, vista consolidada, tiempos y agotados (86).',
+    description: 'Comandas por estación, tachado en 1 toque, consolidado y agotados.',
     href: '/kds',
     icon: ChefHat,
-  },
-  {
-    id: 'admin',
-    deviceMode: 'ADMIN',
-    action: 'OPEN_MODE_ADMIN',
-    title: 'Administración',
-    description: 'Menú, combos, variantes, sucursales, equipo, PIN y red local.',
-    href: '/admin',
-    icon: Settings,
   },
   {
     id: 'delivery',
     deviceMode: 'DELIVERY',
     action: 'OPEN_MODE_DELIVERY',
     title: 'Pantalla de Entrega',
-    description: 'Pedidos en preparación y listos para recoger en barra o mostrador.',
+    description: 'Tablero público En preparación y Listos para recoger en barra.',
     href: '/delivery',
     icon: Monitor,
   },
 ];
 
-export default function DeviceModeSelectorScreen() {
-  const { colors, brand } = useAppTheme();
+const ADMIN_OPTION: StationOption = {
+  id: 'admin',
+  deviceMode: 'ADMIN',
+  action: 'OPEN_MODE_ADMIN',
+  title: 'Administración',
+  description: 'Menú, combos, impresoras, equipo, PIN y reportes.',
+  href: '/admin',
+  icon: Settings,
+};
+
+const MODE_HREF_MAP: Record<DeviceMode, Href> = {
+  POS: '/pos',
+  WAITER: '/waiter',
+  KDS: '/kds',
+  DELIVERY: '/delivery',
+  ADMIN: '/admin',
+};
+
+export default function DeviceStationLauncherScreen() {
+  const { colors } = useAppTheme();
   const {
+    isReady,
+    storeProfile,
     staffMembers,
     activeStaffId,
     pinSecurity,
+    lockedDeviceMode,
     bootstrap,
     setActiveStaff,
     setLockedDeviceMode,
   } = usePosStore();
 
-  const [pendingMode, setPendingMode] = useState<ModeOption | null>(null);
+  const [pendingOption, setPendingOption] = useState<StationOption | null>(null);
   const [switchUserOpen, setSwitchUserOpen] = useState(false);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
+  // Auto-open the remembered station for this device (no repeated launcher screen on every launch)
+  useEffect(() => {
+    if (!isReady || !lockedDeviceMode) return;
+    const target = MODE_HREF_MAP[lockedDeviceMode];
+    if (target) {
+      router.replace(target);
+    }
+  }, [isReady, lockedDeviceMode]);
+
   const activeStaff =
     staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
 
-  const handleSelectMode = (mode: ModeOption) => {
+  const handleSelectOption = (option: StationOption) => {
     if (
       !pinSecurity.pinLockEnabled ||
-      (activeStaff && canRolePerformAction(activeStaff.role, mode.action))
+      (activeStaff && canRolePerformAction(activeStaff.role, option.action))
     ) {
-      setLockedDeviceMode(mode.deviceMode);
-      router.push(mode.href);
+      if (option.deviceMode !== 'ADMIN') {
+        setLockedDeviceMode(option.deviceMode);
+      }
+      router.replace(option.href);
       return;
     }
-    setPendingMode(mode);
+    setPendingOption(option);
   };
+
+  if (!isReady || lockedDeviceMode) {
+    return (
+      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.inkSecondary }]}>
+          Iniciando estación...
+        </Text>
+      </SafeAreaView>
+    );
+  }
+
+  const adminNeedsPin =
+    pinSecurity.pinLockEnabled &&
+    (!activeStaff || !canRolePerformAction(activeStaff.role, ADMIN_OPTION.action));
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.header}>
-          <Text style={[styles.kicker, { color: colors.primary }]}>
-            COCINA POS · {brand.name.toUpperCase()}
-          </Text>
-          <Text style={[styles.title, { color: colors.ink }]}>
-            Selector de Modo de Dispositivo
-          </Text>
-          <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
-            Elige el rol de esta tablet o teléfono.
-            {pinSecurity.pinLockEnabled
-              ? ' El acceso está protegido con PIN por rol.'
-              : ' El bloqueo por PIN está desactivado.'}
-          </Text>
-
+        {/* Brand Hero */}
+        <View style={styles.hero}>
           <View
             style={[
-              styles.operatorBar,
+              styles.logoBox,
               {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
+                backgroundColor: colors.primary,
               },
             ]}>
-            <View style={styles.operatorLeft}>
-              <User size={16} color={colors.primary} />
-              <Text style={[styles.operatorText, { color: colors.ink }]}>
-                {activeStaff
-                  ? `Operador: ${activeStaff.name} (${ROLE_LABELS_ES[activeStaff.role]})`
-                  : 'Sin sesión activa'}
-              </Text>
-            </View>
-            <View style={styles.operatorActions}>
-              <Pressable
-                onPress={() => setSwitchUserOpen(true)}
-                style={[
-                  styles.operatorBtn,
-                  {
-                    backgroundColor: colors.primarySoft,
-                    borderColor: colors.primaryBorder,
-                  },
-                ]}>
-                <Text style={[styles.operatorBtnText, { color: colors.primary }]}>
-                  {activeStaff ? 'Cambiar usuario' : 'Iniciar con PIN'}
-                </Text>
-              </Pressable>
-              {activeStaff ? (
-                <Pressable
-                  onPress={() => setActiveStaff(null)}
-                  style={[
-                    styles.operatorBtn,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.borderStrong,
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.operatorBtnText,
-                      { color: colors.inkSecondary },
-                    ]}>
-                    Cerrar sesión
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
+            {storeProfile.logoUrl ? (
+              <Image
+                source={{ uri: storeProfile.logoUrl }}
+                style={styles.logoImg}
+                contentFit="cover"
+              />
+            ) : (
+              <Store size={26} color="#FFFFFF" />
+            )}
+          </View>
+          <View style={styles.heroTextCol}>
+            <Text style={[styles.storeOrg, { color: colors.ink }]} numberOfLines={1}>
+              {storeProfile.organizationName}
+            </Text>
+            <Text style={[styles.storeBranch, { color: colors.inkSecondary }]}>
+              {storeProfile.storeName}
+            </Text>
           </View>
         </View>
 
+        <View style={styles.promptBlock}>
+          <Text style={[styles.title, { color: colors.ink }]}>
+            ¿Cómo usarás este dispositivo?
+          </Text>
+          <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
+            Elige la estación de esta tablet o teléfono. Recordaremos tu elección al volver
+            a abrir la app.
+          </Text>
+        </View>
+
+        {/* Primary 4 Device Stations */}
         <View style={styles.grid}>
-          {MODE_OPTIONS.map((mode) => {
-            const Icon = mode.icon;
-            const needsPinPrompt =
+          {STATION_OPTIONS.map((station) => {
+            const Icon = station.icon;
+            const needsPin =
               pinSecurity.pinLockEnabled &&
-              (!activeStaff || !canRolePerformAction(activeStaff.role, mode.action));
+              (!activeStaff || !canRolePerformAction(activeStaff.role, station.action));
 
             return (
               <Pressable
-                key={mode.id}
-                onPress={() => handleSelectMode(mode)}
+                key={station.id}
+                onPress={() => handleSelectOption(station)}
                 style={({ pressed }) => [
                   styles.card,
                   {
@@ -208,44 +228,128 @@ export default function DeviceModeSelectorScreen() {
                 <View style={styles.cardBody}>
                   <View style={styles.cardTitleRow}>
                     <Text style={[styles.cardTitle, { color: colors.ink }]}>
-                      {mode.title}
+                      {station.title}
                     </Text>
-                    {needsPinPrompt ? (
-                      <Lock size={14} color={colors.inkMuted} />
-                    ) : null}
+                    {needsPin ? <Lock size={14} color={colors.inkMuted} /> : null}
                   </View>
-                  <Text style={[styles.cardDescription, { color: colors.inkSecondary }]}>
-                    {mode.description}
+                  <Text
+                    style={[styles.cardDescription, { color: colors.inkSecondary }]}>
+                    {station.description}
                   </Text>
                 </View>
               </Pressable>
             );
           })}
         </View>
+
+        {/* Secondary Management + Operator Strip */}
+        <View style={styles.footerSection}>
+          <Pressable
+            onPress={() => handleSelectOption(ADMIN_OPTION)}
+            style={({ pressed }) => [
+              styles.adminBar,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+              pressed && { backgroundColor: colors.surfaceSubtle },
+            ]}>
+            <View style={styles.adminBarLeft}>
+              <Settings size={18} color={colors.primary} />
+              <View style={styles.adminBarTextCol}>
+                <Text style={[styles.adminBarTitle, { color: colors.ink }]}>
+                  Configuración y catálogo
+                </Text>
+                <Text style={[styles.adminBarSub, { color: colors.inkMuted }]}>
+                  Menú, combos, impresoras, red local, equipo y PIN
+                </Text>
+              </View>
+            </View>
+            {adminNeedsPin ? <Lock size={15} color={colors.inkMuted} /> : null}
+          </Pressable>
+
+          <View
+            style={[
+              styles.operatorBar,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <View style={styles.operatorLeft}>
+              <User size={15} color={colors.primary} />
+              <Text
+                style={[styles.operatorText, { color: colors.inkSecondary }]}
+                numberOfLines={1}>
+                {activeStaff
+                  ? `${activeStaff.name} (${ROLE_LABELS_ES[activeStaff.role]})`
+                  : pinSecurity.pinLockEnabled
+                    ? 'Sesión sin iniciar (PIN activo)'
+                    : 'Acceso libre sin PIN'}
+              </Text>
+            </View>
+            <View style={styles.operatorActions}>
+              <Pressable
+                onPress={() => setSwitchUserOpen(true)}
+                style={[
+                  styles.operatorBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <Text style={[styles.operatorBtnText, { color: colors.primary }]}>
+                  {activeStaff ? 'Cambiar' : 'Ingresar PIN'}
+                </Text>
+              </Pressable>
+              {activeStaff ? (
+                <Pressable
+                  onPress={() => setActiveStaff(null)}
+                  style={[
+                    styles.operatorBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.operatorBtnText,
+                      { color: colors.inkSecondary },
+                    ]}>
+                    Salir
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </View>
       </ScrollView>
 
       <PinPadModal
-        visible={Boolean(pendingMode)}
-        title={pendingMode ? `Acceso a ${pendingMode.title}` : 'Acceso con PIN'}
-        subtitle="Ingresa un PIN autorizado para abrir este modo."
-        requiredAction={pendingMode?.action}
+        visible={Boolean(pendingOption)}
+        title={pendingOption ? `Acceso a ${pendingOption.title}` : 'Acceso con PIN'}
+        subtitle="Ingresa un PIN autorizado para abrir esta estación."
+        requiredAction={pendingOption?.action}
         staffMembers={staffMembers}
-        onClose={() => setPendingMode(null)}
+        onClose={() => setPendingOption(null)}
         onAuthorized={(member) => {
-          const target = pendingMode;
-          setPendingMode(null);
+          const target = pendingOption;
+          setPendingOption(null);
           setActiveStaff(member.id);
           if (target) {
-            setLockedDeviceMode(target.deviceMode);
-            router.push(target.href);
+            if (target.deviceMode !== 'ADMIN') {
+              setLockedDeviceMode(target.deviceMode);
+            }
+            router.replace(target.href);
           }
         }}
       />
 
       <PinPadModal
         visible={switchUserOpen}
-        title="Identificar operador"
-        subtitle="Ingresa tu PIN personal para iniciar o cambiar sesión."
+        title="Iniciar sesión con PIN"
+        subtitle="Identifica al operador activo en este dispositivo."
         staffMembers={staffMembers}
         onClose={() => setSwitchUserOpen(false)}
         onAuthorized={(member) => {
@@ -261,49 +365,155 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
   container: {
-    padding: 24,
-    maxWidth: 820,
+    padding: 20,
+    gap: 18,
+    maxWidth: 780,
     width: '100%',
     alignSelf: 'center',
-    gap: 24,
   },
-  header: {
-    gap: 8,
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
-  kicker: {
-    fontSize: 12,
+  logoBox: {
+    width: 50,
+    height: 50,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  logoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  heroTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  storeOrg: {
+    fontSize: 19,
     fontWeight: '800',
-    letterSpacing: 1,
+  },
+  storeBranch: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  promptBlock: {
+    gap: 4,
   },
   title: {
-    fontSize: 28,
+    fontSize: 23,
     fontWeight: '800',
   },
   subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  operatorBar: {
-    marginTop: 6,
-    borderRadius: 12,
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  card: {
+    flexGrow: 1,
+    flexBasis: 290,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+  },
+  iconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardBody: {
+    flex: 1,
+    gap: 4,
+  },
+  cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
+    gap: 8,
+  },
+  cardTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  cardDescription: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  footerSection: {
     gap: 10,
+    marginTop: 4,
+  },
+  adminBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    gap: 10,
+  },
+  adminBarLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  adminBarTextCol: {
+    flex: 1,
+    gap: 1,
+  },
+  adminBarTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  adminBarSub: {
+    fontSize: 12,
+  },
+  operatorBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   operatorLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
+    flex: 1,
+    minWidth: 160,
   },
   operatorText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   operatorActions: {
     flexDirection: 'row',
@@ -311,48 +521,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   operatorBtn: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
   },
   operatorBtnText: {
     fontSize: 12,
-    fontWeight: '800',
-  },
-  grid: {
-    gap: 12,
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-  },
-  iconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardBody: {
-    flex: 1,
-    gap: 3,
-  },
-  cardTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cardTitle: {
-    fontSize: 17,
     fontWeight: '700',
-  },
-  cardDescription: {
-    fontSize: 14,
-    lineHeight: 20,
   },
 });

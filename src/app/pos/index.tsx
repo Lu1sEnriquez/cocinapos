@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Bell,
-  ChefHat,
   ChevronDown,
   Clock,
   LayoutGrid,
@@ -247,7 +246,6 @@ export default function PosScreen() {
     [shifts]
   );
 
-  const isBasicPosMode = posLayoutPrefs.operationMode === 'BASIC_POS';
   const readyAlertsCount = useMemo(
     () =>
       openOrders.filter((o) => deriveOrderKitchenSummary(o.items).shouldNotifyPickup)
@@ -620,14 +618,6 @@ export default function PosScreen() {
       case 'RECEIPTS':
         router.push('/receipts');
         return;
-      case 'KDS':
-        requirePermission(
-          'OPEN_MODE_KDS',
-          'Acceso a Cocina (KDS)',
-          'Ingresa un PIN autorizado para abrir Cocina.',
-          () => router.push('/kds')
-        );
-        return;
       case 'APPEARANCE':
         requirePermission(
           'OPEN_MODE_ADMIN',
@@ -648,17 +638,17 @@ export default function PosScreen() {
         if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
           requirePermission(
             'SWITCH_DEVICE_MODE',
-            'Cambiar modo de dispositivo',
-            'Ingresa PIN de Dueño o Gerente para cambiar de modo.',
+            'Cambiar estación del dispositivo',
+            'Ingresa PIN de Dueño o Gerente para cambiar de estación.',
             () => {
               setLockedDeviceMode(null);
-              router.push('/');
+              router.replace('/');
             }
           );
           return;
         }
         setLockedDeviceMode(null);
-        router.push('/');
+        router.replace('/');
         return;
       case 'SHIFT':
         router.push('/shift');
@@ -1377,16 +1367,6 @@ export default function PosScreen() {
         }}
         title="Sincronizar"
       />
-      {!isWide && !isBasicPosMode ? (
-        <Menu.Item
-          leadingIcon={({ color }) => <ChefHat size={17} color={color} />}
-          onPress={() => {
-            closeMenu();
-            router.push('/kds');
-          }}
-          title="Ir a Cocina (KDS)"
-        />
-      ) : null}
       <Divider />
       <Menu.Item
         disabled={!activeOrder}
@@ -2136,16 +2116,6 @@ export default function PosScreen() {
                 {readyAlertsCount > 0 ? ` · ${readyAlertsCount} listo` : ''}
               </Text>
             </Pressable>
-
-            {!isBasicPosMode ? (
-              <Pressable
-                onPress={() => router.push('/kds')}
-                style={styles.topActionBtn}
-                hitSlop={6}>
-                <ChefHat size={16} color="#FFFFFF" />
-                <Text style={styles.topActionText}>Cocina</Text>
-              </Pressable>
-            ) : null}
           </View>
         </View>
       ) : (

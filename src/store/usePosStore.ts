@@ -472,6 +472,7 @@ interface StoredUiPrefs {
   brandThemeId?: BrandThemeId;
   showProductImages?: boolean;
   posViewMode?: PosViewMode;
+  lockedDeviceMode?: DeviceMode | null;
   storeProfile?: Partial<StoreProfile>;
   posLayoutPrefs?: Partial<PosLayoutPrefs>;
   posPages?: PosPageConfig[];
@@ -778,6 +779,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       brandThemeId,
       showProductImages,
       posViewMode,
+      lockedDeviceMode,
       storeProfile,
       posLayoutPrefs,
       posPages,
@@ -797,6 +799,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       brandThemeId,
       showProductImages,
       posViewMode,
+      lockedDeviceMode,
       storeProfile,
       posLayoutPrefs,
       posPages,
@@ -1118,6 +1121,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           storeProfile,
           posLayoutPrefs,
           posViewMode: prefs.posViewMode ?? 'GRID',
+          lockedDeviceMode: prefs.lockedDeviceMode ?? null,
           activeOrderId: null,
           draftDiningOptionId: defaultDining,
           draftTableId: null,
@@ -1213,7 +1217,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     setActiveStaff: (activeStaffId) => set({ activeStaffId }),
 
-    setLockedDeviceMode: (lockedDeviceMode) => set({ lockedDeviceMode }),
+    setLockedDeviceMode: (lockedDeviceMode) => {
+      set({ lockedDeviceMode });
+      persistUiPrefs();
+    },
 
     updatePinSecurity: (patch) => {
       set((prev) => ({
