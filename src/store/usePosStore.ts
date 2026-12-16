@@ -53,6 +53,7 @@ import {
 import {
   dispatchKitchenBatch,
   fireCourse,
+  mergeOrAppendDraftItem,
   transitionPrepStatus,
 } from '@/domain/kitchen/kds';
 import {
@@ -2275,7 +2276,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         modifiers: resolvedModifiers,
       };
 
-      const updatedOrder = recomputeOrderRecord(order, [...order.items, newItem]);
+      const updatedOrder = recomputeOrderRecord(
+        order,
+        mergeOrAppendDraftItem(order.items, newItem)
+      );
       await persistUpdatedOrder(updatedOrder);
     },
 

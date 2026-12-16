@@ -26,7 +26,10 @@ import {
 } from 'react-native';
 import { Divider, Menu } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { buildAllDaySummary } from '@/domain/kitchen/kds';
+import {
+  buildAllDaySummary,
+  selectVisibleKdsStationItems,
+} from '@/domain/kitchen/kds';
 import { PinPadModal } from '@/features/auth/PinPadModal';
 import { Availability86Modal } from '@/features/kds/Availability86Modal';
 import { RecallModal } from '@/features/kds/RecallModal';
@@ -106,45 +109,29 @@ export default function KdsScreen() {
             .filter((i) => i.parentItemId === null)
             .map((i) => [i.id, i])
         );
-        const comboParentIds = new Set(
-          order.items
-            .map((i) => i.parentItemId)
-            .filter((id): id is string => Boolean(id))
-        );
+        const { stationItems, activeBatchIds, hasActiveWork } =
+          selectVisibleKdsStationItems(order.items, selectedStationId);
 
-        const stationItems = order.items.filter((item) => {
-          if (comboParentIds.has(item.id)) return false;
-          if (selectedStationId && item.stationId !== selectedStationId) {
-            return false;
-          }
-          // Show active items, already-struck READY items (while ticket still has work), and sent VOIDED items
-          if (
-            item.prepStatus === 'QUEUED' ||
-            item.prepStatus === 'COOKING' ||
-            item.prepStatus === 'READY' ||
-            item.prepStatus === 'HOLD'
-          ) {
-            return true;
-          }
-          return item.prepStatus === 'VOIDED' && item.kitchenBatchId !== null;
-        });
-
-        const hasActiveWork = stationItems.some(
-          (i) =>
-            i.prepStatus === 'QUEUED' ||
-            i.prepStatus === 'COOKING' ||
-            i.prepStatus === 'HOLD'
-        );
+        const activeBatchIdSet = new Set(activeBatchIds);
+        const activeBatches = order.batches.filter((b) => activeBatchIdSet.has(b.id));
+        const activeBatchSentAt =
+          activeBatches.length > 0
+            ? activeBatches.reduce(
+                (earliest, b) => (b.sentAt < earliest ? b.sentAt : earliest),
+                activeBatches[0].sentAt
+              )
+            : order.batches[0]?.sentAt ?? order.createdAt;
 
         return {
           order,
           stationItems,
           comboParentsById,
+          activeBatchSentAt,
           hasActiveWork,
         };
       })
       .filter((entry) => entry.hasActiveWork)
-      .sort((a, b) => a.order.createdAt.localeCompare(b.order.createdAt));
+      .sort((a, b) => a.activeBatchSentAt.localeCompare(b.activeBatchSentAt));
   }, [orders, selectedStationId]);
 
   if (!isReady || !catalog) {
@@ -437,9 +424,9 @@ export default function KdsScreen() {
             </View>
           ) : (
             <View style={styles.ticketsGrid}>
-              {activeTickets.map(({ order, stationItems, comboParentsById }) => {
-                const oldestSentAt = order.batches[0]?.sentAt ?? order.createdAt;
-                const elapsed = formatElapsedMinutes(oldestSentAt, nowMs);
+              {activeTickets.map(
+                ({ order, stationItems, comboParentsById, activeBatchSentAt }) => {
+                  const elapsed = formatElapsedMinutes(activeBatchSentAt, nowMs);
                 const slaBg =
                   elapsed.minutes >= SLA_DANGER_MINUTES
                     ? colors.danger
@@ -555,6 +542,15 @@ export default function KdsScreen() {
                         const isHold = item.prepStatus === 'HOLD';
                         const isTwoStepCooking =
                           kdsMode === 'TWO_STEP' && item.prepStatus === 'COOKING';
+                        const allergyMods = item.modifiers.filter((m) => m.isAllergy);
+                        const regularMods = item.modifiers.filter((m) => !m.isAllergy);
+                        const regularModsText = regularMods
+                          .map((m) =>
+                            m.quantity > 1
+                              ? `${m.quantity}× ${m.modifierNameSnapshot}`
+                              : m.modifierNameSnapshot
+                          )
+                          .join(', ');
 
                         return (
                           <Pressable
@@ -733,36 +729,47 @@ export default function KdsScreen() {
                                   CANCELADO
                                   {item.voidReason ? `: ${item.voidReason}` : ''}
                                 </Text>
-                              ) : item.modifiers.length > 0 ? (
-                                <View style={styles.kdsModsList}>
-                                  {item.modifiers.map((mod) => (
-                                    <View key={mod.id} style={styles.modLine}>
-                                      {mod.isAllergy ? (
-                                        <AlertTriangle
-                                          size={13}
-                                          color={colors.danger}
-                                        />
-                                      ) : null}
+                              ) : (
+                                <>
+                                  {allergyMods.length > 0 ? (
+                                    <View
+                                      style={[
+                                        styles.kdsAllergyBadge,
+                                        {
+                                          backgroundColor: colors.dangerSoft,
+                                          borderColor: colors.danger,
+                                        },
+                                      ]}>
+                                      <AlertTriangle size={12} color={colors.danger} />
                                       <Text
                                         style={[
-                                          styles.kdsModText,
-                                          {
-                                            color: mod.isAllergy
-                                              ? colors.danger
-                                              : isReady
-                                                ? colors.inkMuted
-                                                : colors.inkSecondary,
-                                          },
-                                          mod.isAllergy && styles.kdsAllergyBold,
+                                          styles.kdsAllergyText,
+                                          { color: colors.danger },
                                           isReady && styles.strikeText,
                                         ]}>
-                                        {mod.isAllergy ? 'ALERGIA: ' : '• '}
-                                        {mod.modifierNameSnapshot}
+                                        ALERGIA:{' '}
+                                        {allergyMods
+                                          .map((m) => m.modifierNameSnapshot)
+                                          .join(', ')}
                                       </Text>
                                     </View>
-                                  ))}
-                                </View>
-                              ) : null}
+                                  ) : null}
+                                  {regularModsText.length > 0 ? (
+                                    <Text
+                                      style={[
+                                        styles.kdsModSummary,
+                                        {
+                                          color: isReady
+                                            ? colors.inkMuted
+                                            : colors.inkSecondary,
+                                        },
+                                        isReady && styles.strikeText,
+                                      ]}>
+                                      {regularModsText}
+                                    </Text>
+                                  ) : null}
+                                </>
+                              )}
 
                               {item.notes && !isVoided ? (
                                 <Text
@@ -1130,15 +1137,15 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   ticketItems: {
-    padding: 12,
-    gap: 10,
+    padding: 10,
+    gap: 6,
   },
   kdsPlateGroup: {
-    gap: 8,
+    gap: 4,
   },
   kdsPlateBanner: {
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 6,
     borderLeftWidth: 3,
   },
@@ -1165,12 +1172,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: 8,
-    paddingBottom: 10,
+    paddingVertical: 7,
     borderBottomWidth: 1,
   },
   kdsItemInfo: {
     flex: 1,
-    gap: 3,
+    gap: 2,
   },
   comboContextTag: {
     fontSize: 11,
@@ -1187,21 +1194,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
-  kdsModsList: {
-    gap: 2,
-    paddingLeft: 4,
-  },
-  modLine: {
+  kdsAllergyBadge: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
     gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    marginTop: 2,
   },
-  kdsModText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  kdsAllergyBold: {
+  kdsAllergyText: {
+    fontSize: 12,
     fontWeight: '800',
+  },
+  kdsModSummary: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
   },
   kdsNote: {
     fontSize: 12,
@@ -1211,30 +1222,7 @@ const styles = StyleSheet.create({
   stationMiniLabel: {
     fontSize: 11,
     fontWeight: '700',
-    marginTop: 2,
-  },
-  kdsActionCol: {
-    alignItems: 'flex-end',
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-  actionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  holdBadge: {
-    fontSize: 12,
-    fontWeight: '700',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 6,
+    marginTop: 1,
   },
   completeTicketBtn: {
     flexDirection: 'row',

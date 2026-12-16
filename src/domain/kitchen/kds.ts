@@ -4,6 +4,7 @@ import type {
   KitchenBatchDraft,
   KitchenEvent,
   OrderItemDraft,
+  OrderItemModifierDraft,
   OrderKitchenOverallState,
   OrderKitchenSummary,
   PrepStatus,
@@ -480,4 +481,163 @@ export function buildAllDaySummary(
   }
 
   return [...grouped.values()].sort((a, b) => b.totalQuantity - a.totalQuantity);
+}
+
+/**
+ * Builds a canonical order-independent signature for an item's modifiers so identical
+ * draft items can be grouped regardless of modifier selection order.
+ */
+export function buildItemModifierSignature(
+  modifiers: readonly OrderItemModifierDraft[]
+): string {
+  return modifiers
+    .map((m) => `${m.modifierId}:${Math.trunc(m.quantity)}`)
+    .sort()
+    .join('|');
+}
+
+/**
+ * Merges a new standalone DRAFT item into an existing identical DRAFT item when product,
+ * variant, unit price, seat, course, notes, and modifiers match (and neither has a discount).
+ * Otherwise appends the new item to the order.
+ */
+export function mergeOrAppendDraftItem(
+  existingItems: readonly OrderItemDraft[],
+  newItem: OrderItemDraft
+): OrderItemDraft[] {
+  if (
+    newItem.prepStatus !== 'DRAFT' ||
+    newItem.parentItemId !== null ||
+    newItem.discountCents !== 0
+  ) {
+    return [...existingItems, newItem];
+  }
+
+  const comboParentIds = getComboParentIdSet(existingItems);
+  const normalizedNewNotes = newItem.notes?.trim() ?? '';
+  const newModSignature = buildItemModifierSignature(newItem.modifiers);
+
+  const matchIndex = existingItems.findIndex((item) => {
+    if (
+      item.prepStatus !== 'DRAFT' ||
+      item.parentItemId !== null ||
+      comboParentIds.has(item.id) ||
+      item.discountCents !== 0
+    ) {
+      return false;
+    }
+    if (
+      item.productId !== newItem.productId ||
+      item.variantId !== newItem.variantId ||
+      item.unitPriceCents !== newItem.unitPriceCents ||
+      item.seatNumber !== newItem.seatNumber ||
+      item.courseNumber !== newItem.courseNumber
+    ) {
+      return false;
+    }
+    if ((item.notes?.trim() ?? '') !== normalizedNewNotes) {
+      return false;
+    }
+    return buildItemModifierSignature(item.modifiers) === newModSignature;
+  });
+
+  if (matchIndex === -1) {
+    return [...existingItems, newItem];
+  }
+
+  const existing = existingItems[matchIndex];
+  const nextQuantity = existing.quantity + newItem.quantity;
+  const scaledModifiers = existing.modifiers.map((m) => ({
+    ...m,
+    totalPriceDeltaCents:
+      Math.trunc(m.unitPriceDeltaCents) *
+      Math.trunc(m.quantity) *
+      Math.trunc(nextQuantity),
+    costDeltaCents:
+      existing.quantity > 0
+        ? Math.round((m.costDeltaCents / existing.quantity) * nextQuantity)
+        : m.costDeltaCents,
+  }));
+  const modPriceSum = scaledModifiers.reduce(
+    (sum, m) => sum + m.totalPriceDeltaCents,
+    0
+  );
+  const allocatedPriceCents = existing.unitPriceCents * nextQuantity;
+  const mergedItem: OrderItemDraft = {
+    ...existing,
+    quantity: nextQuantity,
+    allocatedPriceCents,
+    totalCents: allocatedPriceCents + modPriceSum,
+    hasAllergy: existing.hasAllergy || newItem.hasAllergy,
+    modifiers: scaledModifiers,
+  };
+
+  return existingItems.map((item, idx) => (idx === matchIndex ? mergedItem : item));
+}
+
+/**
+ * Selects visible KDS items for a station while hiding READY/VOIDED items from
+ * previously completed rounds once a newer round is dispatched on the same order.
+ */
+export function selectVisibleKdsStationItems(
+  orderItems: readonly OrderItemDraft[],
+  selectedStationId: string | null
+): {
+  stationItems: OrderItemDraft[];
+  activeBatchIds: string[];
+  hasActiveWork: boolean;
+} {
+  const comboParentIds = getComboParentIdSet(orderItems);
+  const eligible = orderItems.filter((item) => {
+    if (!isKitchenExecutableItem(item, comboParentIds)) {
+      return false;
+    }
+    if (selectedStationId && item.stationId !== selectedStationId) {
+      return false;
+    }
+    return true;
+  });
+
+  const activeBatchKeys = new Set<string>();
+  const activeBatchIdsSet = new Set<string>();
+  for (const item of eligible) {
+    if (
+      item.prepStatus === 'QUEUED' ||
+      item.prepStatus === 'COOKING' ||
+      item.prepStatus === 'HOLD'
+    ) {
+      activeBatchKeys.add(item.kitchenBatchId ?? 'NO_BATCH');
+      if (item.kitchenBatchId) {
+        activeBatchIdsSet.add(item.kitchenBatchId);
+      }
+    }
+  }
+
+  const hasActiveWork = activeBatchKeys.size > 0;
+  if (!hasActiveWork) {
+    return { stationItems: [], activeBatchIds: [], hasActiveWork: false };
+  }
+
+  const stationItems = eligible.filter((item) => {
+    if (
+      item.prepStatus === 'QUEUED' ||
+      item.prepStatus === 'COOKING' ||
+      item.prepStatus === 'HOLD'
+    ) {
+      return true;
+    }
+    if (item.prepStatus === 'READY') {
+      return activeBatchKeys.has(item.kitchenBatchId ?? 'NO_BATCH');
+    }
+    if (item.prepStatus === 'VOIDED' && item.kitchenBatchId !== null) {
+      return activeBatchKeys.has(item.kitchenBatchId);
+    }
+    return false;
+  });
+
+  return {
+    stationItems,
+    activeBatchIds: [...activeBatchIdsSet],
+    hasActiveWork,
+  };
 }

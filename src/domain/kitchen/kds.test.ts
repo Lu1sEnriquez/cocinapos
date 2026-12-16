@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAllDaySummary,
+  buildItemModifierSignature,
   deriveOrderKitchenSummary,
   dispatchKitchenBatch,
   fireCourse,
   formatOfflineDisplayNumber,
+  mergeOrAppendDraftItem,
+  selectVisibleKdsStationItems,
   transitionPrepStatus,
 } from './kds';
-import type { KitchenBatchDraft, OrderItemDraft } from '../types';
+import type {
+  KitchenBatchDraft,
+  OrderItemDraft,
+  OrderItemModifierDraft,
+} from '../types';
 
 function createSeqIdGenerator(prefix = 'k') {
   let seq = 0;
@@ -284,5 +291,137 @@ describe('buildAllDaySummary', () => {
     const planchaAllDay = buildAllDaySummary(items, 'st-plancha');
     expect(planchaAllDay).toHaveLength(1);
     expect(planchaAllDay[0].totalQuantity).toBe(7);
+  });
+});
+
+function makeMod(overrides: Partial<OrderItemModifierDraft>): OrderItemModifierDraft {
+  return {
+    id: 'im-1',
+    orderItemId: 'item-1',
+    parentItemModifierId: null,
+    modifierId: 'mod-asada',
+    groupNameSnapshot: 'Carne',
+    modifierNameSnapshot: 'Asada',
+    quantity: 1,
+    unitPriceDeltaCents: 0,
+    totalPriceDeltaCents: 0,
+    costDeltaCents: 300,
+    isAllergy: false,
+    ...overrides,
+  };
+}
+
+describe('mergeOrAppendDraftItem', () => {
+  it('merges identical DRAFT items even when modifier order differs and scales totals', () => {
+    const first = makeItem({
+      id: 'item-1',
+      quantity: 1,
+      unitPriceCents: 3000,
+      allocatedPriceCents: 3000,
+      totalCents: 3500,
+      modifiers: [
+        makeMod({ id: 'im-1', modifierId: 'mod-asada', modifierNameSnapshot: 'Asada', unitPriceDeltaCents: 0, totalPriceDeltaCents: 0, costDeltaCents: 200 }),
+        makeMod({ id: 'im-2', modifierId: 'mod-queso', modifierNameSnapshot: 'Extra queso', unitPriceDeltaCents: 500, totalPriceDeltaCents: 500, costDeltaCents: 150 }),
+      ],
+    });
+    const second = makeItem({
+      id: 'item-2',
+      quantity: 2,
+      unitPriceCents: 3000,
+      allocatedPriceCents: 6000,
+      totalCents: 7000,
+      modifiers: [
+        makeMod({ id: 'im-3', orderItemId: 'item-2', modifierId: 'mod-queso', modifierNameSnapshot: 'Extra queso', unitPriceDeltaCents: 500, totalPriceDeltaCents: 1000, costDeltaCents: 300 }),
+        makeMod({ id: 'im-4', orderItemId: 'item-2', modifierId: 'mod-asada', modifierNameSnapshot: 'Asada', unitPriceDeltaCents: 0, totalPriceDeltaCents: 0, costDeltaCents: 400 }),
+      ],
+    });
+
+    expect(buildItemModifierSignature(first.modifiers)).toBe(
+      buildItemModifierSignature(second.modifiers)
+    );
+
+    const merged = mergeOrAppendDraftItem([first], second);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].id).toBe('item-1');
+    expect(merged[0].quantity).toBe(3);
+    expect(merged[0].allocatedPriceCents).toBe(9000);
+    expect(merged[0].totalCents).toBe(10500);
+    expect(merged[0].modifiers[1].totalPriceDeltaCents).toBe(1500);
+    expect(merged[0].modifiers[1].costDeltaCents).toBe(450);
+  });
+
+  it('appends separately when seat, notes, modifiers, or prepStatus differ', () => {
+    const sentItem = makeItem({ id: 'item-sent', prepStatus: 'COOKING' });
+    const seat1Draft = makeItem({ id: 'item-seat1', seatNumber: 1 });
+    const diffSeat = makeItem({ id: 'item-seat2', seatNumber: 2 });
+    const diffNote = makeItem({ id: 'item-note', seatNumber: 1, notes: 'Sin cebolla' });
+    const diffMod = makeItem({
+      id: 'item-mod',
+      seatNumber: 1,
+      modifiers: [makeMod({ modifierId: 'mod-pastor', modifierNameSnapshot: 'Pastor' })],
+    });
+
+    let items = mergeOrAppendDraftItem([sentItem], seat1Draft);
+    expect(items).toHaveLength(2);
+
+    items = mergeOrAppendDraftItem(items, diffSeat);
+    expect(items).toHaveLength(3);
+
+    items = mergeOrAppendDraftItem(items, diffNote);
+    expect(items).toHaveLength(4);
+
+    items = mergeOrAppendDraftItem(items, diffMod);
+    expect(items).toHaveLength(5);
+  });
+});
+
+describe('selectVisibleKdsStationItems', () => {
+  it('hides READY items from completed earlier rounds while keeping active-round READY items visible', () => {
+    const items: OrderItemDraft[] = [
+      makeItem({
+        id: 'r1-done',
+        kitchenBatchId: 'batch-1',
+        prepStatus: 'READY',
+        stationId: 'st-plancha',
+      }),
+      makeItem({
+        id: 'r2-done',
+        kitchenBatchId: 'batch-2',
+        prepStatus: 'READY',
+        stationId: 'st-plancha',
+      }),
+      makeItem({
+        id: 'r2-cooking',
+        kitchenBatchId: 'batch-2',
+        prepStatus: 'COOKING',
+        stationId: 'st-plancha',
+      }),
+    ];
+
+    const visible = selectVisibleKdsStationItems(items, 'st-plancha');
+    expect(visible.hasActiveWork).toBe(true);
+    expect(visible.activeBatchIds).toEqual(['batch-2']);
+    expect(visible.stationItems.map((i) => i.id)).toEqual(['r2-done', 'r2-cooking']);
+  });
+
+  it('returns no active work once every item in all batches is READY', () => {
+    const items: OrderItemDraft[] = [
+      makeItem({
+        id: 'r1-done',
+        kitchenBatchId: 'batch-1',
+        prepStatus: 'READY',
+        stationId: 'st-plancha',
+      }),
+      makeItem({
+        id: 'r2-done',
+        kitchenBatchId: 'batch-2',
+        prepStatus: 'READY',
+        stationId: 'st-plancha',
+      }),
+    ];
+
+    const visible = selectVisibleKdsStationItems(items, 'st-plancha');
+    expect(visible.hasActiveWork).toBe(false);
+    expect(visible.stationItems).toEqual([]);
   });
 });
