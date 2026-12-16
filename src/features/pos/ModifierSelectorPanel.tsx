@@ -159,14 +159,20 @@ function ModifierVisual({
   mod,
   iconColor,
   bgColor,
+  compact = false,
 }: {
   mod: Modifier;
   iconColor: string;
   bgColor: string;
+  compact?: boolean;
 }) {
   if (mod.imageUrl) {
     return (
-      <View style={[styles.visualThumb, { backgroundColor: bgColor }]}>
+      <View
+        style={[
+          compact ? styles.visualThumbCompact : styles.visualThumb,
+          { backgroundColor: bgColor },
+        ]}>
         <Image
           source={{ uri: mod.imageUrl }}
           style={styles.visualImg}
@@ -197,8 +203,12 @@ function ModifierVisual({
                     : UtensilsCrossed;
 
   return (
-    <View style={[styles.visualIconWrap, { backgroundColor: bgColor }]}>
-      <IconComp size={14} color={iconColor} />
+    <View
+      style={[
+        compact ? styles.visualIconWrapCompact : styles.visualIconWrap,
+        { backgroundColor: bgColor },
+      ]}>
+      <IconComp size={compact ? 13 : 14} color={iconColor} />
     </View>
   );
 }
@@ -412,76 +422,97 @@ export function ModifierSelectorPanel({
             })}
           </View>
         ) : (
-          <View style={styles.cardsWrap}>
-            {groupMods.map((mod) => {
-              const active = selectedIds.includes(mod.id);
-              const accentColor = mod.isAllergy ? colors.danger : colors.primary;
-              const accentSoft = mod.isAllergy ? colors.dangerSoft : colors.primarySoft;
-              const accentBorder = mod.isAllergy
-                ? colors.dangerBorder
-                : colors.primary;
-
-              // Full-width row for long labels or allergy tags so text NEVER truncates; 2-column grid when short
-              const needsFullRow =
-                mod.isAllergy ||
-                mod.name.length > 13 ||
-                (mod.name.length > 10 && mod.priceDeltaCents > 0);
-
+          <View style={styles.cardsGrid}>
+            {Array.from({ length: Math.ceil(groupMods.length / 2) }).map((_, rowIdx) => {
+              const rowMods = groupMods.slice(rowIdx * 2, rowIdx * 2 + 2);
               return (
-                <Pressable
-                  key={mod.id}
-                  disabled={!mod.isAvailable}
-                  onPress={() => toggleModifier(group, mod)}
-                  style={({ pressed }) => [
-                    styles.optionCard,
-                    needsFullRow ? styles.optionCardFull : styles.optionCardHalf,
-                    {
-                      borderColor: active ? accentBorder : colors.borderStrong,
-                      backgroundColor: active ? accentSoft : colors.surface,
-                    },
-                    pressed && { opacity: 0.86 },
-                    !mod.isAvailable && styles.disabledOption,
-                  ]}>
-                  {renderIndicator(isSingle, active, mod.isAllergy)}
-                  <ModifierVisual
-                    mod={mod}
-                    iconColor={active ? accentColor : colors.inkSecondary}
-                    bgColor={active ? colors.surface : colors.surfaceMuted}
-                  />
-                  <View style={styles.optionTextCol}>
-                    <View style={styles.optionNameRow}>
-                      <Text
-                        style={[
-                          styles.optionLabel,
-                          { color: mod.isAllergy ? colors.danger : colors.ink },
-                          active && { color: accentColor, fontWeight: '800' },
+                <View key={`row-${rowIdx}`} style={styles.cardsRow}>
+                  {rowMods.map((mod) => {
+                    const active = selectedIds.includes(mod.id);
+                    const accentColor = mod.isAllergy ? colors.danger : colors.primary;
+                    const accentSoft = mod.isAllergy
+                      ? colors.dangerSoft
+                      : colors.primarySoft;
+                    const accentBorder = mod.isAllergy
+                      ? colors.dangerBorder
+                      : colors.primary;
+
+                    return (
+                      <Pressable
+                        key={mod.id}
+                        disabled={!mod.isAvailable}
+                        onPress={() => toggleModifier(group, mod)}
+                        style={({ pressed }) => [
+                          styles.optionCard,
+                          {
+                            borderColor: active ? accentBorder : colors.borderStrong,
+                            backgroundColor: active ? accentSoft : colors.surface,
+                          },
+                          pressed && { opacity: 0.86 },
+                          !mod.isAvailable && styles.disabledOption,
                         ]}>
-                        {mod.name}
-                      </Text>
-                      {mod.isAllergy ? (
-                        <View
-                          style={[
-                            styles.allergyPill,
-                            { backgroundColor: colors.danger },
-                          ]}>
-                          <AlertTriangle size={10} color="#FFFFFF" />
-                          <Text style={[styles.allergyText, { color: '#FFFFFF' }]}>
-                            ALERGIA
+                        <ModifierVisual
+                          mod={mod}
+                          compact
+                          iconColor={active ? accentColor : colors.inkSecondary}
+                          bgColor={active ? colors.surface : colors.surfaceMuted}
+                        />
+                        <View style={styles.optionTextCol}>
+                          <Text
+                            numberOfLines={2}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.82}
+                            style={[
+                              styles.gridOptionLabel,
+                              { color: active ? accentColor : colors.ink },
+                              active && styles.optionLabelActive,
+                            ]}>
+                            {mod.name}
                           </Text>
+                          {mod.priceDeltaCents > 0 || mod.isAllergy ? (
+                            <View style={styles.gridMetaRow}>
+                              {mod.priceDeltaCents > 0 ? (
+                                <Text
+                                  style={[
+                                    styles.cardPriceDelta,
+                                    {
+                                      color: active
+                                        ? accentColor
+                                        : colors.inkSecondary,
+                                    },
+                                  ]}>
+                                  +{formatCurrencyCents(mod.priceDeltaCents)}
+                                </Text>
+                              ) : null}
+                              {mod.isAllergy ? (
+                                <View style={styles.subtleAllergyTag}>
+                                  <AlertTriangle size={10} color={colors.danger} />
+                                  <Text
+                                    style={[
+                                      styles.subtleAllergyText,
+                                      { color: colors.danger },
+                                    ]}>
+                                    Alergia
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          ) : null}
                         </View>
-                      ) : null}
-                    </View>
-                    {mod.priceDeltaCents > 0 ? (
-                      <Text
-                        style={[
-                          styles.cardPriceDelta,
-                          { color: active ? accentColor : colors.inkSecondary },
-                        ]}>
-                        +{formatCurrencyCents(mod.priceDeltaCents)}
-                      </Text>
-                    ) : null}
-                  </View>
-                </Pressable>
+                        {active ? (
+                          <View
+                            style={[
+                              styles.gridActiveBadge,
+                              { backgroundColor: accentColor },
+                            ]}>
+                            <Check size={10} color="#FFFFFF" strokeWidth={3} />
+                          </View>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                  {rowMods.length === 1 ? <View style={styles.cardsRowSpacer} /> : null}
+                </View>
               );
             })}
           </View>
@@ -540,36 +571,64 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  cardsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  cardsGrid: {
     gap: 8,
   },
+  cardsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  cardsRowSpacer: {
+    flex: 1,
+  },
   optionCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
+    gap: 7,
+    paddingVertical: 9,
+    paddingLeft: 9,
+    paddingRight: 18,
     borderRadius: 11,
     borderWidth: 1.5,
   },
-  optionCardHalf: {
-    width: '48.5%',
-    flexGrow: 1,
-  },
-  optionCardFull: {
-    width: '100%',
-  },
   optionTextCol: {
     flex: 1,
-    gap: 1,
+    minWidth: 0,
+    gap: 2,
   },
-  optionNameRow: {
+  gridOptionLabel: {
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '600',
+  },
+  gridMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 5,
+    gap: 6,
+  },
+  subtleAllergyTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  subtleAllergyText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  gridActiveBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 16,
+    height: 16,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   optionLabel: {
     fontSize: 14,
@@ -579,7 +638,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   cardPriceDelta: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   listContainer: {
@@ -633,10 +692,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  visualIconWrapCompact: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   visualThumb: {
     width: 26,
     height: 26,
     borderRadius: 7,
+    overflow: 'hidden',
+  },
+  visualThumbCompact: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
     overflow: 'hidden',
   },
   visualImg: {

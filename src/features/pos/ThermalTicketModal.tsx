@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Printer, X } from 'lucide-react-native';
+import { AlertTriangle, FileText, Printer, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   Modal,
@@ -105,12 +105,22 @@ export function ThermalTicketModal({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
-  const { printers, printOrderTicketLan } = usePosStore();
+  const {
+    printers,
+    printingJobKeys,
+    printHistoryByKey,
+    checkOrderPrintStatus,
+    printOrderTicketLan,
+    recordManualPrint,
+  } = usePosStore();
 
   const [kind, setKind] = useState<ThermalTicketKind>(initialKind);
   const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(defaultPaperWidth);
   const [selectedPrinterId, setSelectedPrinterId] = useState<string | null>(null);
   const [printingLan, setPrintingLan] = useState(false);
+  const [pendingDuplicateAction, setPendingDuplicateAction] = useState<
+    'LAN' | 'WEB' | null
+  >(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
 
   const lines = useMemo(() => {
@@ -142,21 +152,44 @@ export function ThermalTicketModal({
     matchingLanPrinters[0] ??
     null;
 
+  const printGuard = useMemo(() => {
+    if (!order) return { status: 'ALLOW' as const };
+    // Referencing printingJobKeys & printHistoryByKey keeps memo reactive to live print state
+    void printingJobKeys;
+    void printHistoryByKey;
+    return checkOrderPrintStatus(order, kind);
+  }, [order, kind, printingJobKeys, printHistoryByKey, checkOrderPrintStatus]);
+
   if (!visible || !order) return null;
 
-  const handleLanPrint = async () => {
+  const isInFlight = printingLan || printGuard.status === 'IN_FLIGHT';
+  const isAlreadyPrinted = printGuard.status === 'ALREADY_PRINTED';
+
+  const executeLanPrint = async (forceReprint: boolean) => {
     if (!activeLanPrinter) return;
+    setPendingDuplicateAction(null);
     setPrintingLan(true);
+    setPrintNote(
+      forceReprint
+        ? `Imprimiendo copia en ${activeLanPrinter.name}...`
+        : `Imprimiendo en ${activeLanPrinter.name}...`
+    );
     try {
       const res = await printOrderTicketLan({
         order,
         kind,
         payment,
         printerId: activeLanPrinter.id,
+        forceReprint,
       });
+      if (res.blockedReason === 'ALREADY_PRINTED') {
+        setPendingDuplicateAction('LAN');
+        setPrintNote(res.error ?? 'Este ticket ya fue impreso.');
+        return;
+      }
       setPrintNote(
         res.ok
-          ? `Impreso en ${res.printerName ?? activeLanPrinter.name} (${activeLanPrinter.address}:${activeLanPrinter.port}).`
+          ? `${forceReprint ? 'Copia impresa' : 'Impreso'} en ${res.printerName ?? activeLanPrinter.name}.`
           : (res.error ?? 'No se pudo imprimir en la red LAN.')
       );
     } finally {
@@ -164,12 +197,27 @@ export function ThermalTicketModal({
     }
   };
 
+  const handleLanPrint = () => {
+    if (!activeLanPrinter || isInFlight) {
+      if (isInFlight) {
+        setPrintNote('Ya se está imprimiendo este ticket. Espera un momento...');
+      }
+      return;
+    }
+    if (isAlreadyPrinted) {
+      setPendingDuplicateAction('LAN');
+      return;
+    }
+    void executeLanPrint(false);
+  };
+
   const handlePaperSelect = (w: ThermalPaperWidth) => {
     setPaperWidth(w);
     onChangePaperWidth?.(w);
   };
 
-  const handlePrint = () => {
+  const executeWebPrint = () => {
+    setPendingDuplicateAction(null);
     if (Platform.OS === 'web') {
       const ok = printThermalHtmlOnWeb(
         lines,
@@ -177,6 +225,9 @@ export function ThermalTicketModal({
         store.logoUrl,
         kind !== 'KITCHEN'
       );
+      if (ok) {
+        recordManualPrint(order, kind, 'Impresión navegador / PDF');
+      }
       setPrintNote(
         ok
           ? 'Ventana de impresión abierta (puedes elegir impresora o Guardar como PDF).'
@@ -185,8 +236,20 @@ export function ThermalTicketModal({
       return;
     }
     setPrintNote(
-      `Payload ESC/POS listo (${escPosBytes} bytes) para impresora térmica ${paperWidth}mm.`
+      'Configura una impresora térmica LAN en Administración > Impresoras para imprimir directo desde el celular.'
     );
+  };
+
+  const handleWebPrint = () => {
+    if (isInFlight) {
+      setPrintNote('Ya se está imprimiendo este ticket. Espera un momento...');
+      return;
+    }
+    if (Platform.OS === 'web' && isAlreadyPrinted) {
+      setPendingDuplicateAction('WEB');
+      return;
+    }
+    executeWebPrint();
   };
 
   return (
@@ -204,9 +267,10 @@ export function ThermalTicketModal({
                 <X size={20} color="#FFFFFF" />
               </Pressable>
               <View>
-                <Text style={styles.title}>Simulador de ticketera</Text>
+                <Text style={styles.title}>Imprimir ticket</Text>
                 <Text style={styles.subtitle}>
-                  Vista previa térmica {paperWidth}mm · ESC/POS ({escPosBytes} bytes)
+                  Vista previa {paperWidth}mm
+                  {activeLanPrinter ? ` · ${activeLanPrinter.name}` : ` · ${escPosBytes} B`}
                 </Text>
               </View>
             </View>
@@ -309,6 +373,39 @@ export function ThermalTicketModal({
             ) : null}
           </View>
 
+          {/* Duplicate or in-flight print alert banner */}
+          {printGuard.status === 'IN_FLIGHT' ? (
+            <View
+              style={[
+                styles.guardBanner,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderBottomColor: colors.primaryBorder,
+                },
+              ]}>
+              <Printer size={15} color={colors.primary} />
+              <Text style={[styles.guardBannerText, { color: colors.primary }]}>
+                {printGuard.message}
+              </Text>
+            </View>
+          ) : printGuard.status === 'ALREADY_PRINTED' ? (
+            <View
+              style={[
+                styles.guardBanner,
+                {
+                  backgroundColor: colors.warningSoft,
+                  borderBottomColor: colors.warningBorder,
+                },
+              ]}>
+              <AlertTriangle size={15} color={colors.warning} />
+              <Text style={[styles.guardBannerText, { color: colors.warning }]}>
+                {pendingDuplicateAction
+                  ? printGuard.message
+                  : `Ya se imprimió ${printGuard.elapsedLabel}${printGuard.previousRecord.count > 1 ? ` (${printGuard.previousRecord.count} veces)` : ''}.`}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Realistic Thermal Paper Preview */}
           <ScrollView
             style={styles.scrollFlex}
@@ -353,46 +450,117 @@ export function ThermalTicketModal({
               styles.footer,
               { backgroundColor: colors.surface, borderTopColor: colors.border },
             ]}>
-            <Pressable
-              onPress={onClose}
-              style={[
-                styles.secondaryBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}>
-              <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
-                Cerrar
-              </Text>
-            </Pressable>
+            {pendingDuplicateAction ? (
+              <>
+                <Pressable
+                  onPress={() => setPendingDuplicateAction(null)}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
+                    Cancelar
+                  </Text>
+                </Pressable>
 
-            {activeLanPrinter ? (
-              <Pressable
-                disabled={printingLan}
-                onPress={() => void handleLanPrint()}
-                style={({ pressed }) => [
-                  styles.printBtn,
-                  { backgroundColor: colors.success },
-                  pressed && { opacity: 0.85 },
-                ]}>
-                <Printer size={17} color="#FFFFFF" />
-                <Text style={styles.printBtnText}>
-                  {printingLan ? 'Enviando...' : 'Imprimir en red LAN'}
-                </Text>
-              </Pressable>
-            ) : null}
+                <Pressable
+                  disabled={isInFlight}
+                  onPress={() => {
+                    if (pendingDuplicateAction === 'LAN') {
+                      void executeLanPrint(true);
+                    } else {
+                      executeWebPrint();
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.printBtn,
+                    { backgroundColor: colors.warning },
+                    pressed && { opacity: 0.85 },
+                    isInFlight && { opacity: 0.6 },
+                  ]}>
+                  <Printer size={17} color="#FFFFFF" />
+                  <Text style={styles.printBtnText}>Sí, imprimir copia</Text>
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <Pressable
+                  onPress={onClose}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
+                    Cerrar
+                  </Text>
+                </Pressable>
 
-            <Pressable
-              onPress={handlePrint}
-              style={({ pressed }) => [
-                styles.printBtn,
-                { backgroundColor: colors.primary },
-                pressed && { backgroundColor: colors.primaryPressed },
-              ]}>
-              <Printer size={17} color="#FFFFFF" />
-              <Text style={styles.printBtnText}>Imprimir / Guardar PDF</Text>
-            </Pressable>
+                {activeLanPrinter ? (
+                  <>
+                    {Platform.OS === 'web' ? (
+                      <Pressable
+                        onPress={handleWebPrint}
+                        style={[
+                          styles.secondaryBtn,
+                          {
+                            borderColor: colors.borderStrong,
+                            backgroundColor: colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <FileText size={15} color={colors.inkSecondary} />
+                        <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
+                          PDF
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      disabled={isInFlight}
+                      onPress={handleLanPrint}
+                      style={({ pressed }) => [
+                        styles.printBtn,
+                        { backgroundColor: colors.primary },
+                        pressed && { backgroundColor: colors.primaryPressed },
+                        isInFlight && { opacity: 0.6 },
+                      ]}>
+                      <Printer size={17} color="#FFFFFF" />
+                      <Text style={styles.printBtnText}>
+                        {isInFlight
+                          ? 'Imprimiendo...'
+                          : isAlreadyPrinted
+                            ? 'Imprimir copia'
+                            : 'Imprimir'}
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable
+                    disabled={isInFlight}
+                    onPress={handleWebPrint}
+                    style={({ pressed }) => [
+                      styles.printBtn,
+                      { backgroundColor: colors.primary },
+                      pressed && { backgroundColor: colors.primaryPressed },
+                      isInFlight && { opacity: 0.6 },
+                    ]}>
+                    <Printer size={17} color="#FFFFFF" />
+                    <Text style={styles.printBtnText}>
+                      {Platform.OS === 'web'
+                        ? isAlreadyPrinted
+                          ? 'Imprimir copia / PDF'
+                          : 'Imprimir / Guardar PDF'
+                        : 'Sin impresora LAN'}
+                    </Text>
+                  </Pressable>
+                )}
+              </>
+            )}
           </View>
         </View>
       </View>
@@ -475,6 +643,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  guardBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  guardBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 17,
+  },
   scrollFlex: {
     flex: 1,
   },
@@ -532,8 +714,10 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   secondaryBtn: {
+    flexDirection: 'row',
+    gap: 6,
     paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: 'center',

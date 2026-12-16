@@ -319,7 +319,7 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       // Tortilla
       { id: '51000000-0000-4000-8000-000000000001', groupId: TAQUERIA_IDS.grpTortilla, name: 'Maíz', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: true, isAvailable: true, triggersGroupId: null, sortOrder: 1 },
       { id: '51000000-0000-4000-8000-000000000002', groupId: TAQUERIA_IDS.grpTortilla, name: 'Maíz dorado', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 2 },
-      { id: '51000000-0000-4000-8000-000000000003', groupId: TAQUERIA_IDS.grpTortilla, name: 'Harina (gluten)', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: true, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 3 },
+      { id: '51000000-0000-4000-8000-000000000003', groupId: TAQUERIA_IDS.grpTortilla, name: 'Harina', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 3 },
       // Carne
       { id: '51000000-0000-4000-8000-000000000004', groupId: TAQUERIA_IDS.grpCarne, name: 'Asada', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: true, isAvailable: true, triggersGroupId: null, sortOrder: 1 },
       { id: '51000000-0000-4000-8000-000000000005', groupId: TAQUERIA_IDS.grpCarne, name: 'Pastor', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 2 },

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import {
   ArrowLeft,
@@ -24,6 +25,7 @@ import type { PersistedOrderRecord } from '@/data/repository';
 import { canRolePerformAction } from '@/domain/auth/pinAuth';
 import { PinPadModal } from '@/features/auth/PinPadModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -84,6 +86,10 @@ export default function ReceiptsScreen() {
   const [refundReason, setRefundReason] = useState('');
   const [refundPinOpen, setRefundPinOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const { requestDirectPrint, reprintDialog } = useDirectOrderPrint({
+    onToast: setToast,
+    onOpenPreview: () => setTicketModalOpen(true),
+  });
 
   useEffect(() => {
     void bootstrap();
@@ -394,6 +400,17 @@ export default function ReceiptsScreen() {
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
             <View style={styles.detailHero}>
+              {storeProfile.logoUrl ? (
+                <Image
+                  source={{ uri: storeProfile.logoUrl }}
+                  style={styles.detailStoreLogo}
+                  contentFit="cover"
+                />
+              ) : null}
+              <Text style={[styles.detailStoreName, { color: colors.inkSecondary }]}>
+                {storeProfile.organizationName}
+                {storeProfile.storeName ? ` · ${storeProfile.storeName}` : ''}
+              </Text>
               <Text style={[styles.detailTotal, { color: colors.ink }]}>
                 {formatCurrencyCents(activeOrder.totalCents)}
               </Text>
@@ -411,7 +428,13 @@ export default function ReceiptsScreen() {
 
             <View style={styles.actionBtnsRow}>
               <Pressable
-                onPress={() => setTicketModalOpen(true)}
+                onPress={() =>
+                  void requestDirectPrint({
+                    order: activeOrder,
+                    kind: 'RECEIPT',
+                    payment: payInfo ?? null,
+                  })
+                }
                 style={[
                   styles.actionBtn,
                   {
@@ -421,7 +444,7 @@ export default function ReceiptsScreen() {
                 ]}>
                 <Printer size={16} color={colors.primary} />
                 <Text style={[styles.actionBtnText, { color: colors.primary }]}>
-                  Imprimir / Simular ticket
+                  Imprimir ticket
                 </Text>
               </Pressable>
 
@@ -658,6 +681,7 @@ export default function ReceiptsScreen() {
         </ScrollView>
 
         <ThermalTicketModal
+          key={activeOrder.id}
           visible={ticketModalOpen}
           order={activeOrder}
           store={storeProfile}
@@ -668,6 +692,7 @@ export default function ReceiptsScreen() {
           onChangePaperWidth={(w) => updatePosLayoutPrefs({ thermalPaperWidth: w })}
           onClose={() => setTicketModalOpen(false)}
         />
+        {reprintDialog}
       </View>
     );
   };
@@ -949,7 +974,17 @@ const styles = StyleSheet.create({
   },
   detailHero: {
     alignItems: 'center',
-    gap: 3,
+    gap: 4,
+  },
+  detailStoreLogo: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  detailStoreName: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   detailTotal: {
     fontSize: 30,

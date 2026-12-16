@@ -75,6 +75,14 @@ import {
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
 import {
+  buildPrintContentFingerprint,
+  buildPrintJobKey,
+  evaluatePrintGuard,
+  recordCompletedPrint,
+  type PrintGuardDecision,
+  type PrintRecord,
+} from '@/domain/printing/printGuard';
+import {
   buildKitchenPrintJobs,
   buildTestTicketLines,
   validatePrinterInput,
@@ -214,6 +222,8 @@ interface PosStoreState {
   lockedDeviceMode: DeviceMode | null;
   printers: PrinterConfig[];
   autoPrintKitchenOnSend: boolean;
+  printingJobKeys: Record<string, boolean>;
+  printHistoryByKey: Record<string, PrintRecord>;
   shifts: ShiftRecord[];
   refunds: RefundRecord[];
   paymentInfoByOrderId: Record<string, ThermalTicketPaymentInfo>;
@@ -241,13 +251,29 @@ interface PosStoreState {
   deletePrinter: (id: string) => void;
   discoverLanPrinters: (port?: number) => Promise<LanDiscoverResult>;
   testPrinter: (printerId: string) => Promise<{ ok: boolean; error?: string }>;
+  checkOrderPrintStatus: (
+    order: PersistedOrderRecord,
+    kind: ThermalTicketKind
+  ) => PrintGuardDecision;
+  recordManualPrint: (
+    order: PersistedOrderRecord,
+    kind: ThermalTicketKind,
+    printerName?: string | null
+  ) => void;
   printOrderTicketLan: (params: {
     order: PersistedOrderRecord;
     kind: ThermalTicketKind;
     payment?: ThermalTicketPaymentInfo | null;
     printerId?: string;
     openCashDrawer?: boolean;
-  }) => Promise<{ ok: boolean; printerName?: string; error?: string }>;
+    forceReprint?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    printerName?: string;
+    error?: string;
+    blockedReason?: 'IN_FLIGHT' | 'ALREADY_PRINTED';
+    previousRecord?: PrintRecord;
+  }>;
   addStaffMember: (input: {
     name: string;
     role: StaffRole;
@@ -865,6 +891,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     lockedDeviceMode: null,
     printers: [],
     autoPrintKitchenOnSend: false,
+    printingJobKeys: {},
+    printHistoryByKey: {},
     shifts: [],
     refunds: [],
     paymentInfoByOrderId: {},
@@ -1329,14 +1357,73 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       });
     },
 
+    checkOrderPrintStatus: (order, kind) => {
+      const { printingJobKeys, printHistoryByKey } = get();
+      const key = buildPrintJobKey(order.id, kind);
+      const fingerprint = buildPrintContentFingerprint(order, kind);
+      return evaluatePrintGuard({
+        key,
+        fingerprint,
+        inFlightKeys: printingJobKeys,
+        history: printHistoryByKey,
+      });
+    },
+
+    recordManualPrint: (order, kind, printerName = null) => {
+      const key = buildPrintJobKey(order.id, kind);
+      const fingerprint = buildPrintContentFingerprint(order, kind);
+      const nowIso = new Date().toISOString();
+      set((prev) => ({
+        printHistoryByKey: recordCompletedPrint(prev.printHistoryByKey, {
+          key,
+          fingerprint,
+          nowIso,
+          printerName,
+        }),
+      }));
+    },
+
     printOrderTicketLan: async ({
       order,
       kind,
       payment = null,
       printerId,
       openCashDrawer,
+      forceReprint = false,
     }) => {
-      const { printers, catalog, storeProfile, lanConfig } = get();
+      const {
+        printers,
+        catalog,
+        storeProfile,
+        lanConfig,
+        printingJobKeys,
+        printHistoryByKey,
+      } = get();
+      const key = buildPrintJobKey(order.id, kind);
+      const fingerprint = buildPrintContentFingerprint(order, kind);
+      const guard = evaluatePrintGuard({
+        key,
+        fingerprint,
+        inFlightKeys: printingJobKeys,
+        history: printHistoryByKey,
+      });
+
+      if (guard.status === 'IN_FLIGHT') {
+        return {
+          ok: false,
+          blockedReason: 'IN_FLIGHT',
+          error: guard.message,
+        };
+      }
+      if (guard.status === 'ALREADY_PRINTED' && !forceReprint) {
+        return {
+          ok: false,
+          blockedReason: 'ALREADY_PRINTED',
+          previousRecord: guard.previousRecord,
+          error: guard.message,
+        };
+      }
+
       const enabledLan = printers.filter(
         (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
       );
@@ -1355,29 +1442,52 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
-      const diningOptionName = catalog?.diningOptions.find(
-        (d) => d.id === order.diningOptionId
-      )?.name;
-      const lines = buildThermalTicketLines({
-        kind,
-        paperWidth: target.paperWidthMm,
-        order,
-        store: storeProfile,
-        diningOptionName,
-        payment,
-      });
-      const payload = buildEscPosPayload(lines, {
-        openCashDrawer:
-          openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
-      });
-      const payloadBase64 = encodeEscPosPayloadBase64(payload);
-      const res = await printViaLanHub({
-        hubWsUrl: lanConfig.hubUrl,
-        host: target.address,
-        port: target.port,
-        payloadBase64,
-      });
-      return { ...res, printerName: target.name };
+      set((prev) => ({
+        printingJobKeys: { ...prev.printingJobKeys, [key]: true },
+      }));
+
+      try {
+        const diningOptionName = catalog?.diningOptions.find(
+          (d) => d.id === order.diningOptionId
+        )?.name;
+        const lines = buildThermalTicketLines({
+          kind,
+          paperWidth: target.paperWidthMm,
+          order,
+          store: storeProfile,
+          diningOptionName,
+          payment,
+        });
+        const payload = buildEscPosPayload(lines, {
+          openCashDrawer:
+            openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
+        });
+        const payloadBase64 = encodeEscPosPayloadBase64(payload);
+        const res = await printViaLanHub({
+          hubWsUrl: lanConfig.hubUrl,
+          host: target.address,
+          port: target.port,
+          payloadBase64,
+        });
+        if (res.ok) {
+          const nowIso = new Date().toISOString();
+          set((prev) => ({
+            printHistoryByKey: recordCompletedPrint(prev.printHistoryByKey, {
+              key,
+              fingerprint,
+              nowIso,
+              printerName: target.name,
+            }),
+          }));
+        }
+        return { ...res, printerName: target.name };
+      } finally {
+        set((prev) => {
+          const next = { ...prev.printingJobKeys };
+          delete next[key];
+          return { printingJobKeys: next };
+        });
+      }
     },
 
     addStaffMember: ({ name, role, pin }) => {

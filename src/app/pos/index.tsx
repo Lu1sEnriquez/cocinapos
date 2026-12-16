@@ -71,6 +71,7 @@ import {
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
 import { SlotPickerModal } from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -186,6 +187,10 @@ export default function PosScreen() {
   const [headerTicketMenuVisible, setHeaderTicketMenuVisible] = useState(false);
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
+  const { requestDirectPrint, reprintDialog } = useDirectOrderPrint({
+    onToast: setSnackMsg,
+    onOpenPreview: setThermalPreview,
+  });
   const [ticketBadgeScale] = useState(() => new Animated.Value(1));
   const [flyX] = useState(() => new Animated.Value(0));
   const [flyY] = useState(() => new Animated.Value(0));
@@ -1344,14 +1349,14 @@ export default function PosScreen() {
         onPress={() => {
           closeMenu();
           if (activeOrder) {
-            setThermalPreview({
+            void requestDirectPrint({
               order: activeOrder,
               kind: 'PREBILL',
               payment: null,
             });
           }
         }}
-        title="Pre-cuenta / Imprimir"
+        title="Imprimir pre-cuenta"
       />
       <Menu.Item
         leadingIcon={({ color }) => <RefreshCw size={17} color={color} />}
@@ -2364,7 +2369,7 @@ export default function PosScreen() {
         onClose={() => setCheckoutOrder(null)}
         onOpenTicketPreview={(paidOrder, paymentInfo) => {
           setCheckoutOrder(null);
-          setThermalPreview({
+          void requestDirectPrint({
             order: paidOrder,
             kind: 'RECEIPT',
             payment: paymentInfo,
@@ -2374,6 +2379,11 @@ export default function PosScreen() {
       />
 
       <ThermalTicketModal
+        key={
+          thermalPreview
+            ? `${thermalPreview.order.id}-${thermalPreview.kind}`
+            : 'closed'
+        }
         visible={Boolean(thermalPreview)}
         order={thermalPreview?.order ?? null}
         store={storeProfile}
@@ -2390,6 +2400,8 @@ export default function PosScreen() {
         onChangePaperWidth={(w) => updatePosLayoutPrefs({ thermalPaperWidth: w })}
         onClose={() => setThermalPreview(null)}
       />
+
+      {reprintDialog}
 
       <OpenOrdersModal
         visible={openOrdersOpen}

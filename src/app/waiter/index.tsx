@@ -59,6 +59,7 @@ import { OpenOrdersModal } from '@/features/pos/OpenOrdersModal';
 import { ProductTile } from '@/features/pos/ProductTile';
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
@@ -255,6 +256,10 @@ export default function WaiterScreen() {
     kind: ThermalTicketKind;
     payment: ThermalTicketPaymentInfo | null;
   } | null>(null);
+  const { hasLanPrinter, requestDirectPrint, reprintDialog } = useDirectOrderPrint({
+    onToast: setToast,
+    onOpenPreview: setThermalPreview,
+  });
 
   const prevReadyCountRef = useRef<number | null>(null);
 
@@ -1573,13 +1578,13 @@ export default function WaiterScreen() {
                   <Menu.Item
                     onPress={() => {
                       setComandaMenuOpen(false);
-                      setThermalPreview({
+                      void requestDirectPrint({
                         order: activeOrder,
                         kind: 'PREBILL',
                         payment: null,
                       });
                     }}
-                    title="Pre-cuenta / Imprimir"
+                    title="Imprimir pre-cuenta"
                   />
                   <Divider />
                   <Menu.Item
@@ -2176,7 +2181,11 @@ export default function WaiterScreen() {
         }}
         onOpenTicketPreview={(paidOrder, paymentInfo) => {
           setCheckoutOrder(null);
-          setThermalPreview({
+          if (hasLanPrinter && paidOrder.status === 'PAID') {
+            setHasActiveSelection(false);
+            setView('MAP');
+          }
+          void requestDirectPrint({
             order: paidOrder,
             kind: 'RECEIPT',
             payment: paymentInfo,
@@ -2216,6 +2225,8 @@ export default function WaiterScreen() {
           }
         }}
       />
+
+      {reprintDialog}
 
       <PinPadModal
         visible={Boolean(pinPrompt)}

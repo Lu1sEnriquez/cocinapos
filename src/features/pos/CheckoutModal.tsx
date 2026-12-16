@@ -487,7 +487,7 @@ function CheckoutModalContent({
                 ]}>
                 <Printer size={17} color={colors.primary} />
                 <Text style={[styles.printSecondaryText, { color: colors.primary }]}>
-                  Ver / Imprimir ticket
+                  Imprimir ticket
                 </Text>
               </Pressable>
             ) : null}
