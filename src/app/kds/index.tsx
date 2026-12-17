@@ -266,16 +266,6 @@ export default function KdsScreen() {
           {!isCompactHeader ? (
             <>
               <Pressable
-                onPress={() =>
-                  setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP')
-                }
-                style={styles.topActionBtn}>
-                <Text style={styles.topActionText}>
-                  {kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'}
-                </Text>
-              </Pressable>
-
-              <Pressable
                 onPress={() => setRecallOpen(true)}
                 style={styles.topActionBtn}>
                 <RotateCcw size={15} color="#FFFFFF" />
@@ -310,54 +300,56 @@ export default function KdsScreen() {
             ) : null}
           </View>
 
-          {isCompactHeader ? (
-            <Menu
-              visible={kdsMenuOpen}
-              onDismiss={() => setKdsMenuOpen(false)}
-              anchor={
-                <Pressable
-                  onPress={() => setKdsMenuOpen(true)}
-                  style={styles.topIconBtn}
-                  hitSlop={8}>
-                  <MoreVertical size={18} color="#FFFFFF" />
-                </Pressable>
-              }>
-              <Menu.Item
-                onPress={() => {
-                  setKdsMenuOpen(false);
-                  setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP');
-                }}
-                title={`Modo: ${kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'} (cambiar)`}
-              />
-              <Menu.Item
-                onPress={() => {
-                  setKdsMenuOpen(false);
-                  setRecallOpen(true);
-                }}
-                title="Recuperar comandas"
-              />
-              <Menu.Item
-                onPress={() => {
-                  setKdsMenuOpen(false);
-                  setModal86Open(true);
-                }}
-                title="Agotados (86)"
-              />
-              <Divider />
-              <Menu.Item
-                onPress={() => {
-                  setKdsMenuOpen(false);
-                  if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                    setExitPinOpen(true);
-                    return;
-                  }
-                  setLockedDeviceMode(null);
-                  router.replace('/');
-                }}
-                title="Cambiar estación"
-              />
-            </Menu>
-          ) : null}
+          <Menu
+            visible={kdsMenuOpen}
+            onDismiss={() => setKdsMenuOpen(false)}
+            anchor={
+              <Pressable
+                onPress={() => setKdsMenuOpen(true)}
+                style={styles.topIconBtn}
+                hitSlop={8}>
+                <MoreVertical size={18} color="#FFFFFF" />
+              </Pressable>
+            }>
+            <Menu.Item
+              onPress={() => {
+                setKdsMenuOpen(false);
+                setKdsMode(kdsMode === 'ONE_TAP' ? 'TWO_STEP' : 'ONE_TAP');
+              }}
+              title={`Modo tachado: ${kdsMode === 'ONE_TAP' ? '1 toque' : '2 pasos'}`}
+            />
+            {isCompactHeader ? (
+              <>
+                <Menu.Item
+                  onPress={() => {
+                    setKdsMenuOpen(false);
+                    setRecallOpen(true);
+                  }}
+                  title="Recuperar comandas"
+                />
+                <Menu.Item
+                  onPress={() => {
+                    setKdsMenuOpen(false);
+                    setModal86Open(true);
+                  }}
+                  title="Agotados (86)"
+                />
+              </>
+            ) : null}
+            <Divider />
+            <Menu.Item
+              onPress={() => {
+                setKdsMenuOpen(false);
+                if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                  setExitPinOpen(true);
+                  return;
+                }
+                setLockedDeviceMode(null);
+                router.replace('/');
+              }}
+              title="Cambiar estación"
+            />
+          </Menu>
         </View>
       </View>
 
@@ -463,11 +455,13 @@ export default function KdsScreen() {
                   return a - b;
                 });
                 const isMultiSeatOrder =
-                  orderAllSeats.size > 1 ||
-                  Array.from(orderAllSeats).some((s) => s !== 1);
+                  posLayoutPrefs.enableSeatSelection &&
+                  (orderAllSeats.size > 1 ||
+                    Array.from(orderAllSeats).some((s) => s !== 1));
                 const shouldGroupByPlate =
-                  stationSeats.length > 1 ||
-                  (isMultiSeatOrder && stationItems.length > 1);
+                  posLayoutPrefs.enableSeatSelection &&
+                  (stationSeats.length > 1 ||
+                    (isMultiSeatOrder && stationItems.length > 1));
 
                 const actionableItems = stationItems.filter(
                   (i) => i.prepStatus !== 'VOIDED' && i.prepStatus !== 'HOLD'
@@ -578,11 +572,7 @@ export default function KdsScreen() {
                             style={({ pressed }) => [
                               styles.kdsItemRow,
                               { borderBottomColor: colors.border },
-                              isReady && {
-                                backgroundColor: colors.successSoft,
-                                borderRadius: 10,
-                                paddingHorizontal: 8,
-                              },
+                              isReady && styles.kdsItemRowReady,
                               isVoided && {
                                 backgroundColor: colors.dangerSoft,
                                 padding: 8,
@@ -650,73 +640,66 @@ export default function KdsScreen() {
                             </View>
 
                             <View style={styles.kdsItemInfo}>
-                              <View style={styles.kdsTagsRow}>
-                                {parentCombo ? (
-                                  <Text
-                                    style={[
-                                      styles.comboContextTag,
-                                      { color: colors.primary },
-                                    ]}>
-                                    [{parentCombo.productNameSnapshot}]
-                                  </Text>
-                                ) : null}
-                                {isMultiSeatOrder && !shouldGroupByPlate ? (
-                                  <Text
-                                    style={[
-                                      styles.kdsSeatPill,
-                                      {
-                                        backgroundColor: colors.primarySoft,
-                                        color: colors.primary,
-                                      },
-                                    ]}>
-                                    {item.seatNumber === 0
-                                      ? 'Centro'
-                                      : `Plato ${item.seatNumber}`}
-                                  </Text>
-                                ) : null}
-                                {item.courseNumber > 1 ? (
-                                  <Text
-                                    style={[
-                                      styles.kdsSeatPill,
-                                      {
-                                        backgroundColor:
-                                          item.prepStatus === 'HOLD'
-                                            ? colors.warningSoft
-                                            : colors.surfaceMuted,
-                                        color:
-                                          item.prepStatus === 'HOLD'
-                                            ? colors.warning
-                                            : colors.inkSecondary,
-                                      },
-                                    ]}>
-                                    Tiempo {item.courseNumber}
-                                  </Text>
-                                ) : null}
-                                {isTwoStepCooking ? (
-                                  <Text
-                                    style={[
-                                      styles.kdsSeatPill,
-                                      {
-                                        backgroundColor: colors.primarySoft,
-                                        color: colors.primary,
-                                      },
-                                    ]}>
-                                    Preparando
-                                  </Text>
-                                ) : null}
-                                {isHold ? (
-                                  <Text
-                                    style={[
-                                      styles.kdsSeatPill,
-                                      {
-                                        backgroundColor: colors.warningSoft,
-                                        color: colors.warning,
-                                      },
-                                    ]}>
-                                    En espera
-                                  </Text>
-                                ) : null}
-                              </View>
+                              {parentCombo ||
+                              (isMultiSeatOrder && !shouldGroupByPlate) ||
+                              (posLayoutPrefs.enableCourses && item.courseNumber > 1) ||
+                              isHold ? (
+                                <View style={styles.kdsTagsRow}>
+                                  {parentCombo ? (
+                                    <Text
+                                      style={[
+                                        styles.comboContextTag,
+                                        { color: colors.primary },
+                                      ]}>
+                                      [{parentCombo.productNameSnapshot}]
+                                    </Text>
+                                  ) : null}
+                                  {isMultiSeatOrder && !shouldGroupByPlate ? (
+                                    <Text
+                                      style={[
+                                        styles.kdsSeatPill,
+                                        {
+                                          backgroundColor: colors.primarySoft,
+                                          color: colors.primary,
+                                        },
+                                      ]}>
+                                      {item.seatNumber === 0
+                                        ? 'Centro'
+                                        : `Plato ${item.seatNumber}`}
+                                    </Text>
+                                  ) : null}
+                                  {posLayoutPrefs.enableCourses && item.courseNumber > 1 ? (
+                                    <Text
+                                      style={[
+                                        styles.kdsSeatPill,
+                                        {
+                                          backgroundColor:
+                                            item.prepStatus === 'HOLD'
+                                              ? colors.warningSoft
+                                              : colors.surfaceMuted,
+                                          color:
+                                            item.prepStatus === 'HOLD'
+                                              ? colors.warning
+                                              : colors.inkSecondary,
+                                        },
+                                      ]}>
+                                      Tiempo {item.courseNumber}
+                                    </Text>
+                                  ) : null}
+                                  {isHold ? (
+                                    <Text
+                                      style={[
+                                        styles.kdsSeatPill,
+                                        {
+                                          backgroundColor: colors.warningSoft,
+                                          color: colors.warning,
+                                        },
+                                      ]}>
+                                      En espera
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              ) : null}
 
                               <Text
                                 style={[
@@ -821,13 +804,14 @@ export default function KdsScreen() {
                         playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
                         void completeKitchenTicket(order.id, selectedStationId);
                       }}
-                      style={[
+                      style={({ pressed }) => [
                         styles.completeTicketBtn,
-                        { backgroundColor: colors.ink },
+                        { backgroundColor: colors.success },
+                        pressed && { opacity: 0.86 },
                       ]}>
-                      <Check size={15} color="#FFFFFF" />
+                      <Check size={16} color="#FFFFFF" strokeWidth={2.8} />
                       <Text style={styles.completeTicketText}>
-                        Completar comanda (notificar listo)
+                        Listo (notificar)
                       </Text>
                     </Pressable>
                   </View>
@@ -1190,6 +1174,9 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 7,
     borderBottomWidth: 1,
+  },
+  kdsItemRowReady: {
+    opacity: 0.52,
   },
   kdsItemInfo: {
     flex: 1,

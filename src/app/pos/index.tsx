@@ -1299,32 +1299,23 @@ export default function PosScreen() {
   const renderTicketMenuItems = (closeMenu: () => void) => (
     <>
       <Menu.Item
-        disabled={draftItemsCount === 0}
-        leadingIcon={({ color }) => <Trash2 size={17} color={color} />}
-        onPress={() => {
-          closeMenu();
-          void clearDraftItems();
-          setSnackMsg('Borrador despejado');
-        }}
-        title="Despejar el ticket"
-      />
-      <Menu.Item
         leadingIcon={({ color }) => <Pencil size={17} color={color} />}
         onPress={() => {
           closeMenu();
           openCustomizeTicketModal();
         }}
-        title="Editar ticket"
+        title="Nombre / mesa / nota"
       />
-      <Menu.Item
-        disabled={!activeOrder}
-        leadingIcon={({ color }) => <ArrowLeftRight size={17} color={color} />}
-        onPress={() => {
-          closeMenu();
-          setMoveTableOpen(true);
-        }}
-        title="Mover o unir mesa"
-      />
+      {catalog.tables.length > 0 && activeOrder && !isUnsavedMostradorTicket ? (
+        <Menu.Item
+          leadingIcon={({ color }) => <ArrowLeftRight size={17} color={color} />}
+          onPress={() => {
+            closeMenu();
+            setMoveTableOpen(true);
+          }}
+          title="Mover o unir mesa"
+        />
+      ) : null}
       <Menu.Item
         leadingIcon={({ color }) => <Ticket size={17} color={color} />}
         onPress={() => {
@@ -1358,6 +1349,20 @@ export default function PosScreen() {
         }}
         title="Imprimir pre-cuenta"
       />
+      {posViewMode === 'GRID' && activePage ? (
+        <Menu.Item
+          leadingIcon={({ color }) => <Pencil size={17} color={color} />}
+          onPress={() => {
+            closeMenu();
+            setSelectedCategoryId('ALL');
+            setSearchQuery('');
+            setMovingFromSlot(null);
+            setIsEditingLayout((prev) => !prev);
+            if (!isWide) setMobilePane('MENU');
+          }}
+          title={isEditingLayout ? 'Terminar de acomodar' : 'Acomodar botones'}
+        />
+      ) : null}
       <Menu.Item
         leadingIcon={({ color }) => <RefreshCw size={17} color={color} />}
         onPress={() => {
@@ -1372,19 +1377,33 @@ export default function PosScreen() {
         }}
         title="Sincronizar"
       />
-      <Divider />
-      <Menu.Item
-        disabled={!activeOrder}
-        leadingIcon={() => <Trash2 size={17} color={colors.danger} />}
-        titleStyle={{ color: colors.danger }}
-        onPress={() => {
-          closeMenu();
-          if (activeOrder) {
-            setConfirmCancelTicketOpen(true);
-          }
-        }}
-        title="Eliminar ticket"
-      />
+      {activeOrder && (draftItemsCount > 0 || !isUnsavedMostradorTicket) ? (
+        <>
+          <Divider />
+          {isUnsavedMostradorTicket ? (
+            <Menu.Item
+              leadingIcon={() => <Trash2 size={17} color={colors.danger} />}
+              titleStyle={{ color: colors.danger }}
+              onPress={() => {
+                closeMenu();
+                void clearDraftItems();
+                setSnackMsg('Borrador despejado');
+              }}
+              title="Despejar borrador"
+            />
+          ) : (
+            <Menu.Item
+              leadingIcon={() => <Trash2 size={17} color={colors.danger} />}
+              titleStyle={{ color: colors.danger }}
+              onPress={() => {
+                closeMenu();
+                setConfirmCancelTicketOpen(true);
+              }}
+              title="Cancelar cuenta"
+            />
+          )}
+        </>
+      ) : null}
     </>
   );
 

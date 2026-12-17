@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus } from 'lucide-react-native';
+import { Check, Plus } from 'lucide-react-native';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { PosPageConfig } from '@/data/seed/taqueriaSeed';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -98,31 +98,16 @@ export function PosPageBar({
         </Pressable>
       </ScrollView>
 
-      {isCustomPage ? (
+      {isCustomPage && isEditingLayout ? (
         <Pressable
           onPress={onToggleEditLayout}
           style={({ pressed }) => [
             styles.editBtn,
-            isEditingLayout
-              ? { backgroundColor: colors.primary, borderColor: colors.primary }
-              : {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.border,
-                },
+            { backgroundColor: colors.primary, borderColor: colors.primary },
             pressed && { opacity: 0.8 },
           ]}>
-          {isEditingLayout ? (
-            <Check size={14} color="#FFFFFF" />
-          ) : (
-            <Pencil size={14} color={colors.primary} />
-          )}
-          <Text
-            style={[
-              styles.editBtnText,
-              { color: isEditingLayout ? '#FFFFFF' : colors.primary },
-            ]}>
-            {isEditingLayout ? 'Listo' : 'Acomodar'}
-          </Text>
+          <Check size={14} color="#FFFFFF" />
+          <Text style={[styles.editBtnText, { color: '#FFFFFF' }]}>Listo</Text>
         </Pressable>
       ) : null}
     </View>
