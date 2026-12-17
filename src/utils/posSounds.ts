@@ -1,8 +1,24 @@
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 
-export type PosSoundKind = 'TAP' | 'PAYMENT_SUCCESS' | 'KITCHEN_READY' | 'SENT';
+export type PosSoundKind =
+  | 'TAP'
+  | 'PAYMENT_SUCCESS'
+  | 'KITCHEN_READY'
+  | 'SENT'
+  | 'NEW_KDS_TICKET';
+
+const SOUND_SOURCES: Readonly<Record<PosSoundKind, number>> = {
+  TAP: require('../../assets/sounds/tap.wav'),
+  SENT: require('../../assets/sounds/sent.wav'),
+  KITCHEN_READY: require('../../assets/sounds/ready.wav'),
+  PAYMENT_SUCCESS: require('../../assets/sounds/payment.wav'),
+  NEW_KDS_TICKET: require('../../assets/sounds/kds_new.wav'),
+};
 
 let sharedAudioCtx: AudioContext | null = null;
+let audioModeConfigured = false;
+const nativePlayerCache = new Map<PosSoundKind, AudioPlayer>();
 
 function getWebAudioContext(): AudioContext | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
@@ -44,13 +60,49 @@ function playTone(
   osc.stop(now + durationSec + 0.01);
 }
 
+function playNativeSound(kind: PosSoundKind): void {
+  if (!audioModeConfigured) {
+    audioModeConfigured = true;
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'mixWithOthers',
+    }).catch(() => {});
+  }
+
+  let player = nativePlayerCache.get(kind);
+  if (!player) {
+    player = createAudioPlayer(SOUND_SOURCES[kind]);
+    player.volume = kind === 'TAP' ? 0.5 : 0.9;
+    nativePlayerCache.set(kind, player);
+  }
+
+  void player
+    .seekTo(0)
+    .then(() => {
+      player.play();
+    })
+    .catch(() => {
+      try {
+        player.play();
+      } catch {
+        // Ignore audio playback errors
+      }
+    });
+}
+
 /**
- * Plays subtle, non-intrusive POS feedback sounds when enabled.
- * Uses Web Audio API on web (zero audio asset downloads) and safely no-ops elsewhere.
+ * Plays subtle POS & KDS feedback sounds when enabled:
+ * - On Web: synthesizes tones via Web Audio API.
+ * - On Android / iOS (Expo Go & native APK/IPA): plays bundled WAV assets via `expo-audio`.
  */
 export function playPosSound(kind: PosSoundKind, enabled: boolean): void {
   if (!enabled) return;
   try {
+    if (Platform.OS !== 'web') {
+      playNativeSound(kind);
+      return;
+    }
+
     const ctx = getWebAudioContext();
     if (!ctx) return;
 
@@ -63,9 +115,14 @@ export function playPosSound(kind: PosSoundKind, enabled: boolean): void {
       playTone(ctx, 659.25, 0.07, 0.1, 0.07, 'sine');
       return;
     }
+    if (kind === 'NEW_KDS_TICKET') {
+      playTone(ctx, 880, 0, 0.12, 0.09, 'sine');
+      playTone(ctx, 1174.66, 0.1, 0.18, 0.09, 'sine');
+      return;
+    }
     if (kind === 'PAYMENT_SUCCESS') {
-      playTone(ctx, 587.33, 0, 0.09, 0.08, 'sine'); // D5
-      playTone(ctx, 880, 0.085, 0.18, 0.09, 'sine'); // A5
+      playTone(ctx, 587.33, 0, 0.09, 0.08, 'sine');
+      playTone(ctx, 880, 0.085, 0.18, 0.09, 'sine');
       return;
     }
     if (kind === 'KITCHEN_READY') {
@@ -73,6 +130,6 @@ export function playPosSound(kind: PosSoundKind, enabled: boolean): void {
       playTone(ctx, 1046.5, 0.12, 0.18, 0.08, 'sine');
     }
   } catch {
-    // Audio feedback is strictly best-effort and must never interrupt checkout
+    // Audio feedback is strictly best-effort and must never interrupt checkout or kitchen flow
   }
 }

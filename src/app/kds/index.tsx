@@ -12,7 +12,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -91,6 +91,7 @@ export default function KdsScreen() {
   const [recallOpen, setRecallOpen] = useState(false);
   const [exitPinOpen, setExitPinOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const prevActiveRoundsRef = useRef<Set<string> | null>(null);
   const showAllDay = allDayPref ?? isWideKds;
 
   useEffect(() => {
@@ -149,6 +150,28 @@ export default function KdsScreen() {
       .filter((entry) => entry.hasActiveWork)
       .sort((a, b) => a.activeBatchSentAt.localeCompare(b.activeBatchSentAt));
   }, [orders, selectedStationId]);
+
+  useEffect(() => {
+    if (!isReady || !catalog) return;
+    const currentKeys = new Set(
+      activeTickets.map((t) => `${t.order.id}:${t.order.batches.length}`)
+    );
+    if (prevActiveRoundsRef.current === null) {
+      prevActiveRoundsRef.current = currentKeys;
+      return;
+    }
+    let hasNewRound = false;
+    for (const key of currentKeys) {
+      if (!prevActiveRoundsRef.current.has(key)) {
+        hasNewRound = true;
+        break;
+      }
+    }
+    prevActiveRoundsRef.current = currentKeys;
+    if (hasNewRound) {
+      playPosSound('NEW_KDS_TICKET', posLayoutPrefs.enableSounds);
+    }
+  }, [isReady, catalog, activeTickets, posLayoutPrefs.enableSounds]);
 
   if (!isReady || !catalog) {
     return (

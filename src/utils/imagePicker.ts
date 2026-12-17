@@ -1,11 +1,36 @@
 import * as ImagePicker from 'expo-image-picker';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 
-/**
- * Opens the native photo library (iOS/Android) or browser file picker (Web)
- * and returns a ready-to-render data URI (base64) or local URI.
- */
-export async function pickImageAsDataUri(aspect: [number, number] = [1, 1]): Promise<string | null> {
+async function launchSelectedImageSource(
+  source: 'CAMERA' | 'LIBRARY',
+  aspect: [number, number]
+): Promise<string | null> {
+  if (source === 'CAMERA') {
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      throw new Error('Se necesita permiso para usar la cámara y tomar la foto.');
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect,
+      quality: 0.65,
+      base64: true,
+    });
+    if (result.canceled || !result.assets || result.assets.length === 0) {
+      return null;
+    }
+    const asset = result.assets[0];
+    if (asset.base64) {
+      const mime =
+        asset.mimeType && asset.mimeType.startsWith('image/')
+          ? asset.mimeType
+          : 'image/jpeg';
+      return `data:${mime};base64,${asset.base64}`;
+    }
+    return asset.uri ?? null;
+  }
+
   if (Platform.OS !== 'web') {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
@@ -27,10 +52,46 @@ export async function pickImageAsDataUri(aspect: [number, number] = [1, 1]): Pro
 
   const asset = result.assets[0];
   if (asset.base64) {
-    const mime = asset.mimeType && asset.mimeType.startsWith('image/')
-      ? asset.mimeType
-      : 'image/jpeg';
+    const mime =
+      asset.mimeType && asset.mimeType.startsWith('image/')
+        ? asset.mimeType
+        : 'image/jpeg';
     return `data:${mime};base64,${asset.base64}`;
   }
   return asset.uri ?? null;
+}
+
+/**
+ * Lets staff take a photo with the device camera or pick one from the gallery (iOS/Android),
+ * or opens the browser file picker on Web, returning a ready-to-render data URI.
+ */
+export async function pickImageAsDataUri(
+  aspect: [number, number] = [1, 1]
+): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    return launchSelectedImageSource('LIBRARY', aspect);
+  }
+
+  const choice = await new Promise<'CAMERA' | 'LIBRARY' | null>((resolve) => {
+    let settled = false;
+    const finish = (val: 'CAMERA' | 'LIBRARY' | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    Alert.alert(
+      'Foto del artículo o negocio',
+      '¿Cómo deseas agregar la imagen?',
+      [
+        { text: 'Tomar foto', onPress: () => finish('CAMERA') },
+        { text: 'Elegir de galería', onPress: () => finish('LIBRARY') },
+        { text: 'Cancelar', style: 'cancel', onPress: () => finish(null) },
+      ],
+      { cancelable: true, onDismiss: () => finish(null) }
+    );
+  });
+
+  if (!choice) return null;
+  return launchSelectedImageSource(choice, aspect);
 }
