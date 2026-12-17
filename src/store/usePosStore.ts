@@ -1,7 +1,18 @@
+import * as Network from 'expo-network';
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { getPosRepository } from '@/data';
 import {
+  getNativeHostStatus,
+  isNativeLanModuleAvailable,
+  startNativeHostServer,
+  stopNativeHostServer,
+  type NativeBluetoothListResult,
+} from '@/data/native/cocinaLanNative';
+import {
   discoverLanPrintersViaHub,
+  listPairedBluetoothPrinters,
+  printViaBluetoothOrHost,
   printViaLanHub,
   type LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
@@ -29,6 +40,11 @@ import {
   type LanSyncEnvelope,
   type SharedCatalogOverlay,
 } from '@/domain/sync/lanSync';
+import {
+  upsertConnectedDevice,
+  type ConnectedLanDevice,
+  type LanNetworkRole,
+} from '@/domain/sync/localHost';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   PosPageConfig,
@@ -215,6 +231,13 @@ interface PosStoreState {
   lanConfig: LanDeviceConfig;
   lanConnectionState: LanSyncConnectionState;
   lanLastError: string | null;
+  nativeHostSupported: boolean;
+  nativeHostRunning: boolean;
+  nativeHostIp: string | null;
+  nativeHostClientsCount: number;
+  nativeHostError: string | null;
+  connectedDevices: ConnectedLanDevice[];
+  kdsStationAssignments: Record<string, string[]>;
   customers: SeedCustomer[];
   staffMembers: StaffMember[];
   activeStaffId: string | null;
@@ -244,12 +267,19 @@ interface PosStoreState {
   setLockedDeviceMode: (mode: DeviceMode | null) => void;
   updatePinSecurity: (patch: Partial<PinSecuritySettings>) => void;
   updateLanConfig: (patch: Partial<LanDeviceConfig>) => void;
+  setNetworkRole: (
+    role: LanNetworkRole,
+    options?: { hubUrl?: string; port?: number }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  refreshLocalDeviceIp: () => Promise<string | null>;
+  setKdsStationAssignment: (deviceCode: string, stationIds: string[]) => void;
   reconnectLanHub: () => void;
   setAutoPrintKitchenOnSend: (enabled: boolean) => void;
   addPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   updatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
   deletePrinter: (id: string) => void;
   discoverLanPrinters: (port?: number) => Promise<LanDiscoverResult>;
+  listBluetoothPrinters: () => Promise<NativeBluetoothListResult>;
   testPrinter: (printerId: string) => Promise<{ ok: boolean; error?: string }>;
   checkOrderPrintStatus: (
     order: PersistedOrderRecord,
@@ -508,6 +538,7 @@ interface StoredUiPrefs {
   pinSecurity?: Partial<PinSecuritySettings>;
   printers?: PrinterConfig[];
   autoPrintKitchenOnSend?: boolean;
+  kdsStationAssignments?: Record<string, string[]>;
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
@@ -680,6 +711,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       pinSecurity: state.pinSecurity,
       printers: state.printers,
       autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
+      kdsStationAssignments: state.kdsStationAssignments,
     };
   }
 
@@ -694,6 +726,23 @@ export const usePosStore = create<PosStoreState>((set, get) => {
   }
 
   function applyRemoteSyncEnvelope(envelope: LanSyncEnvelope): void {
+    if (
+      envelope.senderId &&
+      envelope.senderId !== 'hub' &&
+      envelope.senderId !== 'mobile-host' &&
+      (envelope.deviceCode || envelope.deviceName)
+    ) {
+      const nextDevices = upsertConnectedDevice(get().connectedDevices, {
+        senderId: envelope.senderId,
+        deviceCode: envelope.deviceCode ?? 'T1',
+        deviceName: envelope.deviceName ?? 'Terminal POS',
+        role: envelope.deviceRole ?? 'POS',
+        stationIds: envelope.stationIds ?? [],
+        lastSeenAt: envelope.sentAt || new Date().toISOString(),
+      });
+      set({ connectedDevices: nextDevices });
+    }
+
     const incomingOrders: PersistedOrderRecord[] = [
       ...(envelope.orders ?? []),
       ...(envelope.order ? [envelope.order] : []),
@@ -749,6 +798,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           printers: overlay.printers ?? get().printers,
           autoPrintKitchenOnSend:
             overlay.autoPrintKitchenOnSend ?? get().autoPrintKitchenOnSend,
+          kdsStationAssignments:
+            overlay.kdsStationAssignments ?? get().kdsStationAssignments,
           catalogUpdatedAt: overlay.updatedAt,
           lastSyncedAt: new Date().toISOString(),
         });
@@ -792,12 +843,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       batchId,
     });
     for (const job of jobs) {
-      void printViaLanHub({
-        hubWsUrl: lanConfig.hubUrl,
-        host: job.printer.address,
-        port: job.printer.port,
-        payloadBase64: job.payloadBase64,
-      });
+      if (job.printer.connectionType === 'BLUETOOTH') {
+        void printViaBluetoothOrHost({
+          address: job.printer.address,
+          payloadBase64: job.payloadBase64,
+          hubWsUrl: lanConfig.hubUrl,
+          lanEnabled: lanConfig.enabled,
+        });
+      } else {
+        void printViaLanHub({
+          hubWsUrl: lanConfig.hubUrl,
+          host: job.printer.address,
+          port: job.printer.port,
+          payloadBase64: job.payloadBase64,
+        });
+      }
     }
   }
 
@@ -815,6 +875,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       pinSecurity,
       printers,
       autoPrintKitchenOnSend,
+      kdsStationAssignments,
       catalogUpdatedAt,
       shifts,
       refunds,
@@ -835,6 +896,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       pinSecurity,
       printers,
       autoPrintKitchenOnSend,
+      kdsStationAssignments,
       shifts,
       refunds,
       paymentInfoByOrderId,
@@ -884,6 +946,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     lanConfig: buildDefaultLanConfig(),
     lanConnectionState: 'OFF',
     lanLastError: null,
+    nativeHostSupported: isNativeLanModuleAvailable(),
+    nativeHostRunning: false,
+    nativeHostIp: null,
+    nativeHostClientsCount: 0,
+    nativeHostError: null,
+    connectedDevices: [],
+    kdsStationAssignments: {},
     customers: [],
     staffMembers: buildDefaultStaffMembers(),
     activeStaffId: null,
@@ -1163,21 +1232,55 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           activePageId: pages[0]?.id ?? 'ALL',
           lastSyncedAt: new Date().toISOString(),
           catalogUpdatedAt: prefs.catalogUpdatedAt ?? null,
+          kdsStationAssignments: prefs.kdsStationAssignments ?? {},
           lanConfig,
+          nativeHostSupported: isNativeLanModuleAvailable(),
           isReady: true,
           isLoading: false,
         });
 
+        let effectiveLanConfig = lanConfig;
+        if (lanConfig.networkRole === 'HOST' && isNativeLanModuleAvailable()) {
+          const hostRes = await startNativeHostServer(lanConfig.hostPort ?? 8787);
+          if (hostRes.running) {
+            effectiveLanConfig = {
+              ...lanConfig,
+              enabled: true,
+              hubUrl: `ws://127.0.0.1:${hostRes.port}`,
+            };
+            set({
+              lanConfig: effectiveLanConfig,
+              nativeHostRunning: true,
+              nativeHostIp: hostRes.ipAddress,
+              nativeHostClientsCount: hostRes.clientsCount,
+              nativeHostError: null,
+            });
+          } else {
+            set({
+              nativeHostRunning: false,
+              nativeHostIp: hostRes.ipAddress || null,
+              nativeHostError: hostRes.error ?? null,
+            });
+          }
+        }
+
         lanSyncClient.configure({
-          config: lanConfig,
+          config: effectiveLanConfig,
           onEnvelope: applyRemoteSyncEnvelope,
           onStatus: (lanConnectionState, lanLastError) =>
             set({ lanConnectionState, lanLastError }),
           snapshotProvider: {
             getOrders: () => get().orders,
             getCatalogOverlay: () => buildCatalogOverlaySnapshot(get()),
+            getDeviceRole: () => get().lockedDeviceMode ?? 'POS',
+            getAssignedStations: () => {
+              const code = sanitizeDeviceCode(get().lanConfig.deviceCode);
+              return get().kdsStationAssignments[code] ?? [];
+            },
           },
         });
+
+        void get().refreshLocalDeviceIp();
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Error al iniciar la base de datos.';
@@ -1249,6 +1352,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     setLockedDeviceMode: (lockedDeviceMode) => {
       set({ lockedDeviceMode });
       persistUiPrefs();
+      lanSyncClient.announcePresence();
     },
 
     updatePinSecurity: (patch) => {
@@ -1274,10 +1378,156 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           patch.deviceName !== undefined
             ? patch.deviceName.trim() || prev.deviceName
             : prev.deviceName,
+        networkRole: patch.networkRole ?? prev.networkRole ?? (prev.enabled ? 'CLIENT' : 'STANDALONE'),
+        hostPort: patch.hostPort ?? prev.hostPort ?? 8787,
       };
       set({ lanConfig: next });
       persistLanConfig(next);
       lanSyncClient.updateConfig(next);
+    },
+
+    refreshLocalDeviceIp: async () => {
+      try {
+        if (isNativeLanModuleAvailable()) {
+          const status = await getNativeHostStatus();
+          const detected =
+            status.ipAddress && status.ipAddress !== '127.0.0.1'
+              ? status.ipAddress
+              : null;
+          set({
+            nativeHostRunning: status.running,
+            nativeHostClientsCount: status.clientsCount,
+            nativeHostIp: detected ?? get().nativeHostIp,
+          });
+          if (detected) return detected;
+        }
+        if (Platform.OS !== 'web') {
+          const ip = await Network.getIpAddressAsync();
+          if (ip && ip !== '0.0.0.0' && ip !== '127.0.0.1') {
+            set({ nativeHostIp: ip });
+            return ip;
+          }
+        }
+      } catch {
+        // Best-effort local IP discovery
+      }
+      return get().nativeHostIp;
+    },
+
+    setNetworkRole: async (role, options) => {
+      const prev = get().lanConfig;
+      const port = options?.port ?? prev.hostPort ?? 8787;
+
+      if (role === 'STANDALONE') {
+        await stopNativeHostServer();
+        const next: LanDeviceConfig = {
+          ...prev,
+          enabled: false,
+          networkRole: 'STANDALONE',
+          hostPort: port,
+        };
+        set({
+          lanConfig: next,
+          nativeHostRunning: false,
+          nativeHostClientsCount: 0,
+          nativeHostError: null,
+        });
+        persistLanConfig(next);
+        lanSyncClient.updateConfig(next);
+        return { ok: true };
+      }
+
+      if (role === 'HOST') {
+        const ip = await get().refreshLocalDeviceIp();
+        if (isNativeLanModuleAvailable()) {
+          const res = await startNativeHostServer(port);
+          if (!res.running) {
+            const errMsg =
+              res.error ?? 'No se pudo iniciar el servidor Anfitrión en este dispositivo.';
+            set({
+              nativeHostRunning: false,
+              nativeHostError: errMsg,
+              nativeHostIp: res.ipAddress || ip,
+            });
+            return { ok: false, error: errMsg };
+          }
+          const next: LanDeviceConfig = {
+            ...prev,
+            enabled: true,
+            networkRole: 'HOST',
+            hostPort: res.port,
+            hubUrl: `ws://127.0.0.1:${res.port}`,
+          };
+          set({
+            lanConfig: next,
+            nativeHostRunning: true,
+            nativeHostIp: res.ipAddress || ip,
+            nativeHostClientsCount: res.clientsCount,
+            nativeHostError: null,
+          });
+          persistLanConfig(next);
+          lanSyncClient.updateConfig(next);
+          return { ok: true };
+        }
+
+        // Running inside Expo Go or Web: keep role=HOST for QR sharing via external Hub URL
+        const externalUrl = options?.hubUrl
+          ? normalizeHubWsUrl(options.hubUrl)
+          : prev.hubUrl;
+        const next: LanDeviceConfig = {
+          ...prev,
+          enabled: true,
+          networkRole: 'HOST',
+          hostPort: port,
+          hubUrl: externalUrl,
+        };
+        set({
+          lanConfig: next,
+          nativeHostRunning: false,
+          nativeHostIp: ip,
+          nativeHostError:
+            'En Expo Go/Web usa un Hub externo o compila el APK nativo para modo Anfitrión sin PC.',
+        });
+        persistLanConfig(next);
+        lanSyncClient.updateConfig(next);
+        return {
+          ok: true,
+          error:
+            'Modo Anfitrión en Expo Go usa el Hub LAN configurado; en el APK nativo corre directo en la tablet sin PC.',
+        };
+      }
+
+      // CLIENT role
+      await stopNativeHostServer();
+      const targetUrl = options?.hubUrl
+        ? normalizeHubWsUrl(options.hubUrl)
+        : prev.hubUrl;
+      const next: LanDeviceConfig = {
+        ...prev,
+        enabled: true,
+        networkRole: 'CLIENT',
+        hubUrl: targetUrl,
+      };
+      set({
+        lanConfig: next,
+        nativeHostRunning: false,
+        nativeHostClientsCount: 0,
+        nativeHostError: null,
+      });
+      persistLanConfig(next);
+      lanSyncClient.updateConfig(next);
+      return { ok: true };
+    },
+
+    setKdsStationAssignment: (deviceCode, stationIds) => {
+      const cleanCode = sanitizeDeviceCode(deviceCode);
+      set((prev) => ({
+        kdsStationAssignments: {
+          ...prev.kdsStationAssignments,
+          [cleanCode]: [...new Set(stationIds)],
+        },
+      }));
+      broadcastSharedCatalogUpdate();
     },
 
     reconnectLanHub: () => {
@@ -1332,23 +1582,29 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       return discoverLanPrintersViaHub(lanConfig.hubUrl, port);
     },
 
+    listBluetoothPrinters: async () => {
+      return listPairedBluetoothPrinters();
+    },
+
     testPrinter: async (printerId) => {
       const { printers, storeProfile, lanConfig } = get();
       const printer = printers.find((p) => p.id === printerId);
       if (!printer) {
         return { ok: false, error: 'Impresora no encontrada.' };
       }
-      if (printer.connectionType !== 'TCP_LAN') {
-        return {
-          ok: false,
-          error: 'Impresión Bluetooth requiere compilación nativa (APK).',
-        };
-      }
       const lines = buildTestTicketLines(printer, storeProfile.organizationName);
       const payload = buildEscPosPayload(lines, {
         openCashDrawer: printer.opensCashDrawer,
       });
       const payloadBase64 = encodeEscPosPayloadBase64(payload);
+      if (printer.connectionType === 'BLUETOOTH') {
+        return printViaBluetoothOrHost({
+          address: printer.address,
+          payloadBase64,
+          hubWsUrl: lanConfig.hubUrl,
+          lanEnabled: lanConfig.enabled,
+        });
+      }
       return printViaLanHub({
         hubWsUrl: lanConfig.hubUrl,
         host: printer.address,
@@ -1424,21 +1680,19 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
-      const enabledLan = printers.filter(
-        (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
-      );
+      const enabledPrinters = printers.filter((p) => p.isEnabled);
       const target =
-        (printerId ? enabledLan.find((p) => p.id === printerId) : undefined) ??
+        (printerId ? enabledPrinters.find((p) => p.id === printerId) : undefined) ??
         (kind === 'KITCHEN'
-          ? enabledLan.find((p) => p.printsKitchen)
-          : enabledLan.find((p) => p.printsReceipts)) ??
-        enabledLan[0];
+          ? enabledPrinters.find((p) => p.printsKitchen)
+          : enabledPrinters.find((p) => p.printsReceipts)) ??
+        enabledPrinters[0];
 
       if (!target) {
         return {
           ok: false,
           error:
-            'No hay impresoras TCP/LAN habilitadas. Configúrala en Administración > Impresoras.',
+            'No hay impresoras habilitadas. Configúrala en Administración > Impresoras y Pantallas.',
         };
       }
 
@@ -1463,12 +1717,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
         });
         const payloadBase64 = encodeEscPosPayloadBase64(payload);
-        const res = await printViaLanHub({
-          hubWsUrl: lanConfig.hubUrl,
-          host: target.address,
-          port: target.port,
-          payloadBase64,
-        });
+        const res =
+          target.connectionType === 'BLUETOOTH'
+            ? await printViaBluetoothOrHost({
+                address: target.address,
+                payloadBase64,
+                hubWsUrl: lanConfig.hubUrl,
+                lanEnabled: lanConfig.enabled,
+              })
+            : await printViaLanHub({
+                hubWsUrl: lanConfig.hubUrl,
+                host: target.address,
+                port: target.port,
+                payloadBase64,
+              });
         if (res.ok) {
           const nowIso = new Date().toISOString();
           set((prev) => ({

@@ -1,3 +1,4 @@
+import type { DeviceMode } from '@/data/device-config/schemas';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
   hubWsUrlToHttpUrl,
@@ -18,6 +19,8 @@ type StatusListener = (
 interface SnapshotProvider {
   getOrders: () => readonly PersistedOrderRecord[];
   getCatalogOverlay: () => SharedCatalogOverlay | null;
+  getDeviceRole?: () => DeviceMode;
+  getAssignedStations?: () => string[];
 }
 
 const CHANNEL_NAME = 'cocina_pos_lan_v1';
@@ -126,11 +129,16 @@ class LanSyncClient {
       ws.onopen = () => {
         if (this.socket !== ws) return;
         this.emitStatus('CONNECTED', null);
+        const deviceRole = this.snapshotProvider?.getDeviceRole?.() ?? 'POS';
+        const stationIds = this.snapshotProvider?.getAssignedStations?.() ?? [];
         this.sendWs({
           protocol: 'COCINA_LAN_V1',
           type: 'HELLO',
           senderId: this.senderId,
+          deviceCode: this.config.deviceCode,
           deviceName: this.config.deviceName,
+          deviceRole,
+          stationIds,
           sentAt: new Date().toISOString(),
         });
         if (this.snapshotProvider) {
@@ -138,7 +146,10 @@ class LanSyncClient {
             protocol: 'COCINA_LAN_V1',
             type: 'SNAPSHOT',
             senderId: this.senderId,
+            deviceCode: this.config.deviceCode,
             deviceName: this.config.deviceName,
+            deviceRole,
+            stationIds,
             sentAt: new Date().toISOString(),
             orders: [...this.snapshotProvider.getOrders()],
             catalogOverlay: this.snapshotProvider.getCatalogOverlay(),
@@ -236,7 +247,10 @@ class LanSyncClient {
       protocol: 'COCINA_LAN_V1',
       type: 'UPSERT_ORDER',
       senderId: this.senderId,
+      deviceCode: this.config.deviceCode,
       deviceName: this.config.deviceName,
+      deviceRole: this.snapshotProvider?.getDeviceRole?.() ?? 'POS',
+      stationIds: this.snapshotProvider?.getAssignedStations?.() ?? [],
       sentAt: new Date().toISOString(),
       order,
     };
@@ -252,7 +266,10 @@ class LanSyncClient {
       protocol: 'COCINA_LAN_V1',
       type: 'UPSERT_CATALOG',
       senderId: this.senderId,
+      deviceCode: this.config.deviceCode,
       deviceName: this.config.deviceName,
+      deviceRole: this.snapshotProvider?.getDeviceRole?.() ?? 'POS',
+      stationIds: this.snapshotProvider?.getAssignedStations?.() ?? [],
       sentAt: new Date().toISOString(),
       catalogOverlay,
     };
@@ -260,6 +277,23 @@ class LanSyncClient {
     if (!this.config.enabled) return;
     if (!this.sendWs(envelope)) {
       void this.pushHttpFallback(envelope);
+    }
+  }
+
+  announcePresence(): void {
+    const envelope: LanSyncEnvelope = {
+      protocol: 'COCINA_LAN_V1',
+      type: 'HELLO',
+      senderId: this.senderId,
+      deviceCode: this.config.deviceCode,
+      deviceName: this.config.deviceName,
+      deviceRole: this.snapshotProvider?.getDeviceRole?.() ?? 'POS',
+      stationIds: this.snapshotProvider?.getAssignedStations?.() ?? [],
+      sentAt: new Date().toISOString(),
+    };
+    this.postBroadcastChannel(envelope);
+    if (this.config.enabled) {
+      this.sendWs(envelope);
     }
   }
 
@@ -271,7 +305,10 @@ class LanSyncClient {
       protocol: 'COCINA_LAN_V1',
       type: 'SNAPSHOT',
       senderId: this.senderId,
+      deviceCode: this.config.deviceCode,
       deviceName: this.config.deviceName,
+      deviceRole: this.snapshotProvider?.getDeviceRole?.() ?? 'POS',
+      stationIds: this.snapshotProvider?.getAssignedStations?.() ?? [],
       sentAt: new Date().toISOString(),
       orders: [...localOrders],
       catalogOverlay,

@@ -1,4 +1,4 @@
-import { Check, Plus, Printer, Search, Trash2 } from 'lucide-react-native';
+import { Bluetooth, Check, Monitor, Plus, Printer, Search, Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -11,21 +11,30 @@ import {
 import { Switch } from 'react-native-paper';
 import type { PrinterConfig } from '@/data/device-config/schemas';
 import type {
+  NativeBluetoothListResult,
+  PairedBluetoothPrinter,
+} from '@/data/native/cocinaLanNative';
+import type {
   DiscoveredLanPrinter,
   LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
 import type { SeedStation } from '@/data/seed/taqueriaSeed';
+import type { ConnectedLanDevice } from '@/domain/sync/localHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface PrintersPanelProps {
   printers: readonly PrinterConfig[];
   stations: readonly SeedStation[];
   autoPrintKitchenOnSend: boolean;
+  connectedDevices?: readonly ConnectedLanDevice[];
+  kdsStationAssignments?: Readonly<Record<string, string[]>>;
+  onSetKdsStationAssignment?: (deviceCode: string, stationIds: string[]) => void;
   onToggleAutoPrintKitchen: (enabled: boolean) => void;
   onAddPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   onUpdatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
   onDeletePrinter: (id: string) => void;
   onDiscoverPrinters?: (port?: number) => Promise<LanDiscoverResult>;
+  onListBluetoothPrinters?: () => Promise<NativeBluetoothListResult>;
   onTestPrinter: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onToast: (message: string) => void;
 }
@@ -34,11 +43,15 @@ export function PrintersPanel({
   printers,
   stations,
   autoPrintKitchenOnSend,
+  connectedDevices = [],
+  kdsStationAssignments = {},
+  onSetKdsStationAssignment,
   onToggleAutoPrintKitchen,
   onAddPrinter,
   onUpdatePrinter,
   onDeletePrinter,
   onDiscoverPrinters,
+  onListBluetoothPrinters,
   onTestPrinter,
   onToast,
 }: PrintersPanelProps) {
@@ -63,6 +76,35 @@ export function PrintersPanel({
   const [scannedSubnets, setScannedSubnets] = useState<string[]>([]);
   const [hasScannedOnce, setHasScannedOnce] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [btScanning, setBtScanning] = useState(false);
+  const [btDevices, setBtDevices] = useState<PairedBluetoothPrinter[]>([]);
+  const [btError, setBtError] = useState<string | null>(null);
+  const [btScannedOnce, setBtScannedOnce] = useState(false);
+  const [newKdsCodeInput, setNewKdsCodeInput] = useState('');
+
+  const handleDiscoverBluetooth = async () => {
+    if (!onListBluetoothPrinters || btScanning) return;
+    setBtScanning(true);
+    setBtError(null);
+    try {
+      const res = await onListBluetoothPrinters();
+      setBtScannedOnce(true);
+      if (!res.ok) {
+        setBtDevices([]);
+        setBtError(res.error ?? 'No se pudieron consultar dispositivos Bluetooth.');
+        onToast(res.error ?? 'No se pudieron consultar dispositivos Bluetooth.');
+        return;
+      }
+      setBtDevices(res.devices);
+      onToast(
+        res.devices.length > 0
+          ? `${res.devices.length} dispositivo(s) Bluetooth vinculados`
+          : 'Sin dispositivos Bluetooth vinculados en Android'
+      );
+    } finally {
+      setBtScanning(false);
+    }
+  };
 
   const handleDiscover = async () => {
     if (!onDiscoverPrinters || scanning) return;
@@ -148,12 +190,13 @@ export function PrintersPanel({
         <View style={styles.titleRow}>
           <Printer size={18} color={colors.primary} />
           <Text style={[styles.panelTitle, { color: colors.ink }]}>
-            Impresión térmica en red local (ESC/POS TCP 9100)
+            Impresoras térmicas (Wi-Fi :9100 y Bluetooth)
           </Text>
         </View>
         <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-          Las tiqueteras por cable/Wi-Fi (puerto 9100) imprimen directo desde Web o Expo Go
-          a través del Hub LAN. Bluetooth clásico se habilitará en el APK nativo.
+          En la app compilada (APK / Play Store), tu celular o tablet imprime directo por
+          red local (:9100) o Bluetooth sin necesitar computadora. Si usas una impresora
+          Bluetooth en el Anfitrión, los meseros también pueden imprimir en ella.
         </Text>
 
         <View style={styles.switchRow}>
@@ -211,8 +254,89 @@ export function PrintersPanel({
                 {scanning ? 'Buscando...' : 'Buscar en red'}
               </Text>
             </Pressable>
+          ) : onListBluetoothPrinters && connectionType === 'BLUETOOTH' ? (
+            <Pressable
+              disabled={btScanning}
+              onPress={() => void handleDiscoverBluetooth()}
+              style={[
+                styles.discoverBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+                btScanning && { opacity: 0.7 },
+              ]}>
+              {btScanning ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Bluetooth size={14} color={colors.primary} />
+              )}
+              <Text style={[styles.discoverBtnText, { color: colors.primary }]}>
+                {btScanning ? 'Buscando...' : 'Buscar Bluetooth'}
+              </Text>
+            </Pressable>
           ) : null}
         </View>
+
+        {connectionType === 'BLUETOOTH' && (btScannedOnce || btError) ? (
+          <View
+            style={[
+              styles.discoverResultsBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: btError ? colors.dangerBorder : colors.border,
+              },
+            ]}>
+            {btError ? (
+              <Text style={[styles.discoverSubText, { color: colors.danger }]}>
+                {btError}
+              </Text>
+            ) : btDevices.length === 0 ? (
+              <Text style={[styles.discoverSubText, { color: colors.inkSecondary }]}>
+                Vincula primero tu tiquetera Bluetooth desde Ajustes de Android y luego
+                toca Buscar Bluetooth.
+              </Text>
+            ) : (
+              <View style={styles.discoverList}>
+                <Text style={[styles.discoverTitleText, { color: colors.ink }]}>
+                  Vinculadas en Android ({btDevices.length})
+                </Text>
+                {btDevices.map((dev) => (
+                  <View
+                    key={dev.address}
+                    style={[
+                      styles.discoverRow,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <View style={styles.discoverInfo}>
+                      <Text style={[styles.discoverIp, { color: colors.ink }]}>
+                        {dev.name}
+                      </Text>
+                      <Text style={[styles.discoverLatency, { color: colors.inkMuted }]}>
+                        {dev.address}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => {
+                        setConnectionType('BLUETOOTH');
+                        setAddressInput(dev.address);
+                        if (!nameInput.trim()) {
+                          setNameInput(dev.name);
+                        }
+                        onToast(`${dev.name} cargada en el formulario`);
+                      }}
+                      style={[styles.useIpBtn, { backgroundColor: colors.primary }]}>
+                      <Text style={styles.useIpBtnText}>Usar</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
 
         {hasScannedOnce || scanError ? (
           <View
@@ -317,8 +441,8 @@ export function PrintersPanel({
         <View style={styles.pillRow}>
           {(
             [
-              { id: 'TCP_LAN', label: 'Red Local TCP :9100' },
-              { id: 'BLUETOOTH', label: 'Bluetooth (requiere APK)' },
+              { id: 'TCP_LAN', label: 'Wi-Fi / Cable TCP :9100' },
+              { id: 'BLUETOOTH', label: 'Bluetooth térmico' },
             ] as const
           ).map((opt) => {
             const active = connectionType === opt.id;
@@ -617,6 +741,165 @@ export function PrintersPanel({
           })
         )}
       </View>
+
+      {/* Kitchen Display (KDS) Screens & Station Routing */}
+      {onSetKdsStationAssignment ? (
+        <View
+          style={[
+            styles.panel,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View style={styles.titleRow}>
+            <Monitor size={18} color={colors.primary} />
+            <Text style={[styles.panelTitle, { color: colors.ink }]}>
+              Pantallas de Cocina (KDS) por estación
+            </Text>
+          </View>
+          <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+            Asigna qué estaciones ve cada tablet de cocina (ej. K1 → Plancha, K2 → Barra).
+            En cuanto se conecten por QR recibirán esta configuración automáticamente.
+          </Text>
+
+          {(() => {
+            const kdsCodes = Array.from(
+              new Set([
+                'K1',
+                ...Object.keys(kdsStationAssignments),
+                ...connectedDevices
+                  .filter((d) => d.role === 'KDS')
+                  .map((d) => d.deviceCode),
+              ])
+            ).sort();
+
+            return (
+              <View style={styles.discoverList}>
+                {kdsCodes.map((code) => {
+                  const liveDev = connectedDevices.find((d) => d.deviceCode === code);
+                  const assigned = kdsStationAssignments[code] ?? [];
+                  return (
+                    <View
+                      key={code}
+                      style={[
+                        styles.printerCard,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.border,
+                        },
+                      ]}>
+                      <View style={styles.printerTop}>
+                        <View style={styles.printerInfo}>
+                          <Text style={[styles.printerName, { color: colors.ink }]}>
+                            {code} · {liveDev?.deviceName ?? 'Pantalla Cocina'}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.printerMeta,
+                              {
+                                color: liveDev ? colors.success : colors.inkMuted,
+                              },
+                            ]}>
+                            {liveDev ? 'Conectada en vivo' : 'Preconfigurada por código'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.pillRow}>
+                        <Pressable
+                          onPress={() => {
+                            onSetKdsStationAssignment(code, []);
+                            onToast(`${code}: todas las estaciones`);
+                          }}
+                          style={[
+                            styles.pill,
+                            {
+                              borderColor:
+                                assigned.length === 0
+                                  ? colors.primary
+                                  : colors.borderStrong,
+                              backgroundColor:
+                                assigned.length === 0 ? colors.primary : colors.surface,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.pillText,
+                              { color: assigned.length === 0 ? '#FFFFFF' : colors.ink },
+                            ]}>
+                            Todas
+                          </Text>
+                        </Pressable>
+
+                        {stations.map((st) => {
+                          const active = assigned.includes(st.id);
+                          return (
+                            <Pressable
+                              key={st.id}
+                              onPress={() => {
+                                const next = active
+                                  ? assigned.filter((id) => id !== st.id)
+                                  : [...assigned, st.id];
+                                onSetKdsStationAssignment(code, next);
+                                onToast(`Estaciones actualizadas para ${code}`);
+                              }}
+                              style={[
+                                styles.pill,
+                                {
+                                  borderColor: active
+                                    ? colors.primary
+                                    : colors.borderStrong,
+                                  backgroundColor: active
+                                    ? colors.primary
+                                    : colors.surface,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.pillText,
+                                  { color: active ? '#FFFFFF' : colors.ink },
+                                ]}>
+                                {st.name}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  );
+                })}
+
+                <View style={styles.rowGap}>
+                  <TextInput
+                    value={newKdsCodeInput}
+                    onChangeText={(txt) =>
+                      setNewKdsCodeInput(
+                        txt.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+                      )
+                    }
+                    placeholder="Agregar código KDS (ej. K2)"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      styles.flexInput,
+                      { borderColor: colors.borderStrong, color: colors.ink },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      const clean = newKdsCodeInput.trim();
+                      if (!clean) return;
+                      onSetKdsStationAssignment(clean, []);
+                      setNewKdsCodeInput('');
+                      onToast(`Pantalla ${clean} agregada`);
+                    }}
+                    style={[styles.useIpBtn, { backgroundColor: colors.primary }]}>
+                    <Text style={styles.useIpBtnText}>Agregar</Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })()}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -739,6 +1022,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 14,
+  },
+  flexInput: {
+    flex: 1,
   },
   rowGap: {
     flexDirection: 'row',

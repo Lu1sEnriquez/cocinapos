@@ -9,10 +9,24 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.cocina.pos",
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Cocina POS usa la cámara para escanear el código QR de vinculación local entre dispositivos.",
+        "NSLocalNetworkUsageDescription": "Cocina POS usa tu red Wi-Fi local para sincronizar mesas, comandas KDS e imprimir en tiqueteras térmicas sin internet."
+      }
     },
     "android": {
       "package": "com.cocina.pos",
+      "permissions": [
+        "CAMERA",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_WIFI_STATE",
+        "BLUETOOTH",
+        "BLUETOOTH_ADMIN",
+        "BLUETOOTH_CONNECT",
+        "BLUETOOTH_SCAN"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -36,7 +50,13 @@
         }
       ],
       "expo-sqlite",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Cocina POS usa la cámara para escanear el código QR del dispositivo Anfitrión."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

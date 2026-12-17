@@ -138,9 +138,7 @@ export function ThermalTicketModal({
   const escPosBytes = useMemo(() => buildEscPosPayload(lines).length, [lines]);
 
   const matchingLanPrinters = useMemo(() => {
-    const enabled = printers.filter(
-      (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
-    );
+    const enabled = printers.filter((p) => p.isEnabled);
     const filtered = enabled.filter((p) =>
       kind === 'KITCHEN' ? p.printsKitchen : p.printsReceipts
     );

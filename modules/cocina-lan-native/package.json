@@ -1,0 +1,7 @@
+{
+  "name": "cocina-lan-native",
+  "version": "1.0.0",
+  "description": "Local native TCP/WebSocket host, direct ESC/POS TCP :9100 printer, and Classic Bluetooth SPP module for Cocina POS.",
+  "license": "MIT",
+  "private": true
+}

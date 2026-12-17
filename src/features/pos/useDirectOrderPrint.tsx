@@ -38,9 +38,7 @@ export function useDirectOrderPrint({
   } | null>(null);
   const [reprinting, setReprinting] = useState(false);
 
-  const hasLanPrinter = printers.some(
-    (p) => p.isEnabled && p.connectionType === 'TCP_LAN'
-  );
+  const hasLanPrinter = printers.some((p) => p.isEnabled);
 
   const executeLanPrint = async (
     order: PersistedOrderRecord,

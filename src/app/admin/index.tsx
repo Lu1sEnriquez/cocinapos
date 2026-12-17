@@ -79,6 +79,13 @@ export default function StoreSettingsScreen() {
     lanConnectionState,
     lanLastError,
     lastSyncedAt,
+    nativeHostSupported,
+    nativeHostRunning,
+    nativeHostIp,
+    nativeHostClientsCount,
+    nativeHostError,
+    connectedDevices,
+    kdsStationAssignments,
     printers,
     autoPrintKitchenOnSend,
     bootstrap,
@@ -91,6 +98,8 @@ export default function StoreSettingsScreen() {
     applyOperationMode,
     updatePinSecurity,
     updateLanConfig,
+    setNetworkRole,
+    setKdsStationAssignment,
     reconnectLanHub,
     triggerManualSync,
     setAutoPrintKitchenOnSend,
@@ -98,6 +107,7 @@ export default function StoreSettingsScreen() {
     updatePrinter,
     deletePrinter,
     discoverLanPrinters,
+    listBluetoothPrinters,
     testPrinter,
     addStaffMember,
     updateStaffMember,
@@ -208,16 +218,23 @@ export default function StoreSettingsScreen() {
     },
     {
       id: 'LAN',
-      title: 'Red Local (LAN)',
-      subtitle: 'Sincronización en vivo entre caja, mesero y cocina',
+      title: 'Red Local y QR',
+      subtitle: 'Modo individual, Anfitrión por QR o unir meseros y cocina',
       icon: RefreshCw,
-      badge: lanConnectionState === 'CONNECTED' ? 'Conectada' : 'Local',
-      badgeTone: lanConnectionState === 'CONNECTED' ? 'success' : 'neutral',
+      badge: nativeHostRunning
+        ? 'Anfitrión'
+        : lanConnectionState === 'CONNECTED'
+          ? 'Conectada'
+          : 'Solo local',
+      badgeTone:
+        nativeHostRunning || lanConnectionState === 'CONNECTED'
+          ? 'success'
+          : 'neutral',
     },
     {
       id: 'PRINTERS',
-      title: 'Impresoras térmicas',
-      subtitle: 'Buscador por IP (:9100), estaciones y cajón de dinero',
+      title: 'Impresoras y Pantallas',
+      subtitle: 'Tiqueteras Wi-Fi/Bluetooth, pantallas KDS por estación y cajón',
       icon: Printer,
       badge: printers.length > 0 ? `${printers.length} config.` : undefined,
       badgeTone: 'neutral',
@@ -1627,9 +1644,17 @@ export default function StoreSettingsScreen() {
         {activeTab === 'LAN' ? (
           <LanSyncPanel
             lanConfig={lanConfig}
+            storeName={storeProfile.organizationName}
             connectionState={lanConnectionState}
             lastError={lanLastError}
             lastSyncedAt={lastSyncedAt}
+            nativeHostSupported={nativeHostSupported}
+            nativeHostRunning={nativeHostRunning}
+            nativeHostIp={nativeHostIp}
+            nativeHostClientsCount={nativeHostClientsCount}
+            nativeHostError={nativeHostError}
+            connectedDevices={connectedDevices}
+            onSetNetworkRole={setNetworkRole}
             onUpdateConfig={updateLanConfig}
             onReconnect={reconnectLanHub}
             onSyncNow={triggerManualSync}
@@ -1642,11 +1667,15 @@ export default function StoreSettingsScreen() {
             printers={printers}
             stations={catalog.stations}
             autoPrintKitchenOnSend={autoPrintKitchenOnSend}
+            connectedDevices={connectedDevices}
+            kdsStationAssignments={kdsStationAssignments}
+            onSetKdsStationAssignment={setKdsStationAssignment}
             onToggleAutoPrintKitchen={setAutoPrintKitchenOnSend}
             onAddPrinter={addPrinter}
             onUpdatePrinter={updatePrinter}
             onDeletePrinter={deletePrinter}
             onDiscoverPrinters={discoverLanPrinters}
+            onListBluetoothPrinters={listBluetoothPrinters}
             onTestPrinter={testPrinter}
             onToast={setToast}
           />

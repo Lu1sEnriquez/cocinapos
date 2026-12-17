@@ -57,7 +57,9 @@ export default function KdsScreen() {
     posLayoutPrefs,
     staffMembers,
     pinSecurity,
+    lanConfig,
     lanConnectionState,
+    kdsStationAssignments,
     bootstrap,
     setLockedDeviceMode,
     setKdsMode,
@@ -68,7 +70,21 @@ export default function KdsScreen() {
     toggleVariantAvailability,
   } = usePosStore();
 
-  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [manualStationSelection, setManualStationSelection] = useState<
+    string | null | 'AUTO'
+  >('AUTO');
+  const assignedStationsForThisKds = useMemo(() => {
+    const code = (lanConfig.deviceCode || 'K1').trim().toUpperCase();
+    return kdsStationAssignments[code] ?? [];
+  }, [kdsStationAssignments, lanConfig.deviceCode]);
+  const selectedStationId: string | null =
+    manualStationSelection === 'AUTO'
+      ? assignedStationsForThisKds.length === 1
+        ? assignedStationsForThisKds[0]
+        : null
+      : manualStationSelection;
+  const setSelectedStationId = (stationId: string | null) =>
+    setManualStationSelection(stationId);
   const [allDayPref, setAllDayPref] = useState<boolean | null>(null);
   const [kdsMenuOpen, setKdsMenuOpen] = useState(false);
   const [modal86Open, setModal86Open] = useState(false);

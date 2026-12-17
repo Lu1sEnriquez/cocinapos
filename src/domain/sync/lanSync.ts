@@ -1,4 +1,4 @@
-import type { PrinterConfig } from '@/data/device-config/schemas';
+import type { DeviceMode, PrinterConfig } from '@/data/device-config/schemas';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   SeedCategory,
@@ -30,6 +30,9 @@ export interface LanDeviceConfig {
   hubUrl: string;
   deviceCode: string;
   deviceName: string;
+  /** 'STANDALONE' = single device; 'HOST' = this device shares LAN hub; 'CLIENT' = joins host */
+  networkRole?: 'STANDALONE' | 'HOST' | 'CLIENT';
+  hostPort?: number;
 }
 
 export interface SharedCatalogOverlay {
@@ -56,6 +59,8 @@ export interface SharedCatalogOverlay {
   pinSecurity: PinSecuritySettings;
   printers?: PrinterConfig[];
   autoPrintKitchenOnSend?: boolean;
+  /** Maps KDS deviceCode (e.g. "K1") -> assigned stationIds (empty = all stations) */
+  kdsStationAssignments?: Record<string, string[]>;
 }
 
 export interface LanSyncEnvelope {
@@ -67,7 +72,10 @@ export interface LanSyncEnvelope {
     | 'UPSERT_CATALOG'
     | 'REQUEST_SNAPSHOT';
   senderId: string;
+  deviceCode?: string;
   deviceName?: string;
+  deviceRole?: DeviceMode;
+  stationIds?: string[];
   sentAt: string;
   orders?: PersistedOrderRecord[];
   order?: PersistedOrderRecord;
