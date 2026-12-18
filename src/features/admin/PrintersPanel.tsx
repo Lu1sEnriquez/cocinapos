@@ -3,6 +3,8 @@ import {
   Check,
   ChevronRight,
   Eye,
+  Layers,
+  Monitor,
   Pencil,
   Plus,
   Printer,
@@ -63,6 +65,10 @@ interface PrintersPanelProps {
   onDiscoverPrinters?: (port?: number) => Promise<LanDiscoverResult>;
   onListBluetoothPrinters?: () => Promise<NativeBluetoothListResult>;
   onTestPrinter: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onTestPrinterDraft?: (
+    draft: Omit<PrinterConfig, 'id'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onOpenKdsScreens?: () => void;
   onToast: (message: string) => void;
 }
 
@@ -208,6 +214,8 @@ export function PrintersPanel({
   onDiscoverPrinters,
   onListBluetoothPrinters,
   onTestPrinter,
+  onTestPrinterDraft,
+  onOpenKdsScreens,
   onToast,
 }: PrintersPanelProps) {
   const { colors } = useAppTheme();
@@ -228,9 +236,13 @@ export function PrintersPanel({
   const [autoCut, setAutoCut] = useState(true);
   const [printsReceipts, setPrintsReceipts] = useState(true);
   const [printsKitchen, setPrintsKitchen] = useState(false);
+  const [autoPrintReceipts, setAutoPrintReceipts] = useState(false);
+  const [printSingleItemPerTicket, setPrintSingleItemPerTicket] = useState(false);
+  const [groupIdenticalKitchenItems, setGroupIdenticalKitchenItems] = useState(true);
   const [opensCashDrawer, setOpensCashDrawer] = useState(false);
   const [selectedStationIds, setSelectedStationIds] = useState<string[]>([]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [testingDraft, setTestingDraft] = useState(false);
 
   // Preview state
   const [previewKind, setPreviewKind] = useState<'RECEIPT' | 'KITCHEN'>('RECEIPT');
@@ -268,6 +280,9 @@ export function PrintersPanel({
     setAutoCut(defaultPaperWidthMm === 80);
     setPrintsReceipts(true);
     setPrintsKitchen(false);
+    setAutoPrintReceipts(false);
+    setPrintSingleItemPerTicket(false);
+    setGroupIdenticalKitchenItems(true);
     setOpensCashDrawer(false);
     setSelectedStationIds([]);
     setScanError(null);
@@ -293,6 +308,9 @@ export function PrintersPanel({
     setAutoCut(printer.autoCut ?? true);
     setPrintsReceipts(printer.printsReceipts);
     setPrintsKitchen(printer.printsKitchen);
+    setAutoPrintReceipts(printer.autoPrintReceipts === true);
+    setPrintSingleItemPerTicket(printer.printSingleItemPerTicket === true);
+    setGroupIdenticalKitchenItems(printer.groupIdenticalKitchenItems !== false);
     setOpensCashDrawer(printer.opensCashDrawer);
     setSelectedStationIds([...printer.stationIds]);
     setScanError(null);
@@ -370,9 +388,9 @@ export function PrintersPanel({
     );
   };
 
-  const handleSavePrinter = () => {
+  const buildDraftPayload = (): Omit<PrinterConfig, 'id'> => {
     const parsedPort = Number.parseInt(portInput, 10);
-    const payload: Omit<PrinterConfig, 'id'> = {
+    return {
       name: nameInput.trim(),
       modelId: selectedModel.id,
       modelName: selectedModel.name,
@@ -385,10 +403,17 @@ export function PrintersPanel({
       feedLines: 3,
       printsReceipts,
       printsKitchen,
+      autoPrintReceipts: printsReceipts ? autoPrintReceipts : false,
+      printSingleItemPerTicket: printsKitchen ? printSingleItemPerTicket : false,
+      groupIdenticalKitchenItems: printsKitchen ? groupIdenticalKitchenItems : true,
       opensCashDrawer,
       stationIds: printsKitchen ? selectedStationIds : [],
       isEnabled: true,
     };
+  };
+
+  const handleSavePrinter = () => {
+    const payload = buildDraftPayload();
 
     try {
       if (editingPrinterId) {
@@ -419,6 +444,25 @@ export function PrintersPanel({
       );
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleTestDraft = async () => {
+    if (!onTestPrinterDraft || testingDraft) return;
+    setTestingDraft(true);
+    try {
+      const payload = buildDraftPayload();
+      const res = await onTestPrinterDraft({
+        ...payload,
+        name: payload.name || 'Prueba tiquetera',
+      });
+      onToast(
+        res.ok
+          ? 'Ticket de prueba enviado correctamente'
+          : (res.error ?? 'No se pudo enviar la impresión de prueba.')
+      );
+    } finally {
+      setTestingDraft(false);
     }
   };
 
@@ -706,6 +750,33 @@ export function PrintersPanel({
           })
         )}
       </View>
+
+      {onOpenKdsScreens ? (
+        <Pressable
+          onPress={onOpenKdsScreens}
+          style={[
+            styles.kdsShortcutCard,
+            { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+          ]}>
+          <View
+            style={[
+              styles.kdsShortcutIcon,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+            ]}>
+            <Monitor size={18} color={colors.primary} />
+          </View>
+          <View style={styles.switchInfo}>
+            <Text style={[styles.switchTitle, { color: colors.ink }]}>
+              ¿Buscas pantallas de cocina (KDS) o grupos?
+            </Text>
+            <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+              Crea grupos de impresora/estaciones, asigna categorías o artículos y
+              configura tus tablets KDS sin escribir su IP.
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.inkMuted} />
+        </Pressable>
+      ) : null}
 
       {/* Full-screen Add / Edit Printer Modal */}
       <Modal
@@ -1119,65 +1190,56 @@ export function PrintersPanel({
                 />
               </View>
 
-              {printsKitchen ? (
-                <View style={styles.stationsBox}>
-                  <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-                    Grupos de impresión / estaciones (vacío = todas)
-                  </Text>
-                  <View style={styles.pillRow}>
-                    <Pressable
-                      onPress={() => setSelectedStationIds([])}
-                      style={[
-                        styles.miniPill,
-                        {
-                          borderColor:
-                            selectedStationIds.length === 0
-                              ? colors.primary
-                              : colors.borderStrong,
-                          backgroundColor:
-                            selectedStationIds.length === 0
-                              ? colors.primary
-                              : colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.miniPillText,
-                          {
-                            color:
-                              selectedStationIds.length === 0 ? '#FFFFFF' : colors.ink,
-                          },
-                        ]}>
-                        Todas
-                      </Text>
-                    </Pressable>
-                    {stations.map((st) => {
-                      const active = selectedStationIds.includes(st.id);
-                      return (
-                        <Pressable
-                          key={st.id}
-                          onPress={() => toggleStation(st.id)}
-                          style={[
-                            styles.miniPill,
-                            {
-                              borderColor: active ? colors.primary : colors.borderStrong,
-                              backgroundColor: active
-                                ? colors.primary
-                                : colors.surfaceSubtle,
-                            },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.miniPillText,
-                              { color: active ? '#FFFFFF' : colors.ink },
-                            ]}>
-                            {st.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+              {printsReceipts ? (
+                <View style={styles.switchRow}>
+                  <View style={styles.switchInfo}>
+                    <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                      Imprimir recibos automáticamente
+                    </Text>
+                    <Text style={[styles.switchSub, { color: colors.inkMuted }]}>
+                      Al cobrar, imprime directo sin abrir la vista previa.
+                    </Text>
                   </View>
+                  <Switch
+                    value={autoPrintReceipts}
+                    onValueChange={setAutoPrintReceipts}
+                    color={colors.primary}
+                  />
                 </View>
+              ) : null}
+
+              {printsKitchen ? (
+                <>
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchInfo}>
+                      <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                        Un solo artículo por ticket de pedido
+                      </Text>
+                      <Text style={[styles.switchSub, { color: colors.inkMuted }]}>
+                        Imprime una comanda separada por cada unidad (ideal para
+                        etiquetas).
+                      </Text>
+                    </View>
+                    <Switch
+                      value={printSingleItemPerTicket}
+                      onValueChange={setPrintSingleItemPerTicket}
+                      color={colors.primary}
+                    />
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchInfo}>
+                      <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                        Agrupar artículos idénticos en los tickets de pedido
+                      </Text>
+                    </View>
+                    <Switch
+                      value={groupIdenticalKitchenItems}
+                      onValueChange={setGroupIdenticalKitchenItems}
+                      color={colors.primary}
+                    />
+                  </View>
+                </>
               ) : null}
 
               <View style={styles.switchRow}>
@@ -1208,7 +1270,94 @@ export function PrintersPanel({
                   color={colors.primary}
                 />
               </View>
+
+              {onTestPrinterDraft ? (
+                <Pressable
+                  disabled={testingDraft}
+                  onPress={() => void handleTestDraft()}
+                  style={[
+                    styles.inlineTestBtn,
+                    {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primarySoft,
+                      opacity: testingDraft ? 0.6 : 1,
+                    },
+                  ]}>
+                  {testingDraft ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Printer size={16} color={colors.primary} />
+                  )}
+                  <Text style={[styles.inlineTestBtnText, { color: colors.primary }]}>
+                    {testingDraft ? 'ENVIANDO PRUEBA...' : 'IMPRESIÓN DE PRUEBA'}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
+
+            {/* Printer Groups / Stations (Loyverse-style switch list) */}
+            {printsKitchen ? (
+              <View
+                style={[
+                  styles.panel,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                <View style={styles.discoverRow}>
+                  <View style={styles.titleRow}>
+                    <Layers size={16} color={colors.primary} />
+                    <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                      Grupos de impresora
+                    </Text>
+                  </View>
+                  {onOpenKdsScreens ? (
+                    <Pressable
+                      onPress={() => {
+                        setFormOpen(false);
+                        onOpenKdsScreens();
+                      }}>
+                      <Text style={[styles.manageLink, { color: colors.primary }]}>
+                        Crear / editar
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                  {selectedStationIds.length === 0
+                    ? 'Todos apagados = imprime comandas de todos los grupos.'
+                    : 'Solo imprimirá los artículos de los grupos activados.'}
+                </Text>
+
+                {stations.length === 0 ? (
+                  <Text style={[styles.switchSub, { color: colors.inkMuted }]}>
+                    Aún no hay grupos creados.
+                  </Text>
+                ) : (
+                  stations.map((st) => {
+                    const active = selectedStationIds.includes(st.id);
+                    return (
+                      <View key={st.id} style={styles.groupSwitchRow}>
+                        <View style={styles.groupIdentity}>
+                          <View
+                            style={[
+                              styles.groupDot,
+                              { backgroundColor: st.color || colors.primary },
+                            ]}
+                          />
+                          <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                            {st.name}
+                          </Text>
+                        </View>
+                        <Switch
+                          value={active}
+                          onValueChange={() => toggleStation(st.id)}
+                          color={colors.primary}
+                        />
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            ) : null}
 
             {/* Live Ticket Preview inside Printer Setup */}
             <View
@@ -1766,13 +1915,57 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 1,
   },
-  paperLogoWrap: {
+  kdsShortcutCard: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: 12,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
   },
-  paperLogo: {
-    width: 110,
-    height: 60,
-    maxHeight: 120,
+  kdsShortcutIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineTestBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+    marginTop: 4,
+  },
+  inlineTestBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  manageLink: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  groupSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 4,
+  },
+  groupIdentity: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  groupDot: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
   },
 });

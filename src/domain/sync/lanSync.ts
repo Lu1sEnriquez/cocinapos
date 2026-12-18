@@ -7,6 +7,7 @@ import type {
   SeedDiningTable,
   SeedPaymentMethod,
   SeedProductMeta,
+  SeedStation,
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
@@ -42,6 +43,7 @@ export interface SharedCatalogOverlay {
   updatedAt: string;
   storeProfile: StoreProfile;
   kdsMode: KdsMode;
+  stations?: SeedStation[];
   categories: SeedCategory[];
   diningOptions?: SeedDiningOption[];
   paymentMethods?: SeedPaymentMethod[];

@@ -54,6 +54,7 @@ import type {
   SeedDiningTable,
   SeedPaymentMethod,
   SeedProductMeta,
+  SeedStation,
   TableShape,
   TaqueriaCatalogSnapshot,
 } from '@/data/seed/taqueriaSeed';
@@ -329,6 +330,17 @@ interface PosStoreState {
   discoverLanPrinters: (port?: number) => Promise<LanDiscoverResult>;
   listBluetoothPrinters: () => Promise<NativeBluetoothListResult>;
   testPrinter: (printerId: string) => Promise<{ ok: boolean; error?: string }>;
+  testPrinterDraft: (
+    draft: Omit<PrinterConfig, 'id'>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  addStation: (input: { name: string; color?: string }) => SeedStation;
+  updateStation: (id: string, patch: { name?: string; color?: string }) => void;
+  deleteStation: (id: string) => void;
+  assignProductsToStation: (
+    stationId: string,
+    productIds: readonly string[],
+    mode: 'REPLACE' | 'ADD'
+  ) => void;
   checkOrderPrintStatus: (
     order: PersistedOrderRecord,
     kind: ThermalTicketKind
@@ -650,6 +662,7 @@ interface StoredUiPrefs {
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
+  stations?: SeedStation[];
   categories?: SeedCategory[];
   diningOptions?: SeedDiningOption[];
   paymentMethods?: SeedPaymentMethod[];
@@ -824,6 +837,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       updatedAt: state.catalogUpdatedAt ?? new Date().toISOString(),
       storeProfile: state.storeProfile,
       kdsMode: state.kdsMode,
+      stations: state.catalog.stations,
       categories: state.catalog.categories,
       diningOptions: state.catalog.diningOptions,
       paymentMethods: state.catalog.paymentMethods,
@@ -909,6 +923,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             ...currentCatalog,
             organizationName: overlay.storeProfile.organizationName,
             storeName: overlay.storeProfile.storeName,
+            stations:
+              overlay.stations && overlay.stations.length > 0
+                ? overlay.stations
+                : currentCatalog.stations,
             categories: overlay.categories,
             diningOptions:
               overlay.diningOptions && overlay.diningOptions.length > 0
@@ -1044,6 +1062,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       shifts,
       refunds,
       paymentInfoByOrderId,
+      stations: catalog?.stations,
       categories: catalog?.categories,
       diningOptions: catalog?.diningOptions,
       paymentMethods: catalog?.paymentMethods,
@@ -1338,6 +1357,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...catalog,
           organizationName: storeProfile.organizationName,
           storeName: storeProfile.storeName,
+          stations:
+            prefs.stations && prefs.stations.length > 0
+              ? prefs.stations
+              : catalog.stations,
           categories:
             prefs.categories && prefs.categories.length > 0
               ? prefs.categories
@@ -1802,6 +1825,172 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         port: printer.port,
         payloadBase64,
       });
+    },
+
+    testPrinterDraft: async (draft) => {
+      const { storeProfile, lanConfig } = get();
+      let validated;
+      try {
+        validated = validatePrinterInput(draft);
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Datos de impresora inválidos.',
+        };
+      }
+      const tempPrinter: PrinterConfig = {
+        ...draft,
+        id: 'draft-test',
+        name: validated.name,
+        address: validated.address,
+        port: validated.port,
+      };
+      const lines = buildTestTicketLines(tempPrinter, storeProfile.organizationName);
+      const payload = buildEscPosPayload(lines, {
+        openCashDrawer: tempPrinter.opensCashDrawer,
+        autoCut: tempPrinter.autoCut,
+        feedLines: tempPrinter.feedLines,
+      });
+      const payloadBase64 = encodeEscPosPayloadBase64(payload);
+      if (tempPrinter.connectionType === 'BLUETOOTH') {
+        return printViaBluetoothOrHost({
+          address: tempPrinter.address,
+          payloadBase64,
+          hubWsUrl: lanConfig.hubUrl,
+          lanEnabled: lanConfig.enabled,
+        });
+      }
+      return printViaLanHub({
+        hubWsUrl: lanConfig.hubUrl,
+        host: tempPrinter.address,
+        port: tempPrinter.port,
+        payloadBase64,
+      });
+    },
+
+    addStation: ({ name, color }) => {
+      const catalog = get().catalog;
+      if (!catalog) {
+        throw new Error('Catálogo no inicializado.');
+      }
+      const cleanName = name.trim();
+      if (!cleanName) {
+        throw new Error('Escribe un nombre para el grupo o estación.');
+      }
+      const nextSort =
+        catalog.stations.reduce((max, s) => Math.max(max, s.sortOrder), 0) + 1;
+      const station: SeedStation = {
+        id: `st-${createUuid().slice(0, 8)}`,
+        storeId: catalog.storeId,
+        name: cleanName,
+        color: color?.trim() || '#0F4C5C',
+        sortOrder: nextSort,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          stations: [...catalog.stations, station],
+        },
+      });
+      broadcastSharedCatalogUpdate();
+      return station;
+    },
+
+    updateStation: (id, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const cleanName = patch.name !== undefined ? patch.name.trim() : undefined;
+      if (cleanName !== undefined && !cleanName) {
+        throw new Error('Escribe un nombre para el grupo o estación.');
+      }
+      set({
+        catalog: {
+          ...catalog,
+          stations: catalog.stations.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  name: cleanName ?? s.name,
+                  color: patch.color ?? s.color,
+                }
+              : s
+          ),
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    deleteStation: (id) => {
+      const { catalog, printers, kdsStationAssignments } = get();
+      if (!catalog) return;
+      const nextAssignments: Record<string, string[]> = {};
+      for (const [code, ids] of Object.entries(kdsStationAssignments)) {
+        nextAssignments[code] = ids.filter((sid) => sid !== id);
+      }
+      set({
+        catalog: {
+          ...catalog,
+          stations: catalog.stations.filter((s) => s.id !== id),
+          overrides: catalog.overrides.map((o) =>
+            o.stationId === id ? { ...o, stationId: null } : o
+          ),
+        },
+        printers: printers.map((p) => ({
+          ...p,
+          stationIds: p.stationIds.filter((sid) => sid !== id),
+        })),
+        kdsStationAssignments: nextAssignments,
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    assignProductsToStation: (stationId, productIds, mode) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const targetProductSet = new Set(productIds);
+      const targetVariantIds = new Set(
+        catalog.variants
+          .filter((v) => targetProductSet.has(v.productId))
+          .map((v) => v.id)
+      );
+
+      const seenVariantIds = new Set<string>();
+      const nextOverrides = catalog.overrides.map((o) => {
+        if (o.storeId !== catalog.storeId || o.diningOptionId !== null) {
+          return o;
+        }
+        if (targetVariantIds.has(o.variantId)) {
+          seenVariantIds.add(o.variantId);
+          return { ...o, stationId };
+        }
+        if (mode === 'REPLACE' && o.stationId === stationId) {
+          return { ...o, stationId: null };
+        }
+        return o;
+      });
+
+      for (const variantId of targetVariantIds) {
+        if (!seenVariantIds.has(variantId)) {
+          nextOverrides.push({
+            id: `ov-${createUuid().slice(0, 8)}`,
+            variantId,
+            storeId: catalog.storeId,
+            diningOptionId: null,
+            stationId,
+            priceCents: null,
+            isAvailable: true,
+            remainingQty: null,
+          });
+        }
+      }
+
+      set({
+        catalog: {
+          ...catalog,
+          overrides: nextOverrides,
+        },
+      });
+      broadcastSharedCatalogUpdate();
     },
 
     checkOrderPrintStatus: (order, kind) => {

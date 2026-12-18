@@ -58,6 +58,7 @@ import {
   ReceiptConfigPanel,
   type ReceiptDraft,
 } from '@/features/admin/ReceiptConfigPanel';
+import { StationsManagerPanel } from '@/features/admin/StationsManagerPanel';
 import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
@@ -182,6 +183,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     discoverLanPrinters,
     listBluetoothPrinters,
     testPrinter,
+    testPrinterDraft,
+    addStation,
+    updateStation,
+    deleteStation,
+    assignProductsToStation,
     addStaffMember,
     updateStaffMember,
     addTable,
@@ -631,7 +637,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {
           id: 'KDS_SCREENS',
           title: 'Pantallas de cocina (KDS)',
-          subtitle: 'Asignación por estación, modo 1 toque y tiempos T1/T2/T3',
+          subtitle: 'Grupos de impresora/estaciones, pantallas KDS, modo 1 toque y tiempos',
           icon: Monitor,
           badge: `${kdsConfiguredCount} KDS`,
           badgeTone: 'neutral',
@@ -2272,6 +2278,20 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               </View>
             </View>
 
+            <StationsManagerPanel
+              storeId={catalog.storeId}
+              stations={catalog.stations}
+              categories={catalog.categories}
+              products={catalog.products}
+              variants={catalog.variants}
+              overrides={catalog.overrides}
+              onAddStation={addStation}
+              onUpdateStation={updateStation}
+              onDeleteStation={deleteStation}
+              onAssignProducts={assignProductsToStation}
+              onToast={setToast}
+            />
+
             <KdsScreensPanel
               stations={catalog.stations}
               connectedDevices={connectedDevices}
@@ -2313,6 +2333,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             onDiscoverPrinters={discoverLanPrinters}
             onListBluetoothPrinters={listBluetoothPrinters}
             onTestPrinter={testPrinter}
+            onTestPrinterDraft={testPrinterDraft}
+            onOpenKdsScreens={() => setSelectedSection('KDS_SCREENS')}
             onToast={setToast}
           />
         ) : null}

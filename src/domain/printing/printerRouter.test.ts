@@ -153,6 +153,81 @@ describe('printerRouter and ESC/POS binary encoding', () => {
     expect(jobs[0]?.lines.join('\n')).not.toContain('Gringa de Asada');
   });
 
+  it('routes to BLUETOOTH kitchen printers and supports grouping and single-item tickets', () => {
+    const orderWithDupes: PersistedOrderRecord = {
+      ...BASE_ORDER,
+      items: [
+        makeOrderItem('i1', 'st-plancha', 'Taco al Pastor', 'b1'),
+        makeOrderItem('i2', 'st-plancha', 'Taco al Pastor', 'b1'),
+      ],
+    };
+
+    const groupedJobs = buildKitchenPrintJobs({
+      printers: [
+        {
+          id: 'pr-bt',
+          name: 'BT Cocina',
+          connectionType: 'BLUETOOTH',
+          address: 'AA:BB:CC:DD:EE:FF',
+          port: 9100,
+          paperWidthMm: 58,
+          printsReceipts: false,
+          printsKitchen: true,
+          groupIdenticalKitchenItems: true,
+          opensCashDrawer: false,
+          stationIds: ['st-plancha'],
+          isEnabled: true,
+        },
+      ],
+      order: orderWithDupes,
+      stations: [{ id: 'st-plancha', name: 'Plancha' }],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b1',
+    });
+    expect(groupedJobs).toHaveLength(1);
+    expect(groupedJobs[0]?.lines.join('\n')).toContain('2x Taco al Pastor');
+
+    const singleItemJobs = buildKitchenPrintJobs({
+      printers: [
+        {
+          id: 'pr-single',
+          name: 'Etiquetas',
+          connectionType: 'BLUETOOTH',
+          address: 'AA:BB:CC:DD:EE:FF',
+          port: 9100,
+          paperWidthMm: 58,
+          printsReceipts: false,
+          printsKitchen: true,
+          printSingleItemPerTicket: true,
+          opensCashDrawer: false,
+          stationIds: ['st-plancha'],
+          isEnabled: true,
+        },
+      ],
+      order: orderWithDupes,
+      stations: [{ id: 'st-plancha', name: 'Plancha' }],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b1',
+    });
+    expect(singleItemJobs).toHaveLength(2);
+    expect(singleItemJobs[0]?.lines.join('\n')).toContain('1x Taco al Pastor');
+    expect(singleItemJobs[1]?.lines.join('\n')).toContain('1x Taco al Pastor');
+  });
+
   it('validates printer input and builds test ticket lines', () => {
     expect(() =>
       validatePrinterInput({ name: '  ', address: '192.168.1.200', port: 9100 })

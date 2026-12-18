@@ -1,12 +1,17 @@
+import { router, type Href } from 'expo-router';
 import {
+  AlertTriangle,
   Banknote,
   Check,
   CheckCircle2,
   CreditCard,
+  Eye,
   Landmark,
   Minus,
   Plus,
   Printer,
+  RefreshCw,
+  Settings,
   Trash2,
   Users,
   Wallet,
@@ -14,8 +19,10 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -137,6 +144,17 @@ function CheckoutModalContent({
     (s) => s.taxChargeRules
   );
   const catalogProducts = usePosStore((s) => s.catalog?.products);
+  const printers = usePosStore((s) => s.printers);
+  const printOrderTicketLan = usePosStore((s) => s.printOrderTicketLan);
+  const receiptPrinters = useMemo(
+    () => printers.filter((p) => p.isEnabled && p.printsReceipts),
+    [printers]
+  );
+  const hasReceiptPrinter = receiptPrinters.length > 0 && Platform.OS !== 'web';
+  const autoPrintPrinter = useMemo(
+    () => receiptPrinters.find((p) => p.autoPrintReceipts === true) ?? null,
+    [receiptPrinters]
+  );
   const productCategoryById = useMemo(() => {
     const map: Record<string, string | null> = {};
     if (catalogProducts) {
@@ -191,6 +209,60 @@ function CheckoutModalContent({
     paymentInfo: ThermalTicketPaymentInfo;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [printStatus, setPrintStatus] = useState<
+    | { kind: 'IDLE' }
+    | { kind: 'PRINTING'; printerName: string }
+    | { kind: 'SUCCESS'; printerName: string }
+    | { kind: 'ERROR'; message: string }
+  >({ kind: 'IDLE' });
+
+  const triggerDirectReceiptPrint = async (
+    paidOrder: PersistedOrderRecord,
+    paymentInfo: ThermalTicketPaymentInfo,
+    forceReprint = false,
+    preferredPrinterId?: string
+  ) => {
+    const target =
+      (preferredPrinterId
+        ? receiptPrinters.find((p) => p.id === preferredPrinterId)
+        : undefined) ?? receiptPrinters[0];
+    if (!target || Platform.OS === 'web') {
+      if (onOpenTicketPreview) {
+        onClose();
+        onOpenTicketPreview(paidOrder, paymentInfo);
+      }
+      return;
+    }
+    setPrintStatus({ kind: 'PRINTING', printerName: target.name });
+    try {
+      const res = await printOrderTicketLan({
+        order: paidOrder,
+        kind: 'RECEIPT',
+        payment: paymentInfo,
+        printerId: target.id,
+        forceReprint,
+      });
+      if (res.ok) {
+        setPrintStatus({
+          kind: 'SUCCESS',
+          printerName: res.printerName ?? target.name,
+        });
+      } else {
+        setPrintStatus({
+          kind: 'ERROR',
+          message: res.error ?? 'No se pudo imprimir el ticket en la tiquetera.',
+        });
+      }
+    } catch (err: unknown) {
+      setPrintStatus({
+        kind: 'ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo imprimir el ticket en la tiquetera.',
+      });
+    }
+  };
 
   const [checkScale] = useState(() => new Animated.Value(0.4));
   const [checkOpacity] = useState(() => new Animated.Value(0));
@@ -352,6 +424,15 @@ function CheckoutModalContent({
       if (result.closed) {
         setCurrentOrder(result.paidOrder);
         setReceiptFeedback(result);
+        setPrintStatus({ kind: 'IDLE' });
+        if (autoPrintPrinter && Platform.OS !== 'web') {
+          void triggerDirectReceiptPrint(
+            result.paidOrder,
+            result.paymentInfo,
+            false,
+            autoPrintPrinter.id
+          );
+        }
         return;
       }
 
@@ -481,6 +562,15 @@ function CheckoutModalContent({
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
       setReceiptFeedback(result);
+      setPrintStatus({ kind: 'IDLE' });
+      if (result.closed && autoPrintPrinter && Platform.OS !== 'web') {
+        void triggerDirectReceiptPrint(
+          result.paidOrder,
+          result.paymentInfo,
+          false,
+          autoPrintPrinter.id
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo registrar el cobro.');
     } finally {
@@ -607,12 +697,131 @@ function CheckoutModalContent({
             </Text>
           )}
 
+          {printStatus.kind === 'PRINTING' ? (
+            <View
+              style={[
+                styles.printBanner,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={[styles.printBannerText, { color: colors.primary }]}>
+                Imprimiendo en {printStatus.printerName}...
+              </Text>
+            </View>
+          ) : printStatus.kind === 'SUCCESS' ? (
+            <View
+              style={[
+                styles.printBanner,
+                {
+                  backgroundColor: colors.successSoft,
+                  borderColor: colors.successBorder,
+                },
+              ]}>
+              <CheckCircle2 size={16} color={colors.success} />
+              <Text style={[styles.printBannerText, { color: colors.success }]}>
+                Ticket impreso en {printStatus.printerName}
+              </Text>
+            </View>
+          ) : printStatus.kind === 'ERROR' ? (
+            <View
+              style={[
+                styles.printErrorBox,
+                {
+                  backgroundColor: colors.dangerSoft,
+                  borderColor: colors.dangerBorder,
+                },
+              ]}>
+              <View style={styles.printErrorTop}>
+                <AlertTriangle size={16} color={colors.danger} />
+                <Text style={[styles.printBannerText, { color: colors.danger }]}>
+                  No se imprimió: {printStatus.message}
+                </Text>
+                <Pressable
+                  onPress={() => setPrintStatus({ kind: 'IDLE' })}
+                  hitSlop={8}>
+                  <X size={16} color={colors.danger} />
+                </Pressable>
+              </View>
+              <View style={styles.printErrorActions}>
+                <Pressable
+                  onPress={() =>
+                    void triggerDirectReceiptPrint(
+                      receiptFeedback.paidOrder,
+                      receiptFeedback.paymentInfo,
+                      true
+                    )
+                  }
+                  style={[
+                    styles.printErrorBtn,
+                    { backgroundColor: colors.danger },
+                  ]}>
+                  <RefreshCw size={13} color="#FFFFFF" />
+                  <Text style={styles.printErrorBtnWhite}>Reintentar</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    router.push('/admin?tab=PRINTERS' as Href);
+                  }}
+                  style={[
+                    styles.printErrorBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.dangerBorder,
+                      borderWidth: 1,
+                    },
+                  ]}>
+                  <Settings size={13} color={colors.danger} />
+                  <Text style={[styles.printErrorBtnText, { color: colors.danger }]}>
+                    Ir a Impresoras
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.successActions}>
             {!receiptFeedback.closed ? (
               <Pressable
                 onPress={handleContinueNextPart}
                 style={[styles.doneBtn, { backgroundColor: colors.primary }]}>
                 <Text style={styles.doneBtnText}>Cobrar siguiente parte</Text>
+              </Pressable>
+            ) : null}
+
+            {hasReceiptPrinter ? (
+              <Pressable
+                disabled={printStatus.kind === 'PRINTING'}
+                onPress={() =>
+                  void triggerDirectReceiptPrint(
+                    receiptFeedback.paidOrder,
+                    receiptFeedback.paymentInfo,
+                    printStatus.kind === 'SUCCESS'
+                  )
+                }
+                style={[
+                  styles.printSecondaryBtn,
+                  {
+                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.primarySoft,
+                    opacity: printStatus.kind === 'PRINTING' ? 0.6 : 1,
+                  },
+                ]}>
+                {printStatus.kind === 'PRINTING' ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Printer size={17} color={colors.primary} />
+                )}
+                <Text style={[styles.printSecondaryText, { color: colors.primary }]}>
+                  {printStatus.kind === 'PRINTING'
+                    ? 'Imprimiendo...'
+                    : printStatus.kind === 'SUCCESS'
+                      ? 'Reimprimir ticket'
+                      : 'Imprimir ticket'}
+                </Text>
               </Pressable>
             ) : null}
 
@@ -626,13 +835,21 @@ function CheckoutModalContent({
                 style={[
                   styles.printSecondaryBtn,
                   {
-                    borderColor: colors.primaryBorder,
-                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
                   },
                 ]}>
-                <Printer size={17} color={colors.primary} />
-                <Text style={[styles.printSecondaryText, { color: colors.primary }]}>
-                  Imprimir ticket
+                {hasReceiptPrinter ? (
+                  <Eye size={16} color={colors.inkSecondary} />
+                ) : (
+                  <Printer size={17} color={colors.primary} />
+                )}
+                <Text
+                  style={[
+                    styles.printSecondaryText,
+                    { color: hasReceiptPrinter ? colors.inkSecondary : colors.primary },
+                  ]}>
+                  {hasReceiptPrinter ? 'Ver vista previa' : 'Imprimir ticket'}
                 </Text>
               </Pressable>
             ) : null}
@@ -1755,5 +1972,61 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '800',
+  },
+  printBanner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  printBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 17,
+  },
+  printErrorBox: {
+    width: '100%',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+    marginBottom: 10,
+  },
+  printErrorTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  printErrorActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  printErrorBtn: {
+    flex: 1,
+    minWidth: 120,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+  },
+  printErrorBtnWhite: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  printErrorBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
   },
 });

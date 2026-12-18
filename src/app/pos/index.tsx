@@ -2575,7 +2575,7 @@ export default function PosScreen() {
         onClose={() => setCheckoutOrder(null)}
         onOpenTicketPreview={(paidOrder, paymentInfo) => {
           setCheckoutOrder(null);
-          void requestDirectPrint({
+          setThermalPreview({
             order: paidOrder,
             kind: 'RECEIPT',
             payment: paymentInfo,

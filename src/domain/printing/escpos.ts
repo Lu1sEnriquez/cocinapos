@@ -184,7 +184,36 @@ function formatKitchenTicketLines(params: {
   return lines;
 }
 
-export function buildStationKitchenTicketLines(params: {
+function groupIdenticalKitchenSubset(
+  items: PersistedOrderRecord['items']
+): PersistedOrderRecord['items'] {
+  const byKey = new Map<string, PersistedOrderRecord['items'][number]>();
+  const ordered: PersistedOrderRecord['items'] = [];
+  for (const item of items) {
+    const modSig = item.modifiers
+      .map((m) => `${m.modifierId}:${m.quantity}:${m.isAllergy ? '1' : '0'}`)
+      .sort()
+      .join('|');
+    const key = [
+      item.productId,
+      item.variantId,
+      item.courseNumber,
+      (item.notes ?? '').trim().toLowerCase(),
+      modSig,
+    ].join('::');
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.quantity += item.quantity;
+    } else {
+      const clone = { ...item };
+      byKey.set(key, clone);
+      ordered.push(clone);
+    }
+  }
+  return ordered;
+}
+
+export function buildStationKitchenTickets(params: {
   order: PersistedOrderRecord;
   store: StoreProfile;
   paperWidth: ThermalPaperWidth;
@@ -193,7 +222,9 @@ export function buildStationKitchenTicketLines(params: {
   stationIds?: readonly string[];
   stationName?: string | null;
   batchId?: string | null;
-}): string[] {
+  singleItemPerTicket?: boolean;
+  groupIdenticalItems?: boolean;
+}): string[][] {
   const {
     order,
     paperWidth,
@@ -202,6 +233,8 @@ export function buildStationKitchenTicketLines(params: {
     stationIds,
     stationName = null,
     batchId = null,
+    singleItemPerTicket = false,
+    groupIdenticalItems = false,
   } = params;
 
   const targetStationIds =
@@ -242,14 +275,67 @@ export function buildStationKitchenTicketLines(params: {
     ? `*** COMANDA ${stationName.toUpperCase()} ***`
     : '*** COMANDA COCINA ***';
 
-  return formatKitchenTicketLines({
-    order,
-    paperWidth,
-    diningOptionName,
-    headerTitle,
-    dateStr,
-    printableItems,
+  if (singleItemPerTicket) {
+    const tickets: string[][] = [];
+    for (const item of printableItems) {
+      const copies = Math.max(1, Math.trunc(item.quantity));
+      for (let c = 0; c < copies; c += 1) {
+        tickets.push(
+          formatKitchenTicketLines({
+            order,
+            paperWidth,
+            diningOptionName,
+            headerTitle,
+            dateStr,
+            printableItems: [{ ...item, quantity: 1 }],
+          })
+        );
+      }
+    }
+    return tickets;
+  }
+
+  const finalItems = groupIdenticalItems
+    ? (() => {
+        const seats = Array.from(new Set(printableItems.map((i) => i.seatNumber))).sort(
+          (a, b) => a - b
+        );
+        return seats.flatMap((seat) =>
+          groupIdenticalKitchenSubset(
+            printableItems.filter((i) => i.seatNumber === seat)
+          )
+        );
+      })()
+    : printableItems;
+
+  return [
+    formatKitchenTicketLines({
+      order,
+      paperWidth,
+      diningOptionName,
+      headerTitle,
+      dateStr,
+      printableItems: finalItems,
+    }),
+  ];
+}
+
+export function buildStationKitchenTicketLines(params: {
+  order: PersistedOrderRecord;
+  store: StoreProfile;
+  paperWidth: ThermalPaperWidth;
+  diningOptionName?: string;
+  stationId?: string | null;
+  stationIds?: readonly string[];
+  stationName?: string | null;
+  batchId?: string | null;
+  groupIdenticalItems?: boolean;
+}): string[] {
+  const tickets = buildStationKitchenTickets({
+    ...params,
+    singleItemPerTicket: false,
   });
+  return tickets[0] ?? [];
 }
 
 function formatReceiptDate(iso: string): string {

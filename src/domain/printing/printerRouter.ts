@@ -3,7 +3,7 @@ import type { PersistedOrderRecord } from '../../data/repository';
 import type { StoreProfile } from '../../store/usePosStore';
 import {
   buildEscPosPayload,
-  buildStationKitchenTicketLines,
+  buildStationKitchenTickets,
   encodeEscPosPayloadBase64,
 } from './escpos';
 
@@ -34,9 +34,8 @@ export function validatePrinterInput(input: {
 }
 
 /**
- * Builds TCP_LAN ESC/POS print jobs for all enabled kitchen printers,
- * filtering items by each printer's assigned stationIds and skipping printers
- * with zero matching items in the dispatched batch.
+ * Builds ESC/POS print jobs for all enabled kitchen printers (both TCP_LAN and BLUETOOTH),
+ * filtering items by each printer's assigned stationIds and respecting single-item and grouping flags.
  */
 export function buildKitchenPrintJobs(params: {
   printers: readonly PrinterConfig[];
@@ -52,11 +51,7 @@ export function buildKitchenPrintJobs(params: {
   const jobs: KitchenPrintJob[] = [];
 
   for (const printer of printers) {
-    if (
-      !printer.isEnabled ||
-      printer.connectionType !== 'TCP_LAN' ||
-      !printer.printsKitchen
-    ) {
+    if (!printer.isEnabled || !printer.printsKitchen) {
       continue;
     }
 
@@ -68,7 +63,7 @@ export function buildKitchenPrintJobs(params: {
             .join(' / ') || printer.name
         : null;
 
-    const lines = buildStationKitchenTicketLines({
+    const tickets = buildStationKitchenTickets({
       order,
       store,
       paperWidth: printer.paperWidthMm,
@@ -76,18 +71,19 @@ export function buildKitchenPrintJobs(params: {
       stationIds: printer.stationIds,
       stationName: stationLabel,
       batchId,
+      singleItemPerTicket: printer.printSingleItemPerTicket === true,
+      groupIdenticalItems: printer.groupIdenticalKitchenItems === true,
     });
 
-    if (lines.length === 0) {
-      continue;
+    for (const lines of tickets) {
+      if (lines.length === 0) continue;
+      const payload = buildEscPosPayload(lines, {
+        autoCut: printer.autoCut,
+        feedLines: printer.feedLines,
+      });
+      const payloadBase64 = encodeEscPosPayloadBase64(payload);
+      jobs.push({ printer, lines, payloadBase64 });
     }
-
-    const payload = buildEscPosPayload(lines, {
-      autoCut: printer.autoCut,
-      feedLines: printer.feedLines,
-    });
-    const payloadBase64 = encodeEscPosPayloadBase64(payload);
-    jobs.push({ printer, lines, payloadBase64 });
   }
 
   return jobs;
