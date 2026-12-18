@@ -14,6 +14,8 @@ declare module 'upng-js' {
     images: ArrayBufferLike[],
     width: number,
     height: number,
-    cnum: number
+    cnum: number,
+    dels?: number[],
+    forbidPlte?: boolean
   ): ArrayBuffer;
 }

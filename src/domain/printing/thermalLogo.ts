@@ -228,9 +228,9 @@ export function convertRgbaToThermalLogo(input: {
           blackPixels += 1;
           packed[y * widthBytes + (x >> 3)] |= 0x80 >> (x & 7);
           const p = idx * 4;
-          previewRgba[p] = 17;
-          previewRgba[p + 1] = 17;
-          previewRgba[p + 2] = 17;
+          previewRgba[p] = 0;
+          previewRgba[p + 1] = 0;
+          previewRgba[p + 2] = 0;
           previewRgba[p + 3] = 255;
         } else {
           const p = idx * 4;
@@ -259,9 +259,9 @@ export function convertRgbaToThermalLogo(input: {
         if (isBlack) {
           blackPixels += 1;
           packed[y * widthBytes + (x >> 3)] |= 0x80 >> (x & 7);
-          previewRgba[p] = 17;
-          previewRgba[p + 1] = 17;
-          previewRgba[p + 2] = 17;
+          previewRgba[p] = 0;
+          previewRgba[p + 1] = 0;
+          previewRgba[p + 2] = 0;
           previewRgba[p + 3] = 255;
         } else {
           previewRgba[p] = 255;

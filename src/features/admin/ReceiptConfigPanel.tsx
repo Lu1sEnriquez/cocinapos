@@ -88,8 +88,7 @@ interface ReceiptConfigPanelProps {
 }
 
 const THRESHOLD_PRESETS: { value: number; label: string }[] = [
-  { value: 95, label: 'Suave' },
-  { value: 125, label: 'Claro' },
+  { value: 100, label: 'Suave' },
   { value: 145, label: 'Normal' },
   { value: 175, label: 'Fuerte' },
   { value: 205, label: 'Oscuro' },
@@ -197,8 +196,8 @@ export function ReceiptConfigPanel({
     if (pickingImage) return;
     setPickingImage(true);
     try {
-      const uri = await pickImageAsDataUri([4, 3], {
-        allowsEditing: false,
+      const uri = await pickImageAsDataUri(null, {
+        allowsEditing: true,
         quality: 0.9,
       });
       if (!uri) return;
@@ -311,7 +310,7 @@ export function ReceiptConfigPanel({
             ]}>
             <ImagePlus size={15} color={colors.primary} />
             <Text style={[styles.primaryBtnText, { color: colors.primary }]}>
-              {usingCustomThermalLogo ? 'Cambiar logo térmico' : 'Subir logo térmico'}
+              {usingCustomThermalLogo ? 'Cambiar y recortar' : 'Subir y recortar logo'}
             </Text>
           </Pressable>
 
@@ -392,9 +391,11 @@ export function ReceiptConfigPanel({
                     </View>
                   ) : draft.thermalLogoPreviewUri ? (
                     <Image
+                      key={`preview-${conversionKey}-${draft.thermalLogoPreviewUri.length}`}
                       source={{ uri: draft.thermalLogoPreviewUri }}
                       style={styles.compareImg}
                       contentFit="contain"
+                      cachePolicy="none"
                     />
                   ) : (
                     <Text style={[styles.loadingText, { color: colors.inkMuted }]}>
@@ -549,7 +550,7 @@ export function ReceiptConfigPanel({
                 <View style={styles.presetRow}>
                   {THRESHOLD_PRESETS.map((preset) => {
                     const active =
-                      Math.abs(draft.thermalLogoThreshold - preset.value) <= 10;
+                      Math.abs(draft.thermalLogoThreshold - preset.value) <= 15;
                     return (
                       <Pressable
                         key={preset.value}
@@ -889,6 +890,7 @@ export function ReceiptConfigPanel({
             {previewLogoUri ? (
               <View style={styles.paperLogoWrap}>
                 <Image
+                  key={`paper-${conversionKey}-${previewLogoUri.length}`}
                   source={{ uri: previewLogoUri }}
                   style={[
                     styles.paperLogo,
@@ -908,6 +910,7 @@ export function ReceiptConfigPanel({
                       : null,
                   ]}
                   contentFit="contain"
+                  cachePolicy="none"
                 />
               </View>
             ) : null}
@@ -1120,14 +1123,12 @@ const styles = StyleSheet.create({
   presetRow: {
     flex: 1,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 5,
   },
   presetChip: {
-    flexGrow: 1,
-    minWidth: 50,
-    paddingVertical: 7,
-    paddingHorizontal: 6,
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
     borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',

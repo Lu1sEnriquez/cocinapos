@@ -1,14 +1,16 @@
-import jpeg from 'jpeg-js';
 import { Platform } from 'react-native';
-import UPNG from 'upng-js';
 import {
   convertRgbaToThermalLogo,
   decodeBase64ToBytes,
-  encodeBytesToBase64,
   type ThermalLogoOptions,
   type ThermalLogoRaster,
   type ThermalLogoWarning,
 } from '@/domain/printing/thermalLogo';
+import {
+  decodePngOrJpegBytes,
+  encodeRgbaToLosslessPngDataUri,
+  type DecodedRgbaImage,
+} from '@/utils/thermalLogoCodec';
 
 export interface ProcessedThermalLogo {
   raster: ThermalLogoRaster;
@@ -20,26 +22,6 @@ export interface ProcessedThermalLogo {
   inkCoverage: number;
   hadTransparency: boolean;
   warnings: ThermalLogoWarning[];
-}
-
-interface DecodedRgbaImage {
-  rgba: Uint8Array;
-  width: number;
-  height: number;
-}
-
-function isPngSignature(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  );
-}
-
-function isJpegSignature(bytes: Uint8Array): boolean {
-  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 }
 
 function parseDataUriBytes(dataUri: string): Uint8Array | null {
@@ -78,7 +60,6 @@ async function decodeImageOnWeb(uri: string): Promise<DecodedRgbaImage> {
         reject(new Error('No se pudieron leer las dimensiones de la imagen.'));
         return;
       }
-      // Cap very large images before reading ImageData so conversion stays fast in browser
       const maxDim = 900;
       const scale = Math.min(1, maxDim / Math.max(width, height));
       const canvasW = Math.max(1, Math.round(width * scale));
@@ -113,50 +94,13 @@ async function decodeImageOnWeb(uri: string): Promise<DecodedRgbaImage> {
 
 async function decodeImageOnNative(uri: string): Promise<DecodedRgbaImage> {
   const bytes = await loadUriAsBytes(uri);
-  if (isPngSignature(bytes)) {
-    const decoded = UPNG.decode(bytes);
-    const frames = UPNG.toRGBA8(decoded);
-    const first = frames[0];
-    if (!first) {
-      throw new Error('El archivo PNG no contiene píxeles válidos.');
-    }
-    return {
-      rgba: new Uint8Array(first),
-      width: decoded.width,
-      height: decoded.height,
-    };
-  }
-  if (isJpegSignature(bytes)) {
-    const decoded = jpeg.decode(bytes, {
-      useTArray: true,
-      formatAsRGBA: true,
-      tolerantDecoding: true,
-      maxMemoryUsageInMB: 64,
-    });
-    return {
-      rgba: decoded.data,
-      width: decoded.width,
-      height: decoded.height,
-    };
-  }
-  throw new Error(
-    'Formato no compatible en móvil para vista previa térmica. Usa una imagen PNG o JPG.'
-  );
-}
-
-function encodePreviewPngDataUri(
-  previewRgba: Uint8Array,
-  width: number,
-  height: number
-): string {
-  const pngBuffer = UPNG.encode([previewRgba.buffer], width, height, 2);
-  return `data:image/png;base64,${encodeBytesToBase64(new Uint8Array(pngBuffer))}`;
+  return decodePngOrJpegBytes(bytes);
 }
 
 /**
  * Decodes an image URI (data URI or file/http URI), converts it to a 1-bit monochrome
  * thermal bitmap with transparency composited on white, and produces both the ESC/POS
- * `GS v 0` raster payload and an exact 1-bit PNG preview data URI.
+ * `GS v 0` raster payload and an exact lossless PNG preview data URI.
  */
 export async function processThermalLogoImage(
   sourceUri: string,
@@ -174,7 +118,7 @@ export async function processThermalLogoImage(
     options,
   });
 
-  const previewDataUri = encodePreviewPngDataUri(
+  const previewDataUri = encodeRgbaToLosslessPngDataUri(
     converted.previewRgba,
     converted.width,
     converted.height

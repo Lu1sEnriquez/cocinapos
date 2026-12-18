@@ -3,23 +3,31 @@ import { Alert, Platform } from 'react-native';
 
 async function launchSelectedImageSource(
   source: 'CAMERA' | 'LIBRARY',
-  aspect: [number, number],
+  aspect: [number, number] | null,
   options?: { allowsEditing?: boolean; quality?: number }
 ): Promise<string | null> {
   const allowsEditing = options?.allowsEditing ?? true;
   const quality = options?.quality ?? 0.65;
+  const pickerOpts: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ['images'],
+    allowsEditing,
+    ...(allowsEditing && aspect ? { aspect } : {}),
+    quality,
+    base64: true,
+    ...(Platform.OS === 'ios'
+      ? {
+          preferredAssetRepresentationMode:
+            ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        }
+      : {}),
+  };
+
   if (source === 'CAMERA') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
       throw new Error('Se necesita permiso para usar la cámara y tomar la foto.');
     }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing,
-      aspect,
-      quality,
-      base64: true,
-    });
+    const result = await ImagePicker.launchCameraAsync(pickerOpts);
     if (result.canceled || !result.assets || result.assets.length === 0) {
       return null;
     }
@@ -41,13 +49,7 @@ async function launchSelectedImageSource(
     }
   }
 
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    allowsEditing,
-    aspect,
-    quality,
-    base64: true,
-  });
+  const result = await ImagePicker.launchImageLibraryAsync(pickerOpts);
 
   if (result.canceled || !result.assets || result.assets.length === 0) {
     return null;
@@ -69,7 +71,7 @@ async function launchSelectedImageSource(
  * or opens the browser file picker on Web, returning a ready-to-render data URI.
  */
 export async function pickImageAsDataUri(
-  aspect: [number, number] = [1, 1],
+  aspect: [number, number] | null = [1, 1],
   options?: { allowsEditing?: boolean; quality?: number }
 ): Promise<string | null> {
   if (Platform.OS === 'web') {
