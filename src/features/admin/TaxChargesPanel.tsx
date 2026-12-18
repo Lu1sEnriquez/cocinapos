@@ -1,12 +1,13 @@
 import {
-  Check,
+  Ban,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Package,
   Percent,
   Plus,
-  Search,
+  Tag,
   Trash2,
-  X,
 } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -19,13 +20,15 @@ import type {
 } from '@/data/seed/taqueriaSeed';
 import { formatBpsPercent, parsePercentToBps } from '@/domain/pricing/channelFees';
 import type { TaxChargeRule, TaxChargeScope } from '@/domain/pricing/taxCharges';
-import type { TaxType } from '@/domain/types';
+import type { ProductVariant, TaxType } from '@/domain/types';
 import { useAppTheme } from '@/ui/useAppTheme';
+import { CatalogSelectionModal } from './CatalogSelectionModal';
 
 interface TaxChargesPanelProps {
   rules: readonly TaxChargeRule[];
   categories: readonly SeedCategory[];
   products: readonly SeedProductMeta[];
+  variants: readonly ProductVariant[];
   paymentMethods: readonly SeedPaymentMethod[];
   diningOptions: readonly SeedDiningOption[];
   onAddRule: (rule: Omit<TaxChargeRule, 'id'>) => void;
@@ -42,10 +45,18 @@ interface RuleDraft {
   scope: TaxChargeScope;
   categoryIds: string[];
   productIds: string[];
+  excludedCategoryIds: string[];
   excludedProductIds: string[];
   paymentMethodIds: string[];
   diningOptionIds: string[];
 }
+
+type ActivePickerKind =
+  | 'INCLUDE_CATEGORIES'
+  | 'INCLUDE_PRODUCTS'
+  | 'EXCLUDE_CATEGORIES'
+  | 'EXCLUDE_PRODUCTS'
+  | null;
 
 function createEmptyDraft(): RuleDraft {
   return {
@@ -56,6 +67,7 @@ function createEmptyDraft(): RuleDraft {
     scope: 'ALL_ITEMS',
     categoryIds: [],
     productIds: [],
+    excludedCategoryIds: [],
     excludedProductIds: [],
     paymentMethodIds: [],
     diningOptionIds: [],
@@ -72,6 +84,7 @@ function ruleToDraft(rule: TaxChargeRule): RuleDraft {
     scope: rule.scope,
     categoryIds: [...rule.categoryIds],
     productIds: [...rule.productIds],
+    excludedCategoryIds: [...(rule.excludedCategoryIds ?? [])],
     excludedProductIds: [...rule.excludedProductIds],
     paymentMethodIds: [...rule.paymentMethodIds],
     diningOptionIds: [...rule.diningOptionIds],
@@ -82,11 +95,91 @@ function toggleId(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 }
 
+function summarizeNames(names: readonly string[], emptyLabel: string): string {
+  if (names.length === 0) return emptyLabel;
+  if (names.length <= 3) return names.join(', ');
+  return `${names.slice(0, 3).join(', ')} y ${names.length - 3} más`;
+}
+
+function SelectorRow({
+  icon: Icon,
+  title,
+  summary,
+  count,
+  tone = 'primary',
+  onPress,
+}: {
+  icon: typeof Tag;
+  title: string;
+  summary: string;
+  count: number;
+  tone?: 'primary' | 'danger';
+  onPress: () => void;
+}) {
+  const { colors } = useAppTheme();
+  const isDanger = tone === 'danger';
+  const iconBg =
+    count > 0
+      ? isDanger
+        ? colors.dangerSoft
+        : colors.primarySoft
+      : colors.surfaceMuted;
+  const iconColor =
+    count > 0
+      ? isDanger
+        ? colors.danger
+        : colors.primary
+      : colors.inkSecondary;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.selectorRow,
+        {
+          backgroundColor: colors.surface,
+          borderColor:
+            count > 0
+              ? isDanger
+                ? colors.dangerBorder
+                : colors.primaryBorder
+              : colors.borderStrong,
+        },
+        pressed && { opacity: 0.85 },
+      ]}>
+      <View style={[styles.selectorIconBox, { backgroundColor: iconBg }]}>
+        <Icon size={17} color={iconColor} />
+      </View>
+      <View style={styles.selectorTextCol}>
+        <Text style={[styles.selectorTitle, { color: colors.ink }]}>{title}</Text>
+        <Text
+          style={[
+            styles.selectorSummary,
+            {
+              color:
+                count > 0 && isDanger ? colors.danger : colors.inkSecondary,
+            },
+          ]}
+          numberOfLines={1}>
+          {summary}
+        </Text>
+      </View>
+      {count > 0 ? (
+        <View style={[styles.selectorCountBadge, { backgroundColor: iconBg }]}>
+          <Text style={[styles.selectorCountText, { color: iconColor }]}>{count}</Text>
+        </View>
+      ) : null}
+      <ChevronRight size={17} color={colors.inkMuted} />
+    </Pressable>
+  );
+}
+
 function RuleEditorForm({
   draft,
   onChange,
   categories,
   products,
+  variants,
   paymentMethods,
   diningOptions,
   onCancel,
@@ -98,6 +191,7 @@ function RuleEditorForm({
   onChange: (next: RuleDraft) => void;
   categories: readonly SeedCategory[];
   products: readonly SeedProductMeta[];
+  variants: readonly ProductVariant[];
   paymentMethods: readonly SeedPaymentMethod[];
   diningOptions: readonly SeedDiningOption[];
   onCancel: () => void;
@@ -106,37 +200,32 @@ function RuleEditorForm({
   saveLabel: string;
 }) {
   const { colors } = useAppTheme();
-  const [showExcludePicker, setShowExcludePicker] = useState(
-    draft.excludedProductIds.length > 0
-  );
-  const [productQuery, setProductQuery] = useState('');
+  const [activePicker, setActivePicker] = useState<ActivePickerKind>(null);
 
   const activePaymentMethods = paymentMethods.filter((m) => m.isActive !== false);
   const activeDiningOptions = diningOptions.filter((d) => d.isActive !== false);
-  const normalizedQuery = productQuery.trim().toLowerCase();
-  const filteredProducts = normalizedQuery
-    ? products.filter((p) =>
-        p.product.name.toLowerCase().includes(normalizedQuery)
-      )
-    : products;
 
-  // Candidate products for exclusion: all products if ALL_ITEMS, or products in chosen categories if CATEGORIES
-  const exclusionCandidates =
-    draft.scope === 'CATEGORIES' && draft.categoryIds.length > 0
-      ? filteredProducts.filter(
-          (p) =>
-            p.product.categoryId !== null &&
-            draft.categoryIds.includes(p.product.categoryId)
-        )
-      : filteredProducts;
+  const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+  const productNameById = new Map(products.map((p) => [p.product.id, p.product.name]));
+
+  const includedCatNames = draft.categoryIds
+    .map((id) => categoryNameById.get(id))
+    .filter((n): n is string => Boolean(n));
+  const includedProdNames = draft.productIds
+    .map((id) => productNameById.get(id))
+    .filter((n): n is string => Boolean(n));
+  const excludedCatNames = draft.excludedCategoryIds
+    .map((id) => categoryNameById.get(id))
+    .filter((n): n is string => Boolean(n));
+  const excludedProdNames = draft.excludedProductIds
+    .map((id) => productNameById.get(id))
+    .filter((n): n is string => Boolean(n));
 
   return (
     <View style={styles.editorStack}>
       <View style={styles.twoColRow}>
         <View style={styles.nameCol}>
-          <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-            Nombre
-          </Text>
+          <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>Nombre</Text>
           <TextInput
             value={draft.name}
             onChangeText={(name) => onChange({ ...draft, name })}
@@ -247,216 +336,55 @@ function RuleEditorForm({
         </View>
       </View>
 
+      {/* Full-screen picker launcher rows for inclusions */}
       {draft.scope === 'CATEGORIES' ? (
-        <View
-          style={[
-            styles.subPickerBox,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <Text style={[styles.subPickerTitle, { color: colors.ink }]}>
-            Selecciona categorías ({draft.categoryIds.length})
-          </Text>
-          <View style={styles.pillRow}>
-            {categories.map((cat) => {
-              const active = draft.categoryIds.includes(cat.id);
-              return (
-                <Pressable
-                  key={cat.id}
-                  onPress={() =>
-                    onChange({
-                      ...draft,
-                      categoryIds: toggleId(draft.categoryIds, cat.id),
-                    })
-                  }
-                  style={[
-                    styles.checkChip,
-                    {
-                      borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active
-                        ? colors.primarySoft
-                        : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <View
-                    style={[
-                      styles.tinyBox,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primary : colors.surface,
-                      },
-                    ]}>
-                    {active ? <Check size={10} color="#FFFFFF" strokeWidth={3} /> : null}
-                  </View>
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: active ? colors.primary : colors.ink },
-                    ]}>
-                    {cat.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+        <SelectorRow
+          icon={Tag}
+          title="Categorías donde aplica"
+          summary={summarizeNames(includedCatNames, 'Toca para elegir categorías')}
+          count={draft.categoryIds.length}
+          onPress={() => setActivePicker('INCLUDE_CATEGORIES')}
+        />
       ) : null}
 
       {draft.scope === 'PRODUCTS' ? (
-        <View
-          style={[
-            styles.subPickerBox,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <Text style={[styles.subPickerTitle, { color: colors.ink }]}>
-            Selecciona artículos ({draft.productIds.length})
-          </Text>
-          {products.length > 6 ? (
-            <View
-              style={[
-                styles.searchWrap,
-                { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-              ]}>
-              <Search size={14} color={colors.inkMuted} />
-              <TextInput
-                value={productQuery}
-                onChangeText={setProductQuery}
-                placeholder="Buscar artículo..."
-                placeholderTextColor={colors.inkMuted}
-                style={[styles.searchInput, { color: colors.ink }]}
-              />
-            </View>
-          ) : null}
-          <View style={styles.pillRow}>
-            {filteredProducts.map((meta) => {
-              const active = draft.productIds.includes(meta.product.id);
-              return (
-                <Pressable
-                  key={meta.product.id}
-                  onPress={() =>
-                    onChange({
-                      ...draft,
-                      productIds: toggleId(draft.productIds, meta.product.id),
-                    })
-                  }
-                  style={[
-                    styles.checkChip,
-                    {
-                      borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active
-                        ? colors.primarySoft
-                        : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <View
-                    style={[
-                      styles.tinyBox,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primary : colors.surface,
-                      },
-                    ]}>
-                    {active ? <Check size={10} color="#FFFFFF" strokeWidth={3} /> : null}
-                  </View>
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: active ? colors.primary : colors.ink },
-                    ]}>
-                    {meta.product.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+        <SelectorRow
+          icon={Package}
+          title="Artículos donde aplica"
+          summary={summarizeNames(includedProdNames, 'Toca para elegir artículos con foto')}
+          count={draft.productIds.length}
+          onPress={() => setActivePicker('INCLUDE_PRODUCTS')}
+        />
       ) : null}
 
-      {draft.scope !== 'PRODUCTS' ? (
-        <View style={styles.fieldBlock}>
-          <Pressable
-            onPress={() => setShowExcludePicker((v) => !v)}
-            style={styles.excludeToggleRow}>
-            <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-              Omitir artículos específicos
-              {draft.excludedProductIds.length > 0
-                ? ` (${draft.excludedProductIds.length} omitidos)`
-                : ' (opcional)'}
-            </Text>
-            {showExcludePicker ? (
-              <ChevronUp size={15} color={colors.inkSecondary} />
-            ) : (
-              <ChevronDown size={15} color={colors.inkSecondary} />
-            )}
-          </Pressable>
-
-          {showExcludePicker ? (
-            <View
-              style={[
-                styles.subPickerBox,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <Text style={[styles.hintText, { color: colors.inkMuted }]}>
-                Los artículos marcados aquí quedarán exentos de esta regla.
-              </Text>
-              {products.length > 6 ? (
-                <View
-                  style={[
-                    styles.searchWrap,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Search size={14} color={colors.inkMuted} />
-                  <TextInput
-                    value={productQuery}
-                    onChangeText={setProductQuery}
-                    placeholder="Buscar artículo a omitir..."
-                    placeholderTextColor={colors.inkMuted}
-                    style={[styles.searchInput, { color: colors.ink }]}
-                  />
-                </View>
-              ) : null}
-              <View style={styles.pillRow}>
-                {exclusionCandidates.map((meta) => {
-                  const excluded = draft.excludedProductIds.includes(meta.product.id);
-                  return (
-                    <Pressable
-                      key={meta.product.id}
-                      onPress={() =>
-                        onChange({
-                          ...draft,
-                          excludedProductIds: toggleId(
-                            draft.excludedProductIds,
-                            meta.product.id
-                          ),
-                        })
-                      }
-                      style={[
-                        styles.checkChip,
-                        {
-                          borderColor: excluded ? colors.danger : colors.borderStrong,
-                          backgroundColor: excluded
-                            ? colors.dangerSoft
-                            : colors.surfaceSubtle,
-                        },
-                      ]}>
-                      {excluded ? <X size={12} color={colors.danger} /> : null}
-                      <Text
-                        style={[
-                          styles.chipText,
-                          { color: excluded ? colors.danger : colors.ink },
-                        ]}>
-                        {meta.product.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+      {/* Full-screen picker launcher rows for exclusions */}
+      <View style={styles.fieldBlock}>
+        <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
+          Exclusiones (opcional)
+        </Text>
+        <View style={styles.selectorsStack}>
+          {draft.scope === 'ALL_ITEMS' ? (
+            <SelectorRow
+              icon={Ban}
+              tone="danger"
+              title="Excluir categorías"
+              summary={summarizeNames(excludedCatNames, 'Ninguna categoría excluida')}
+              count={draft.excludedCategoryIds.length}
+              onPress={() => setActivePicker('EXCLUDE_CATEGORIES')}
+            />
+          ) : null}
+          {draft.scope !== 'PRODUCTS' ? (
+            <SelectorRow
+              icon={Ban}
+              tone="danger"
+              title="Excluir artículos"
+              summary={summarizeNames(excludedProdNames, 'Ningún artículo excluido')}
+              count={draft.excludedProductIds.length}
+              onPress={() => setActivePicker('EXCLUDE_PRODUCTS')}
+            />
           ) : null}
         </View>
-      ) : null}
+      </View>
 
       <View style={styles.fieldBlock}>
         <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
@@ -591,9 +519,7 @@ function RuleEditorForm({
           <Pressable
             onPress={onCancel}
             style={[styles.secondaryBtn, { borderColor: colors.borderStrong }]}>
-            <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
-              Cancelar
-            </Text>
+            <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>Cancelar</Text>
           </Pressable>
           <Pressable
             onPress={onSave}
@@ -602,6 +528,69 @@ function RuleEditorForm({
           </Pressable>
         </View>
       </View>
+
+      {/* Full-screen Modals */}
+      <CatalogSelectionModal
+        visible={activePicker === 'INCLUDE_CATEGORIES'}
+        mode="CATEGORIES"
+        title="Elegir categorías"
+        subtitle="La regla aplicará a los artículos de estas categorías"
+        selectedIds={draft.categoryIds}
+        categories={categories}
+        products={products}
+        onClose={() => setActivePicker(null)}
+        onApply={(categoryIds) => onChange({ ...draft, categoryIds })}
+      />
+
+      <CatalogSelectionModal
+        visible={activePicker === 'INCLUDE_PRODUCTS'}
+        mode="PRODUCTS"
+        title="Elegir artículos"
+        subtitle="La regla aplicará únicamente a los artículos marcados"
+        selectedIds={draft.productIds}
+        categories={categories}
+        products={products}
+        variants={variants}
+        onClose={() => setActivePicker(null)}
+        onApply={(productIds) => onChange({ ...draft, productIds })}
+      />
+
+      <CatalogSelectionModal
+        visible={activePicker === 'EXCLUDE_CATEGORIES'}
+        mode="CATEGORIES"
+        tone="danger"
+        title="Excluir categorías"
+        subtitle="Las categorías marcadas quedarán exentas de esta regla"
+        confirmLabel="Guardar exclusiones"
+        selectedIds={draft.excludedCategoryIds}
+        categories={categories}
+        products={products}
+        onClose={() => setActivePicker(null)}
+        onApply={(excludedCategoryIds) => onChange({ ...draft, excludedCategoryIds })}
+      />
+
+      <CatalogSelectionModal
+        visible={activePicker === 'EXCLUDE_PRODUCTS'}
+        mode="PRODUCTS"
+        tone="danger"
+        title="Excluir artículos"
+        subtitle="Los artículos marcados quedarán exentos de esta regla"
+        confirmLabel="Guardar exclusiones"
+        selectedIds={draft.excludedProductIds}
+        categories={categories}
+        products={
+          draft.scope === 'CATEGORIES' && draft.categoryIds.length > 0
+            ? products.filter(
+                (p) =>
+                  p.product.categoryId !== null &&
+                  draft.categoryIds.includes(p.product.categoryId)
+              )
+            : products
+        }
+        variants={variants}
+        onClose={() => setActivePicker(null)}
+        onApply={(excludedProductIds) => onChange({ ...draft, excludedProductIds })}
+      />
     </View>
   );
 }
@@ -610,6 +599,7 @@ export function TaxChargesPanel({
   rules,
   categories,
   products,
+  variants,
   paymentMethods,
   diningOptions,
   onAddRule,
@@ -653,6 +643,8 @@ export function TaxChargesPanel({
       scope: draft.scope,
       categoryIds: draft.scope === 'CATEGORIES' ? draft.categoryIds : [],
       productIds: draft.scope === 'PRODUCTS' ? draft.productIds : [],
+      excludedCategoryIds:
+        draft.scope === 'ALL_ITEMS' ? draft.excludedCategoryIds : [],
       excludedProductIds: draft.scope === 'PRODUCTS' ? [] : draft.excludedProductIds,
       paymentMethodIds: draft.paymentMethodIds,
       diningOptionIds: draft.diningOptionIds,
@@ -665,17 +657,21 @@ export function TaxChargesPanel({
       formatBpsPercent(rule.rateBps),
       rule.taxType === 'ADDED' ? 'Añadido' : 'Incluido',
     ];
+    const exCats = rule.excludedCategoryIds?.length ?? 0;
+    const exProds = rule.excludedProductIds.length;
     if (rule.scope === 'ALL_ITEMS') {
+      const exParts: string[] = [];
+      if (exCats > 0) exParts.push(`${exCats} cat.`);
+      if (exProds > 0) exParts.push(`${exProds} art.`);
       parts.push(
-        rule.excludedProductIds.length > 0
-          ? `Todos (${rule.excludedProductIds.length} omit.)`
-          : 'Todos los artículos'
+        exParts.length > 0 ? `Todos (sin ${exParts.join(' y ')})` : 'Todos los artículos'
       );
     } else if (rule.scope === 'CATEGORIES') {
       const catNames = rule.categoryIds
         .map((id) => categories.find((c) => c.id === id)?.name)
         .filter(Boolean);
-      parts.push(catNames.length > 0 ? catNames.join(', ') : 'Categorías');
+      const base = catNames.length > 0 ? catNames.join(', ') : 'Categorías';
+      parts.push(exProds > 0 ? `${base} (sin ${exProds} art.)` : base);
     } else {
       parts.push(
         `${rule.productIds.length} ${rule.productIds.length === 1 ? 'artículo' : 'artículos'}`
@@ -685,17 +681,13 @@ export function TaxChargesPanel({
       const pmNames = rule.paymentMethodIds
         .map((id) => paymentMethods.find((m) => m.id === id)?.name)
         .filter(Boolean);
-      if (pmNames.length > 0) {
-        parts.push(`Solo ${pmNames.join(' / ')}`);
-      }
+      if (pmNames.length > 0) parts.push(`Solo ${pmNames.join(' / ')}`);
     }
     if (rule.diningOptionIds.length > 0) {
       const doNames = rule.diningOptionIds
         .map((id) => diningOptions.find((d) => d.id === id)?.name)
         .filter(Boolean);
-      if (doNames.length > 0) {
-        parts.push(doNames.join(' / '));
-      }
+      if (doNames.length > 0) parts.push(doNames.join(' / '));
     }
     return parts.join(' · ');
   };
@@ -713,8 +705,8 @@ export function TaxChargesPanel({
           </Text>
           <Text style={[styles.cardSub, { color: colors.inkSecondary }]}>
             Crea reglas como IVA, IEPS, servicio o comisiones con tu propio nombre. Elige
-            categorías o artículos, omite los que quieras y decide en qué método de pago o
-            tipo de pedido se activan.
+            o excluye categorías y artículos desde el catálogo con foto, y decide en qué
+            método de pago o tipo de pedido se activan.
           </Text>
         </View>
         <Pressable
@@ -743,6 +735,7 @@ export function TaxChargesPanel({
             onChange={setNewDraft}
             categories={categories}
             products={products}
+            variants={variants}
             paymentMethods={paymentMethods}
             diningOptions={diningOptions}
             saveLabel="Crear regla"
@@ -877,6 +870,7 @@ export function TaxChargesPanel({
                       onChange={setEditDraft}
                       categories={categories}
                       products={products}
+                      variants={variants}
                       paymentMethods={paymentMethods}
                       diningOptions={diningOptions}
                       saveLabel="Guardar"
@@ -1009,55 +1003,52 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     borderWidth: 1,
   },
-  checkChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 9,
-    borderWidth: 1,
-  },
-  tinyBox: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
-    borderWidth: 1.25,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   chipText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  subPickerBox: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
+  selectorsStack: {
     gap: 8,
   },
-  subPickerTitle: {
-    fontSize: 12,
+  selectorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  selectorIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectorTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  selectorTitle: {
+    fontSize: 13,
     fontWeight: '800',
   },
-  searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    gap: 6,
+  selectorSummary: {
+    fontSize: 12,
+    fontWeight: '500',
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    paddingVertical: 6,
-  },
-  excludeToggleRow: {
-    flexDirection: 'row',
+  selectorCountBadge: {
+    minWidth: 24,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 2,
+  },
+  selectorCountText: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   hintText: {
     fontSize: 11,

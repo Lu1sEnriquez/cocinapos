@@ -366,13 +366,19 @@ function sanitizeEscPosLine(line: string): string {
  */
 export function buildEscPosPayload(
   lines: readonly string[],
-  options?: { openCashDrawer?: boolean }
+  options?: {
+    openCashDrawer?: boolean;
+    autoCut?: boolean;
+    feedLines?: number;
+  }
 ): string {
   const ESC_INIT = '\x1B\x40';
   const drawerKick = options?.openCashDrawer ? ESC_POS_CASH_DRAWER_KICK : '';
-  const FEED_AND_CUT = '\n\n\n\x1D\x56\x41\x03';
+  const feedCount = Math.max(0, Math.min(8, Math.trunc(options?.feedLines ?? 3)));
+  const feed = '\n'.repeat(feedCount);
+  const cut = options?.autoCut === false ? '' : '\x1D\x56\x41\x03';
   const cleanLines = lines.map(sanitizeEscPosLine).join('\n');
-  return `${ESC_INIT}${drawerKick}${cleanLines}${FEED_AND_CUT}`;
+  return `${ESC_INIT}${drawerKick}${cleanLines}${feed}${cut}`;
 }
 
 const BASE64_ALPHABET =

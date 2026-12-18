@@ -61,6 +61,7 @@ function makeRule(overrides: Partial<TaxChargeRule>): TaxChargeRule {
     scope: overrides.scope ?? 'ALL_ITEMS',
     categoryIds: overrides.categoryIds ?? [],
     productIds: overrides.productIds ?? [],
+    excludedCategoryIds: overrides.excludedCategoryIds ?? [],
     excludedProductIds: overrides.excludedProductIds ?? [],
     paymentMethodIds: overrides.paymentMethodIds ?? [],
     diningOptionIds: overrides.diningOptionIds ?? [],
@@ -202,5 +203,30 @@ describe('taxCharges', () => {
     });
     expect(res.totalAddedCents).toBe(0);
     expect(res.totalIncludedCents).toBe(1600);
+  });
+
+  it('excludes entire categories via excludedCategoryIds alongside excluded products', () => {
+    const items = [
+      makeItem({ id: 'i-taco', productId: 'p-taco', unitPriceCents: 3000 }),
+      makeItem({ id: 'i-ques', productId: 'p-quesadilla', unitPriceCents: 4500 }),
+      makeItem({ id: 'i-ref', productId: 'p-refresco', unitPriceCents: 3200 }),
+    ];
+    const rule = makeRule({
+      id: 'r-ex-cat',
+      name: 'IVA',
+      rateBps: 1600,
+      scope: 'ALL_ITEMS',
+      excludedCategoryIds: ['cat-bebidas'],
+      excludedProductIds: ['p-quesadilla'],
+    });
+    const map = buildOrderItemTaxesMap({
+      items,
+      rules: [rule],
+      productCategoryById: CAT_MAP,
+      diningOptionId: 'do-dine',
+    });
+    expect(map['i-taco']?.map((t) => t.id)).toEqual(['r-ex-cat']);
+    expect(map['i-ques']).toBeUndefined();
+    expect(map['i-ref']).toBeUndefined();
   });
 });

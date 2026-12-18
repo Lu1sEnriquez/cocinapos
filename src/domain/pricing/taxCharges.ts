@@ -18,6 +18,8 @@ export interface TaxChargeRule {
   categoryIds: string[];
   /** Included product IDs when scope === 'PRODUCTS'. */
   productIds: string[];
+  /** Category IDs explicitly excluded in ALL_ITEMS or CATEGORIES scope. */
+  excludedCategoryIds?: string[];
   /** Product IDs explicitly excluded in any scope. */
   excludedProductIds: string[];
   /** Empty = applies to all payment methods (evaluated on the order). Non-empty = activates only at checkout for matching methods. */
@@ -72,6 +74,14 @@ export function doesRuleApplyToItem(
   if (rule.excludedProductIds.includes(item.productId)) {
     return false;
   }
+  const categoryId = productCategoryById[item.productId] ?? null;
+  if (
+    categoryId &&
+    rule.excludedCategoryIds &&
+    rule.excludedCategoryIds.includes(categoryId)
+  ) {
+    return false;
+  }
 
   if (rule.scope === 'ALL_ITEMS') {
     return true;
@@ -80,7 +90,6 @@ export function doesRuleApplyToItem(
     return rule.productIds.includes(item.productId);
   }
   // scope === 'CATEGORIES'
-  const categoryId = productCategoryById[item.productId] ?? null;
   return Boolean(categoryId && rule.categoryIds.includes(categoryId));
 }
 

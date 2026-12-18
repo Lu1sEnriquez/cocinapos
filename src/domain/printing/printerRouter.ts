@@ -82,7 +82,10 @@ export function buildKitchenPrintJobs(params: {
       continue;
     }
 
-    const payload = buildEscPosPayload(lines);
+    const payload = buildEscPosPayload(lines, {
+      autoCut: printer.autoCut,
+      feedLines: printer.feedLines,
+    });
     const payloadBase64 = encodeEscPosPayloadBase64(payload);
     jobs.push({ printer, lines, payloadBase64 });
   }

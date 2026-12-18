@@ -1739,6 +1739,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const lines = buildTestTicketLines(printer, storeProfile.organizationName);
       const payload = buildEscPosPayload(lines, {
         openCashDrawer: printer.opensCashDrawer,
+        autoCut: printer.autoCut,
+        feedLines: printer.feedLines,
       });
       const payloadBase64 = encodeEscPosPayloadBase64(payload);
       if (printer.connectionType === 'BLUETOOTH') {
@@ -1859,6 +1861,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         const payload = buildEscPosPayload(lines, {
           openCashDrawer:
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
+          autoCut: target.autoCut,
+          feedLines: target.feedLines,
         });
         const payloadBase64 = encodeEscPosPayloadBase64(payload);
         const res =
@@ -4486,6 +4490,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         rateBps: Math.max(0, Math.min(10_000, Math.round(input.rateBps))),
         categoryIds: [...new Set(input.categoryIds)],
         productIds: [...new Set(input.productIds)],
+        excludedCategoryIds: [...new Set(input.excludedCategoryIds ?? [])],
         excludedProductIds: [...new Set(input.excludedProductIds)],
         paymentMethodIds: [...new Set(input.paymentMethodIds)],
         diningOptionIds: [...new Set(input.diningOptionIds)],
@@ -4525,6 +4530,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             productIds: patch.productIds
               ? [...new Set(patch.productIds)]
               : rule.productIds,
+            excludedCategoryIds: patch.excludedCategoryIds
+              ? [...new Set(patch.excludedCategoryIds)]
+              : (rule.excludedCategoryIds ?? []),
             excludedProductIds: patch.excludedProductIds
               ? [...new Set(patch.excludedProductIds)]
               : rule.excludedProductIds,

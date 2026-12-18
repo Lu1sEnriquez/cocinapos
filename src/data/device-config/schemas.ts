@@ -37,14 +37,20 @@ export const DeviceModeSchema = z.enum(['POS', 'WAITER', 'KDS', 'ADMIN', 'DELIVE
 export const PosViewModeSchema = z.enum(['GRID', 'LIST']);
 
 export const PrinterConnectionTypeSchema = z.enum(['TCP_LAN', 'BLUETOOTH']);
+export const PrinterDriverProtocolSchema = z.enum(['ESC_POS', 'STAR_PRNT']);
 
 export const PrinterConfigSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  modelId: z.string().optional(),
+  modelName: z.string().optional(),
+  driverProtocol: PrinterDriverProtocolSchema.optional(),
   connectionType: PrinterConnectionTypeSchema,
   address: z.string().min(1), // IP address for TCP_LAN or MAC/identifier for BLUETOOTH
   port: z.number().int().min(1).max(65535).default(9100),
   paperWidthMm: z.union([z.literal(58), z.literal(80)]).default(80),
+  autoCut: z.boolean().optional(),
+  feedLines: z.number().int().min(0).max(8).optional(),
   printsReceipts: z.boolean().default(true),
   printsKitchen: z.boolean().default(false),
   opensCashDrawer: z.boolean().default(false),

@@ -270,8 +270,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     draftLayout.enableDeliveryBoard !== posLayoutPrefs.enableDeliveryBoard ||
     draftLayout.enableSeatSelection !== posLayoutPrefs.enableSeatSelection ||
     draftLayout.enableCardTips !== posLayoutPrefs.enableCardTips ||
-    draftLayout.enableSounds !== posLayoutPrefs.enableSounds ||
-    draftLayout.thermalPaperWidth !== posLayoutPrefs.thermalPaperWidth;
+    draftLayout.enableSounds !== posLayoutPrefs.enableSounds;
 
   const isKdsDirty =
     draftKdsMode !== kdsMode ||
@@ -351,7 +350,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         enableSeatSelection: draftLayout.enableSeatSelection,
         enableCardTips: draftLayout.enableCardTips,
         enableSounds: draftLayout.enableSounds,
-        thermalPaperWidth: draftLayout.thermalPaperWidth,
       });
       setToast('Configuración general guardada');
       return;
@@ -396,7 +394,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const handleResetGeneral = () => {
     confirmAction(
       'Restablecer configuración general',
-      'Se restaurarán el modo de operación, vistas visibles, propinas, sonidos y ancho de papel predeterminados. Toca "Guardar cambios" para aplicarlos.',
+      'Se restaurarán el modo de operación, vistas visibles, propinas y sonidos predeterminados. Toca "Guardar cambios" para aplicarlos.',
       'Restablecer',
       () => {
         patchDraftLayout({
@@ -406,7 +404,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           enableSeatSelection: DEFAULT_POS_LAYOUT_PREFS.enableSeatSelection,
           enableCardTips: DEFAULT_POS_LAYOUT_PREFS.enableCardTips,
           enableSounds: DEFAULT_POS_LAYOUT_PREFS.enableSounds,
-          thermalPaperWidth: DEFAULT_POS_LAYOUT_PREFS.thermalPaperWidth,
         });
         setToast('Valores predeterminados cargados (sin guardar)');
       }
@@ -1715,42 +1712,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   color={colors.primary}
                 />
               </View>
-
-              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                Ancho de papel térmico (vista previa y tiquetera)
-              </Text>
-              <View style={styles.pillRow}>
-                {(
-                  [
-                    { val: 58, label: '58 mm (32 cols)' },
-                    { val: 80, label: '80 mm (48 cols)' },
-                  ] as const
-                ).map((opt) => {
-                  const active = draftLayout.thermalPaperWidth === opt.val;
-                  return (
-                    <Pressable
-                      key={opt.val}
-                      onPress={() => patchDraftLayout({ thermalPaperWidth: opt.val })}
-                      style={[
-                        styles.segPill,
-                        {
-                          borderColor: active ? colors.primary : colors.borderStrong,
-                          backgroundColor: active ? colors.primary : colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.segPillText,
-                          { color: active ? '#FFFFFF' : colors.ink },
-                        ]}>
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
             </View>
 
             <Pressable
@@ -2156,6 +2117,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             rules={taxChargeRules}
             categories={catalog.categories}
             products={catalog.products}
+            variants={catalog.variants}
             paymentMethods={catalog.paymentMethods}
             diningOptions={catalog.diningOptions}
             onAddRule={addTaxChargeRule}
@@ -2238,6 +2200,13 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           <PrintersPanel
             printers={printers}
             stations={catalog.stations}
+            storeProfile={storeProfile}
+            storeId={catalog.storeId}
+            defaultPaperWidthMm={posLayoutPrefs.thermalPaperWidth}
+            onChangeDefaultPaperWidth={(w) => {
+              updatePosLayoutPrefs({ thermalPaperWidth: w });
+              patchDraftLayout({ thermalPaperWidth: w });
+            }}
             autoPrintKitchenOnSend={autoPrintKitchenOnSend}
             onToggleAutoPrintKitchen={setAutoPrintKitchenOnSend}
             onAddPrinter={addPrinter}
