@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Cocina POS",
+    "name": "ComandaPOS",
     "slug": "cocina-pos",
     "version": "1.0.0",
     "orientation": "default",
@@ -11,8 +11,8 @@
       "bundleIdentifier": "com.cocina.pos",
       "icon": "./assets/expo.icon",
       "infoPlist": {
-        "NSCameraUsageDescription": "Cocina POS usa la cámara para escanear el código QR de vinculación local entre dispositivos.",
-        "NSLocalNetworkUsageDescription": "Cocina POS usa tu red Wi-Fi local para sincronizar mesas, comandas KDS e imprimir en tiqueteras térmicas sin internet."
+        "NSCameraUsageDescription": "ComandaPOS usa la cámara para escanear el código QR de vinculación local entre dispositivos y tomar fotos del menú.",
+        "NSLocalNetworkUsageDescription": "ComandaPOS usa tu red Wi-Fi local para sincronizar mesas, comandas KDS e imprimir en tiqueteras térmicas sin internet."
       }
     },
     "android": {
@@ -56,7 +56,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Cocina POS usa la cámara para escanear el código QR del dispositivo Anfitrión."
+          "cameraPermission": "ComandaPOS usa la cámara para escanear el código QR del dispositivo Anfitrión y tomar fotos de productos."
         }
       ],
       [

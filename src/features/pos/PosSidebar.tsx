@@ -3,7 +3,6 @@ import {
   Clock,
   History,
   Layers,
-  LayoutGrid,
   Package,
   Palette,
   ReceiptText,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react-native';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { LanSyncConnectionState } from '@/domain/sync/lanSync';
+import { APP_BRAND_NAME, AppBrandMark } from '@/ui/AppBrandLogo';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 export type SidebarDestination =
@@ -159,7 +159,7 @@ export function PosSidebar({
                     contentFit="cover"
                   />
                 ) : (
-                  <LayoutGrid size={20} color="#FFFFFF" />
+                  <AppBrandMark size={24} color="#FFFFFF" accentColor="#4ADE80" />
                 )}
               </View>
               <Pressable onPress={onClose} style={styles.closeIconBtn} hitSlop={8}>
@@ -167,7 +167,9 @@ export function PosSidebar({
               </Pressable>
             </View>
             <Text style={styles.orgName}>{organizationName}</Text>
-            <Text style={styles.storeName}>{storeName} · Caja Principal</Text>
+            <Text style={styles.storeName}>
+              {storeName} · {APP_BRAND_NAME}
+            </Text>
           </View>
 
           <ScrollView contentContainerStyle={styles.navScroll}>

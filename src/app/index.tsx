@@ -7,7 +7,6 @@ import {
   Monitor,
   Settings,
   ShoppingBag,
-  Store,
   User,
 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -28,6 +27,7 @@ import {
 } from '@/domain/auth/pinAuth';
 import { PinPadModal } from '@/features/auth/PinPadModal';
 import { usePosStore } from '@/store/usePosStore';
+import { APP_BRAND_NAME, AppBrandMark } from '@/ui/AppBrandLogo';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface StationOption {
@@ -185,7 +185,7 @@ export default function DeviceStationLauncherScreen() {
                 contentFit="cover"
               />
             ) : (
-              <Store size={26} color="#FFFFFF" />
+              <AppBrandMark size={30} color="#FFFFFF" accentColor="#4ADE80" />
             )}
           </View>
           <View style={styles.heroTextCol}>
@@ -193,7 +193,7 @@ export default function DeviceStationLauncherScreen() {
               {storeProfile.organizationName}
             </Text>
             <Text style={[styles.storeBranch, { color: colors.inkSecondary }]}>
-              {storeProfile.storeName}
+              {storeProfile.storeName} · {APP_BRAND_NAME}
             </Text>
           </View>
         </View>
