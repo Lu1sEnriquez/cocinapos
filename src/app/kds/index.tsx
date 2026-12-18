@@ -504,7 +504,16 @@ export default function KdsScreen() {
                         borderColor: colors.borderStrong,
                       },
                     ]}>
-                    <View style={[styles.ticketHeader, { backgroundColor: slaBg }]}>
+                    <Pressable
+                      onPress={() => {
+                        playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+                        void completeKitchenTicket(order.id, selectedStationId);
+                      }}
+                      style={({ pressed }) => [
+                        styles.ticketHeader,
+                        { backgroundColor: slaBg },
+                        pressed && { opacity: 0.84 },
+                      ]}>
                       <View style={styles.ticketHeaderMain}>
                         <Text style={styles.ticketNumber} numberOfLines={1}>
                           {order.orderName ?? `#${order.displayNumber}`}
@@ -519,6 +528,7 @@ export default function KdsScreen() {
                       <View style={styles.ticketHeaderBadges}>
                         {actionableItems.length > 0 ? (
                           <View style={styles.progressBadge}>
+                            <Check size={12} color="#FFFFFF" strokeWidth={3} />
                             <Text style={styles.progressBadgeText}>
                               {doneCount}/{actionableItems.length}
                             </Text>
@@ -529,7 +539,7 @@ export default function KdsScreen() {
                           <Text style={styles.ticketTimer}>{elapsed.label}</Text>
                         </View>
                       </View>
-                    </View>
+                    </Pressable>
 
                     <View style={styles.ticketItems}>
                       {(shouldGroupByPlate ? stationSeats : [null]).map((seatGroup) => {
@@ -595,6 +605,11 @@ export default function KdsScreen() {
                             style={({ pressed }) => [
                               styles.kdsItemRow,
                               { borderBottomColor: colors.border },
+                              isTwoStepCooking && {
+                                borderLeftWidth: 3,
+                                borderLeftColor: colors.primary,
+                                paddingLeft: 8,
+                              },
                               isReady && styles.kdsItemRowReady,
                               isVoided && {
                                 backgroundColor: colors.dangerSoft,
@@ -603,65 +618,6 @@ export default function KdsScreen() {
                               },
                               pressed && !isVoided && !isHold && { opacity: 0.72 },
                             ]}>
-                            <View style={styles.kdsCheckCol}>
-                              {isVoided ? (
-                                <View
-                                  style={[
-                                    styles.kdsCheckCircle,
-                                    {
-                                      backgroundColor: colors.danger,
-                                      borderColor: colors.danger,
-                                    },
-                                  ]}>
-                                  <Ban size={13} color="#FFFFFF" />
-                                </View>
-                              ) : isHold ? (
-                                <View
-                                  style={[
-                                    styles.kdsCheckCircle,
-                                    {
-                                      backgroundColor: colors.warningSoft,
-                                      borderColor: colors.warning,
-                                    },
-                                  ]}>
-                                  <Clock size={13} color={colors.warning} />
-                                </View>
-                              ) : isReady ? (
-                                <View
-                                  style={[
-                                    styles.kdsCheckCircle,
-                                    {
-                                      backgroundColor: colors.success,
-                                      borderColor: colors.success,
-                                    },
-                                  ]}>
-                                  <Check size={14} color="#FFFFFF" strokeWidth={3} />
-                                </View>
-                              ) : (
-                                <View
-                                  style={[
-                                    styles.kdsCheckCircle,
-                                    {
-                                      borderColor: isTwoStepCooking
-                                        ? colors.primary
-                                        : colors.borderStrong,
-                                      backgroundColor: isTwoStepCooking
-                                        ? colors.primarySoft
-                                        : colors.surface,
-                                    },
-                                  ]}>
-                                  {isTwoStepCooking ? (
-                                    <View
-                                      style={[
-                                        styles.kdsCookingDot,
-                                        { backgroundColor: colors.primary },
-                                      ]}
-                                    />
-                                  ) : null}
-                                </View>
-                              )}
-                            </View>
-
                             <View style={styles.kdsItemInfo}>
                               {parentCombo ||
                               (isMultiSeatOrder && !shouldGroupByPlate) ||
@@ -821,22 +777,6 @@ export default function KdsScreen() {
                         );
                       })}
                     </View>
-
-                    <Pressable
-                      onPress={() => {
-                        playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
-                        void completeKitchenTicket(order.id, selectedStationId);
-                      }}
-                      style={({ pressed }) => [
-                        styles.completeTicketBtn,
-                        { backgroundColor: colors.success },
-                        pressed && { opacity: 0.86 },
-                      ]}>
-                      <Check size={16} color="#FFFFFF" strokeWidth={2.8} />
-                      <Text style={styles.completeTicketText}>
-                        Listo (notificar)
-                      </Text>
-                    </Pressable>
                   </View>
                 );
               })}
@@ -1079,6 +1019,7 @@ const styles = StyleSheet.create({
   ticketsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'flex-start',
     gap: 14,
   },
   ticketCard: {
@@ -1109,6 +1050,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   progressBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,
@@ -1118,22 +1062,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
-  },
-  kdsCheckCol: {
-    paddingTop: 2,
-  },
-  kdsCheckCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 999,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  kdsCookingDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 999,
   },
   ticketNumber: {
     fontSize: 16,
@@ -1249,18 +1177,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     marginTop: 1,
-  },
-  completeTicketBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-  },
-  completeTicketText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
   },
   allDayPanel: {
     width: 268,
