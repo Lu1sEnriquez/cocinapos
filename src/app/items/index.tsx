@@ -26,8 +26,10 @@ import {
 } from 'react-native';
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import type { ProductTileForm } from '@/data/seed/taqueriaSeed';
 import { ComboCatalogPanel } from '@/features/items/ComboCatalogPanel';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
+import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -54,6 +56,13 @@ const TILE_SWATCHES = [
   '#0F4C5C',
   '#E7F2F5',
   '#F6ECE4',
+];
+
+const TILE_FORM_OPTIONS: { id: ProductTileForm; label: string }[] = [
+  { id: 'SQUARE', label: 'Cuadrado' },
+  { id: 'CIRCLE', label: 'Círculo' },
+  { id: 'HEXAGON', label: 'Hexágono' },
+  { id: 'STAR', label: 'Estrella' },
 ];
 
 export default function ItemsCatalogScreen() {
@@ -91,6 +100,7 @@ export default function ItemsCatalogScreen() {
   const [newProdStationId, setNewProdStationId] = useState<string | null>(null);
   const [newProdImageUrl, setNewProdImageUrl] = useState('');
   const [newProdTileColor, setNewProdTileColor] = useState(TILE_SWATCHES[0]);
+  const [newProdTileForm, setNewProdTileForm] = useState<ProductTileForm>('SQUARE');
   const [newProdModGroupIds, setNewProdModGroupIds] = useState<string[]>([]);
 
   // Edit product form
@@ -101,6 +111,7 @@ export default function ItemsCatalogScreen() {
   const [prodStationId, setProdStationId] = useState<string | null>(null);
   const [prodCatId, setProdCatId] = useState<string | null>(null);
   const [prodTileColor, setProdTileColor] = useState(TILE_SWATCHES[0]);
+  const [prodTileForm, setProdTileForm] = useState<ProductTileForm>('SQUARE');
   const [prodImageUrl, setProdImageUrl] = useState('');
   const [prodModGroupIds, setProdModGroupIds] = useState<string[]>([]);
   const [newVariantLabel, setNewVariantLabel] = useState('');
@@ -109,9 +120,11 @@ export default function ItemsCatalogScreen() {
   // Categories state
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState(CATEGORY_SWATCHES[0]);
+  const [newCatImageUrl, setNewCatImageUrl] = useState('');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingCatName, setEditingCatName] = useState('');
   const [editingCatColor, setEditingCatColor] = useState(CATEGORY_SWATCHES[0]);
+  const [editingCatImageUrl, setEditingCatImageUrl] = useState('');
 
   // Modifier groups state
   const [newGroupName, setNewGroupName] = useState('');
@@ -179,6 +192,7 @@ export default function ItemsCatalogScreen() {
     setProdStationId(defaultOverride?.stationId ?? null);
     setProdCatId(meta.product.categoryId);
     setProdTileColor(meta.tileColor);
+    setProdTileForm(meta.tileForm ?? 'SQUARE');
     setProdImageUrl(meta.imageUrl ?? '');
     setProdModGroupIds(
       catalog.productModifierGroups
@@ -201,6 +215,7 @@ export default function ItemsCatalogScreen() {
       name: prodNameInput,
       categoryId: prodCatId,
       tileColor: prodTileColor,
+      tileForm: prodTileForm,
       imageUrl: prodImageUrl.trim() || null,
       defaultPriceCents: priceCents,
       pricingType: prodVariablePrice ? 'VARIABLE' : 'FIXED',
@@ -606,6 +621,42 @@ export default function ItemsCatalogScreen() {
                   ))}
                 </View>
 
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Figura de tarjeta sin foto
+                </Text>
+                <View style={styles.shapeRow}>
+                  {TILE_FORM_OPTIONS.map((opt) => {
+                    const active = newProdTileForm === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => setNewProdTileForm(opt.id)}
+                        style={[
+                          styles.shapeBtn,
+                          {
+                            borderColor: active ? colors.primary : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <TileShapeGraphic
+                          form={opt.id}
+                          color={newProdTileColor}
+                          size={22}
+                        />
+                        <Text
+                          style={[
+                            styles.shapeBtnText,
+                            { color: active ? colors.primary : colors.inkSecondary },
+                          ]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
                 <View style={styles.editActions}>
                   <Pressable
                     onPress={() => setShowNewProdForm(false)}
@@ -643,6 +694,7 @@ export default function ItemsCatalogScreen() {
                           : (newProdStationId ?? catalog.stations[0]?.id ?? null),
                         skipKitchen: newProdSkipKitchen,
                         tileColor: newProdTileColor,
+                        tileForm: newProdTileForm,
                         imageUrl: newProdImageUrl.trim() || null,
                         attachedModifierGroupIds: newProdModGroupIds,
                       });
@@ -1087,6 +1139,45 @@ export default function ItemsCatalogScreen() {
                           ))}
                         </View>
 
+                        <View style={styles.shapeRow}>
+                          {TILE_FORM_OPTIONS.map((opt) => {
+                            const active = prodTileForm === opt.id;
+                            return (
+                              <Pressable
+                                key={opt.id}
+                                onPress={() => setProdTileForm(opt.id)}
+                                style={[
+                                  styles.shapeBtn,
+                                  {
+                                    borderColor: active
+                                      ? colors.primary
+                                      : colors.borderStrong,
+                                    backgroundColor: active
+                                      ? colors.primarySoft
+                                      : colors.surfaceSubtle,
+                                  },
+                                ]}>
+                                <TileShapeGraphic
+                                  form={opt.id}
+                                  color={prodTileColor}
+                                  size={22}
+                                />
+                                <Text
+                                  style={[
+                                    styles.shapeBtnText,
+                                    {
+                                      color: active
+                                        ? colors.primary
+                                        : colors.inkSecondary,
+                                    },
+                                  ]}>
+                                  {opt.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+
                         <View style={styles.editActions}>
                           <Pressable
                             onPress={() => setEditingProdId(null)}
@@ -1203,8 +1294,9 @@ export default function ItemsCatalogScreen() {
                 <Pressable
                   onPress={() => {
                     if (!newCatName.trim()) return;
-                    addCategory(newCatName, newCatColor);
+                    addCategory(newCatName, newCatColor, newCatImageUrl.trim() || null);
                     setNewCatName('');
+                    setNewCatImageUrl('');
                     setToast('Categoría creada');
                   }}
                   style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
@@ -1225,6 +1317,55 @@ export default function ItemsCatalogScreen() {
                     ]}
                   />
                 ))}
+              </View>
+
+              <View style={styles.catPhotoRow}>
+                <View
+                  style={[
+                    styles.catThumbPreview,
+                    {
+                      backgroundColor: newCatImageUrl ? '#FFFFFF' : newCatColor,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  {newCatImageUrl ? (
+                    <Image
+                      source={resolveProductImageSource(newCatImageUrl)}
+                      style={styles.fillImg}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <Tag size={18} color="#FFFFFF" />
+                  )}
+                </View>
+                <Pressable
+                  onPress={async () => {
+                    try {
+                      const uri = await pickImageAsDataUri([1, 1]);
+                      if (uri) setNewCatImageUrl(uri);
+                    } catch (err) {
+                      setToast(
+                        err instanceof Error ? err.message : 'No se pudo cargar la foto.'
+                      );
+                    }
+                  }}
+                  style={[
+                    styles.outlineBtn,
+                    { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+                  ]}>
+                  <Text style={[styles.outlineBtnText, { color: colors.primary }]}>
+                    {newCatImageUrl ? 'Cambiar foto' : 'Subir foto (opcional)'}
+                  </Text>
+                </Pressable>
+                {newCatImageUrl ? (
+                  <Pressable
+                    onPress={() => setNewCatImageUrl('')}
+                    style={[styles.outlineBtn, { borderColor: colors.borderStrong }]}>
+                    <Text style={[styles.outlineBtnText, { color: colors.danger }]}>
+                      Quitar
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
 
@@ -1271,6 +1412,65 @@ export default function ItemsCatalogScreen() {
                             />
                           ))}
                         </View>
+                        <View style={styles.catPhotoRow}>
+                          <View
+                            style={[
+                              styles.catThumbPreview,
+                              {
+                                backgroundColor: editingCatImageUrl
+                                  ? '#FFFFFF'
+                                  : editingCatColor,
+                                borderColor: colors.borderStrong,
+                              },
+                            ]}>
+                            {editingCatImageUrl ? (
+                              <Image
+                                source={resolveProductImageSource(editingCatImageUrl)}
+                                style={styles.fillImg}
+                                contentFit="cover"
+                              />
+                            ) : (
+                              <Tag size={18} color="#FFFFFF" />
+                            )}
+                          </View>
+                          <Pressable
+                            onPress={async () => {
+                              try {
+                                const uri = await pickImageAsDataUri([1, 1]);
+                                if (uri) setEditingCatImageUrl(uri);
+                              } catch (err) {
+                                setToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'No se pudo cargar la foto.'
+                                );
+                              }
+                            }}
+                            style={[
+                              styles.outlineBtn,
+                              {
+                                borderColor: colors.primaryBorder,
+                                backgroundColor: colors.primarySoft,
+                              },
+                            ]}>
+                            <Text style={[styles.outlineBtnText, { color: colors.primary }]}>
+                              {editingCatImageUrl ? 'Cambiar foto' : 'Subir foto'}
+                            </Text>
+                          </Pressable>
+                          {editingCatImageUrl ? (
+                            <Pressable
+                              onPress={() => setEditingCatImageUrl('')}
+                              style={[
+                                styles.outlineBtn,
+                                { borderColor: colors.borderStrong },
+                              ]}>
+                              <Text
+                                style={[styles.outlineBtnText, { color: colors.danger }]}>
+                                Quitar
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
                         <View style={styles.editActions}>
                           <Pressable
                             onPress={() => setEditingCatId(null)}
@@ -1281,7 +1481,12 @@ export default function ItemsCatalogScreen() {
                           </Pressable>
                           <Pressable
                             onPress={() => {
-                              updateCategory(cat.id, editingCatName, editingCatColor);
+                              updateCategory(
+                                cat.id,
+                                editingCatName,
+                                editingCatColor,
+                                editingCatImageUrl.trim() || null
+                              );
                               setEditingCatId(null);
                               setToast('Categoría actualizada');
                             }}
@@ -1296,9 +1501,23 @@ export default function ItemsCatalogScreen() {
                     ) : (
                       <>
                         <View style={styles.catLeft}>
-                          <View
-                            style={[styles.catBadgeDot, { backgroundColor: cat.color }]}
-                          />
+                          {cat.imageUrl ? (
+                            <View
+                              style={[
+                                styles.catListThumb,
+                                { borderColor: colors.border },
+                              ]}>
+                              <Image
+                                source={resolveProductImageSource(cat.imageUrl)}
+                                style={styles.fillImg}
+                                contentFit="cover"
+                              />
+                            </View>
+                          ) : (
+                            <View
+                              style={[styles.catBadgeDot, { backgroundColor: cat.color }]}
+                            />
+                          )}
                           <Text style={[styles.catName, { color: colors.ink }]}>
                             {cat.name}
                           </Text>
@@ -1308,6 +1527,7 @@ export default function ItemsCatalogScreen() {
                             setEditingCatId(cat.id);
                             setEditingCatName(cat.name);
                             setEditingCatColor(cat.color);
+                            setEditingCatImageUrl(cat.imageUrl ?? '');
                           }}
                           style={[
                             styles.outlineBtn,
@@ -2181,5 +2401,46 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  shapeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  shapeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  shapeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  catPhotoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  catThumbPreview: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  catListThumb: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    overflow: 'hidden',
   },
 });

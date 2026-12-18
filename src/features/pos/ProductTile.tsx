@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
-import { Sparkles, UtensilsCrossed } from 'lucide-react-native';
+import { Sparkles } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import type { SeedProductMeta } from '@/data/seed/taqueriaSeed';
+import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
 import type {
   TileBorderRadiusPreset,
   TileVisualStyle,
@@ -91,7 +92,7 @@ export function ProductTile({
         <View
           style={[
             styles.listThumb,
-            { backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor },
+            { backgroundColor: canRenderPhoto ? '#FFFFFF' : colors.surfaceSubtle },
           ]}>
           {canRenderPhoto ? (
             <Image
@@ -102,7 +103,7 @@ export function ProductTile({
               onError={() => setImageFailed(true)}
             />
           ) : (
-            <UtensilsCrossed size={20} color={colors.inkSecondary} />
+            <TileShapeGraphic form={meta.tileForm} color={meta.tileColor} size={30} />
           )}
         </View>
 
@@ -189,7 +190,13 @@ export function ProductTile({
         <View
           style={[
             styles.classicMedia,
-            { backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor },
+            {
+              backgroundColor: canRenderPhoto
+                ? '#FFFFFF'
+                : meta.tileForm === 'SQUARE'
+                  ? meta.tileColor
+                  : colors.surfaceSubtle,
+            },
           ]}>
           {canRenderPhoto ? (
             <Image
@@ -199,15 +206,8 @@ export function ProductTile({
               transition={180}
               onError={() => setImageFailed(true)}
             />
-          ) : (
-            <View
-              style={[
-                styles.fallbackShape,
-                meta.tileForm === 'CIRCLE' && styles.fallbackCircle,
-                { backgroundColor: 'rgba(255,255,255,0.72)' },
-              ]}>
-              <UtensilsCrossed size={22} color={colors.inkSecondary} />
-            </View>
+          ) : meta.tileForm === 'SQUARE' ? null : (
+            <TileShapeGraphic form={meta.tileForm} color={meta.tileColor} size={58} />
           )}
 
           {isCombo || cartQty > 0 ? (
@@ -275,7 +275,11 @@ export function ProductTile({
         sizeStyle,
         {
           borderRadius: radiusPx,
-          backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor,
+          backgroundColor: canRenderPhoto
+            ? '#FFFFFF'
+            : meta.tileForm === 'SQUARE'
+              ? meta.tileColor
+              : colors.surface,
           borderColor: isCombo ? colors.primary : colors.borderStrong,
           borderWidth: resolvedBorderWidth,
         },
@@ -332,6 +336,11 @@ export function ProductTile({
         </>
       ) : (
         <View style={styles.solidTileContent}>
+          {meta.tileForm !== 'SQUARE' ? (
+            <View pointerEvents="none" style={styles.shapeBgWrap}>
+              <TileShapeGraphic form={meta.tileForm} color={meta.tileColor} size={96} />
+            </View>
+          ) : null}
           {isCombo || cartQty > 0 ? (
             <View style={styles.topLeftBadgesRow}>
               {cartQty > 0 ? (
@@ -347,7 +356,7 @@ export function ProductTile({
                 <View
                   style={[
                     styles.topBadgeInline,
-                    { backgroundColor: 'rgba(0,0,0,0.28)' },
+                    { backgroundColor: 'rgba(0,0,0,0.34)' },
                   ]}>
                   <Sparkles size={10} color="#FFFFFF" />
                   <Text style={styles.topBadgeText}>COMBO</Text>
@@ -359,7 +368,7 @@ export function ProductTile({
             style={[
               styles.solidTileName,
               {
-                color: isLightColorHex(meta.tileColor) ? colors.ink : '#FFFFFF',
+                color: isLightColorHex(meta.tileColor) ? '#181B1F' : '#FFFFFF',
               },
             ]}
             numberOfLines={3}>
@@ -371,8 +380,8 @@ export function ProductTile({
                 styles.solidTilePrice,
                 {
                   color: isLightColorHex(meta.tileColor)
-                    ? colors.inkSecondary
-                    : 'rgba(255,255,255,0.88)',
+                    ? '#475569'
+                    : 'rgba(255,255,255,0.9)',
                 },
               ]}>
               {priceLabel}
@@ -627,5 +636,14 @@ const styles = StyleSheet.create({
   comboChipText: {
     fontSize: 10,
     fontWeight: '700',
+  },
+  shapeBgWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -413,8 +413,23 @@ function CatalogSelectionModalContent({
                   },
                   pressed && { opacity: 0.86 },
                 ]}>
-                <View style={[styles.catSwatch, { backgroundColor: item.color }]}>
-                  <Tag size={20} color="#FFFFFF" />
+                <View
+                  style={[
+                    styles.catSwatch,
+                    {
+                      backgroundColor: item.imageUrl ? '#FFFFFF' : item.color,
+                      overflow: 'hidden',
+                    },
+                  ]}>
+                  {item.imageUrl ? (
+                    <Image
+                      source={resolveProductImageSource(item.imageUrl)}
+                      style={styles.thumbImg}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <Tag size={20} color="#FFFFFF" />
+                  )}
                 </View>
 
                 <View style={styles.itemInfo}>

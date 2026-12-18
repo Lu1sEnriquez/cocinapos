@@ -63,6 +63,7 @@ import { PinPadModal } from '@/features/auth/PinPadModal';
 import { CheckoutModal } from '@/features/pos/CheckoutModal';
 import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
 import { CustomerModal } from '@/features/pos/CustomerModal';
+import { DraggableEditableSlot } from '@/features/pos/DraggableEditableSlot';
 import { EditOrderItemModal } from '@/features/pos/EditOrderItemModal';
 import { MoveTableModal } from '@/features/pos/MoveTableModal';
 import { OpenOrdersModal } from '@/features/pos/OpenOrdersModal';
@@ -74,7 +75,10 @@ import {
   type SaveTicketModalMode,
 } from '@/features/pos/SaveTicketModal';
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
-import { SlotPickerModal } from '@/features/pos/SlotPickerModal';
+import {
+  CATEGORY_SLOT_PREFIX,
+  SlotPickerModal,
+} from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
 import { usePosStore } from '@/store/usePosStore';
@@ -172,6 +176,8 @@ export default function PosScreen() {
   // On-grid Loyverse page customization state (supports gaps & tap/swap moving)
   const [isEditingLayout, setIsEditingLayout] = useState(false);
   const [movingFromSlot, setMovingFromSlot] = useState<number | null>(null);
+  const [draggingSlot, setDraggingSlot] = useState<number | null>(null);
+  const [hoverDropSlot, setHoverDropSlot] = useState<number | null>(null);
   const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
   const [newPageDialogOpen, setNewPageDialogOpen] = useState(false);
   const [newPageNameInput, setNewPageNameInput] = useState('');
@@ -723,28 +729,82 @@ export default function PosScreen() {
   const renderBoardGrid = () => {
     if (!activePage) return null;
     const productsById = new Map(catalog.products.map((m) => [m.product.id, m]));
+    const categoriesById = new Map(catalog.categories.map((c) => [c.id, c]));
 
-    // On phones in normal selling mode, reflow page products into configurable mobileColumns (2 or 3)
+    const resolveSlotEntry = (
+      rawValue: string | null | undefined
+    ):
+      | { kind: 'PRODUCT'; meta: (typeof catalog.products)[number] }
+      | { kind: 'CATEGORY'; cat: (typeof catalog.categories)[number]; meta: (typeof catalog.products)[number] }
+      | null => {
+      if (!rawValue) return null;
+      if (rawValue.startsWith(CATEGORY_SLOT_PREFIX)) {
+        const catId = rawValue.slice(CATEGORY_SLOT_PREFIX.length);
+        const cat = categoriesById.get(catId);
+        if (!cat) return null;
+        return {
+          kind: 'CATEGORY',
+          cat,
+          meta: {
+            product: {
+              id: rawValue,
+              organizationId: catalog.organizationId,
+              categoryId: cat.id,
+              name: cat.name,
+              productType: 'SINGLE',
+              prepMinutes: 0,
+              sellStandalone: true,
+            },
+            tileColor: cat.color,
+            tileForm: 'SQUARE',
+            imageUrl: cat.imageUrl ?? null,
+          },
+        };
+      }
+      const meta = productsById.get(rawValue);
+      return meta ? { kind: 'PRODUCT', meta } : null;
+    };
+
+    // On phones in normal selling mode, reflow page entries into configurable mobileColumns (2 or 3)
     if (isPhone && !isEditingLayout) {
       const mobileCols = posLayoutPrefs.mobileColumns;
-      const orderedMetas = Object.entries(activePage.slots)
-        .map(([idx, pid]) => ({ idx: Number(idx), meta: productsById.get(pid) ?? null }))
-        .filter((entry): entry is { idx: number; meta: NonNullable<typeof entry.meta> } =>
-          Boolean(entry.meta)
+      const orderedEntries = Object.entries(activePage.slots)
+        .map(([idx, val]) => ({ idx: Number(idx), entry: resolveSlotEntry(val) }))
+        .filter(
+          (item): item is { idx: number; entry: NonNullable<typeof item.entry> } =>
+            Boolean(item.entry)
         )
         .sort((a, b) => a.idx - b.idx)
-        .map((e) => e.meta);
+        .map((e) => e.entry);
 
-      const mobileRows: (typeof orderedMetas)[] = [];
-      for (let i = 0; i < orderedMetas.length; i += mobileCols) {
-        mobileRows.push(orderedMetas.slice(i, i + mobileCols));
+      const mobileRows: (typeof orderedEntries)[] = [];
+      for (let i = 0; i < orderedEntries.length; i += mobileCols) {
+        mobileRows.push(orderedEntries.slice(i, i + mobileCols));
       }
 
       return (
         <View style={styles.productGridRows}>
           {mobileRows.map((row, rowIdx) => (
             <View key={rowIdx} style={styles.productGridRow}>
-              {row.map((meta) => {
+              {row.map((entry) => {
+                if (entry.kind === 'CATEGORY') {
+                  return (
+                    <ProductTile
+                      key={entry.meta.product.id}
+                      meta={entry.meta}
+                      priceCents={0}
+                      isAvailable={true}
+                      showImage={showProductImages}
+                      showPrice={false}
+                      viewMode="GRID"
+                      tileStyle={posLayoutPrefs.tileStyle}
+                      tileRadius={posLayoutPrefs.tileRadius}
+                      tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                      onPress={() => setSelectedCategoryId(entry.cat.id)}
+                    />
+                  );
+                }
+                const meta = entry.meta;
                 const defaultVar =
                   catalog.variants.find(
                     (v) => v.productId === meta.product.id && v.isDefault
@@ -804,20 +864,27 @@ export default function PosScreen() {
 
     return (
       <View style={styles.productGridRows}>
-        {Array.from({ length: rows }).map((_, rowIdx) => (
-          <View key={rowIdx} style={styles.productGridRow}>
+        {Array.from({ length: rows }).map((_, rowIdx) => {
+          const rowHasDragging =
+            draggingSlot !== null && Math.floor(draggingSlot / cols) === rowIdx;
+          return (
+          <View
+            key={rowIdx}
+            style={[styles.productGridRow, rowHasDragging && styles.draggingRow]}>
             {Array.from({ length: cols }).map((__, colIdx) => {
               const slotIndex = rowIdx * cols + colIdx;
-              const productId = activePage.slots[slotIndex] ?? null;
-              const meta = productId ? productsById.get(productId) ?? null : null;
+              const rawSlotVal = activePage.slots[slotIndex] ?? null;
+              const entry = resolveSlotEntry(rawSlotVal);
+              const meta = entry ? entry.meta : null;
 
-              if (!meta) {
+              if (!meta || !entry) {
                 if (!isEditingLayout) {
                   // Intentional empty gap preserving spatial muscle memory
                   return <View key={slotIndex} style={styles.emptyGapCell} />;
                 }
 
-                const isDropTarget = movingFromSlot !== null;
+                const isHovered = hoverDropSlot === slotIndex;
+                const isDropTarget = movingFromSlot !== null || isHovered;
                 return (
                   <Pressable
                     key={slotIndex}
@@ -826,6 +893,7 @@ export default function PosScreen() {
                       styles.editableEmptyCell,
                       {
                         borderColor: isDropTarget ? colors.primary : colors.borderStrong,
+                        borderWidth: isHovered ? 2.5 : 1.5,
                         backgroundColor: isDropTarget
                           ? colors.primarySoft
                           : colors.surfaceSubtle,
@@ -835,7 +903,7 @@ export default function PosScreen() {
                       <>
                         <ArrowLeftRight size={18} color={colors.primary} />
                         <Text style={[styles.dropHintText, { color: colors.primary }]}>
-                          Mover aquí
+                          {isHovered ? 'Soltar aquí' : 'Mover aquí'}
                         </Text>
                       </>
                     ) : (
@@ -850,10 +918,12 @@ export default function PosScreen() {
                 );
               }
 
-              const defaultVar =
-                catalog.variants.find(
-                  (v) => v.productId === meta.product.id && v.isDefault
-                ) ?? catalog.variants.find((v) => v.productId === meta.product.id);
+              const isCategoryTile = entry.kind === 'CATEGORY';
+              const defaultVar = !isCategoryTile
+                ? (catalog.variants.find(
+                    (v) => v.productId === meta.product.id && v.isDefault
+                  ) ?? catalog.variants.find((v) => v.productId === meta.product.id))
+                : undefined;
               const resolved = defaultVar
                 ? resolveVariantConfig(
                     defaultVar,
@@ -865,22 +935,44 @@ export default function PosScreen() {
 
               if (isEditingLayout) {
                 const isSelectedSource = movingFromSlot === slotIndex;
+                const isHoveredTarget = hoverDropSlot === slotIndex;
                 return (
-                  <View key={slotIndex} style={styles.editableTileWrap}>
+                  <DraggableEditableSlot
+                    key={slotIndex}
+                    slotIndex={slotIndex}
+                    cols={cols}
+                    rows={rows}
+                    gap={GRID_GAP}
+                    style={styles.editableTileWrap}
+                    onDragStart={(idx) => {
+                      setDraggingSlot(idx);
+                      setMovingFromSlot(null);
+                    }}
+                    onHoverSlot={setHoverDropSlot}
+                    onDropSwap={(fromIdx, toIdx) => {
+                      swapPageSlots(activePage.id, fromIdx, toIdx);
+                      setSnackMsg('Posición actualizada');
+                    }}
+                    onDragEnd={() => {
+                      setDraggingSlot(null);
+                      setHoverDropSlot(null);
+                    }}>
                     <ProductTile
                       meta={meta}
                       priceCents={
-                        defaultVar?.pricingType === 'VARIABLE'
-                          ? (resolved?.priceCents ?? 0)
-                          : applyChannelPriceMarkupCents(
-                              resolved?.priceCents ?? 0,
-                              activeChannelMarkupBps
-                            )
+                        isCategoryTile
+                          ? 0
+                          : defaultVar?.pricingType === 'VARIABLE'
+                            ? (resolved?.priceCents ?? 0)
+                            : applyChannelPriceMarkupCents(
+                                resolved?.priceCents ?? 0,
+                                activeChannelMarkupBps
+                              )
                       }
                       isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                       isAvailable={true}
                       showImage={showProductImages}
-                      showPrice={posLayoutPrefs.showPriceOnGrid}
+                      showPrice={!isCategoryTile && posLayoutPrefs.showPriceOnGrid}
                       viewMode="GRID"
                       tileStyle={posLayoutPrefs.tileStyle}
                       tileRadius={posLayoutPrefs.tileRadius}
@@ -895,23 +987,51 @@ export default function PosScreen() {
                       ]}>
                       <X size={12} color="#FFFFFF" />
                     </Pressable>
-                    {isSelectedSource ? (
+                    {isSelectedSource || isHoveredTarget ? (
                       <View
                         pointerEvents="none"
                         style={[
                           styles.movingRing,
-                          { borderColor: colors.primary },
+                          {
+                            borderColor: isHoveredTarget
+                              ? colors.success
+                              : colors.primary,
+                          },
                         ]}>
                         <View
                           style={[
                             styles.movingPill,
-                            { backgroundColor: colors.primary },
+                            {
+                              backgroundColor: isHoveredTarget
+                                ? colors.success
+                                : colors.primary,
+                            },
                           ]}>
-                          <Text style={styles.movingPillText}>Moviendo...</Text>
+                          <Text style={styles.movingPillText}>
+                            {isHoveredTarget ? 'Intercambiar' : 'Moviendo...'}
+                          </Text>
                         </View>
                       </View>
                     ) : null}
-                  </View>
+                  </DraggableEditableSlot>
+                );
+              }
+
+              if (isCategoryTile) {
+                return (
+                  <ProductTile
+                    key={slotIndex}
+                    meta={meta}
+                    priceCents={0}
+                    isAvailable={true}
+                    showImage={showProductImages}
+                    showPrice={false}
+                    viewMode="GRID"
+                    tileStyle={posLayoutPrefs.tileStyle}
+                    tileRadius={posLayoutPrefs.tileRadius}
+                    tileBorderWidth={posLayoutPrefs.tileBorderWidth}
+                    onPress={() => setSelectedCategoryId(entry.cat.id)}
+                  />
                 );
               }
 
@@ -942,7 +1062,8 @@ export default function PosScreen() {
               );
             })}
           </View>
-        ))}
+          );
+        })}
       </View>
     );
   };
@@ -1219,7 +1340,7 @@ export default function PosScreen() {
             <Text style={[styles.editHintText, { color: colors.primary }]}>
               {movingFromSlot !== null
                 ? 'Toca cualquier celda (vacía u ocupada) para mover o intercambiar'
-                : 'Toca un producto para moverlo o toca + para agregar en esa celda'}
+                : 'Arrastra un cuadro sobre otro para intercambiarlo, o toca + para agregar'}
             </Text>
           </View>
           {posPages.length > 1 ? (
@@ -1240,7 +1361,9 @@ export default function PosScreen() {
         </View>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.productsScroll}>
+      <ScrollView
+        scrollEnabled={draggingSlot === null}
+        contentContainerStyle={styles.productsScroll}>
         {useBoardSlotsMode ? (
           renderBoardGrid()
         ) : flatProducts.length === 0 ? (
@@ -2453,6 +2576,7 @@ export default function PosScreen() {
             : null
         }
         products={catalog.products}
+        categories={catalog.categories}
         onClose={() => setSlotPickerIndex(null)}
         onSelectProduct={(productId) => {
           if (activePage && slotPickerIndex !== null) {
@@ -3197,6 +3321,10 @@ const styles = StyleSheet.create({
   productGridRow: {
     flexDirection: 'row',
     gap: GRID_GAP,
+  },
+  draggingRow: {
+    zIndex: 50,
+    elevation: 10,
   },
   emptyGapCell: {
     flex: 1,

@@ -8,12 +8,15 @@ import type {
   VariantStoreOverride,
 } from '@/domain/types';
 
+export type ProductTileForm = 'SQUARE' | 'CIRCLE' | 'HEXAGON' | 'STAR';
+
 export interface SeedCategory {
   id: string;
   organizationId: string;
   name: string;
   color: string;
   sortOrder: number;
+  imageUrl?: string | null;
 }
 
 export interface SeedStation {
@@ -74,7 +77,7 @@ export interface SeedPaymentMethod {
 export interface SeedProductMeta {
   product: Product;
   tileColor: string;
-  tileForm: 'SQUARE' | 'CIRCLE' | 'HEXAGON';
+  tileForm: ProductTileForm;
   imageUrl: string | null;
 }
 
@@ -224,13 +227,13 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       { id: TAQUERIA_IDS.stationBarra, storeId: store, name: 'Barra', color: '#2563EB', sortOrder: 2 },
     ],
     categories: [
-      { id: TAQUERIA_IDS.catTacos, organizationId: org, name: 'Tacos y Plancha', color: '#EA580C', sortOrder: 1 },
-      { id: TAQUERIA_IDS.catBurros, organizationId: org, name: 'Burros', color: '#B45309', sortOrder: 2 },
-      { id: TAQUERIA_IDS.catAntojitos, organizationId: org, name: 'Papas y Snacks', color: '#D97706', sortOrder: 3 },
-      { id: TAQUERIA_IDS.catHamburguesas, organizationId: org, name: 'Hamburguesas', color: '#DC2626', sortOrder: 4 },
-      { id: TAQUERIA_IDS.catCombos, organizationId: org, name: 'Combos', color: '#16A34A', sortOrder: 5 },
-      { id: TAQUERIA_IDS.catExtras, organizationId: org, name: 'Extras', color: '#64748B', sortOrder: 6 },
-      { id: TAQUERIA_IDS.catBebidas, organizationId: org, name: 'Bebidas', color: '#2563EB', sortOrder: 7 },
+      { id: TAQUERIA_IDS.catTacos, organizationId: org, name: 'Tacos y Plancha', color: '#EA580C', sortOrder: 1, imageUrl: 'asset://taco-asada' },
+      { id: TAQUERIA_IDS.catBurros, organizationId: org, name: 'Burros', color: '#B45309', sortOrder: 2, imageUrl: 'asset://burro-tradicional' },
+      { id: TAQUERIA_IDS.catAntojitos, organizationId: org, name: 'Papas y Snacks', color: '#D97706', sortOrder: 3, imageUrl: 'asset://papa-asada' },
+      { id: TAQUERIA_IDS.catHamburguesas, organizationId: org, name: 'Hamburguesas', color: '#DC2626', sortOrder: 4, imageUrl: 'asset://hamburguesa' },
+      { id: TAQUERIA_IDS.catCombos, organizationId: org, name: 'Combos', color: '#16A34A', sortOrder: 5, imageUrl: 'asset://combo-3-tacos' },
+      { id: TAQUERIA_IDS.catExtras, organizationId: org, name: 'Extras', color: '#64748B', sortOrder: 6, imageUrl: 'asset://extra-verdura' },
+      { id: TAQUERIA_IDS.catBebidas, organizationId: org, name: 'Bebidas', color: '#2563EB', sortOrder: 7, imageUrl: 'asset://agua-horchata' },
     ],
     diningOptions: [
       { id: TAQUERIA_IDS.doDineIn, storeId: store, name: 'Aquí', code: 'DINE_IN', isDefault: true, sortOrder: 1, isActive: true, priceMarkupBps: 0, commissionBps: 0, fixedFeeCents: 0 },

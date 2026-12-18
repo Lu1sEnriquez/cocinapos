@@ -1230,7 +1230,9 @@ function CheckoutModalContent({
                         color={active ? '#FFFFFF' : colors.primary}
                       />
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={2}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.76}
                         style={[
                           styles.methodCardText,
                           { color: active ? '#FFFFFF' : colors.ink },
@@ -1363,6 +1365,7 @@ function CheckoutModalContent({
                         onPress={() => setTipMode(opt.id)}
                         style={[
                           styles.tipOptionBtn,
+                          opt.id === 'NONE' && styles.tipOptionBtnWide,
                           {
                             borderColor: active ? colors.primary : colors.borderStrong,
                             backgroundColor: active
@@ -1372,8 +1375,10 @@ function CheckoutModalContent({
                         ]}>
                         <Text
                           numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.75}
                           style={[
-                            styles.quickBillText,
+                            styles.tipOptionText,
                             { color: active ? colors.primary : colors.ink },
                           ]}>
                           {opt.label}
@@ -1757,21 +1762,22 @@ const styles = StyleSheet.create({
   methodGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   methodCard: {
     flexGrow: 1,
-    minHeight: 76,
+    minHeight: 74,
     borderRadius: 14,
     borderWidth: 1.5,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
+    gap: 5,
   },
   methodCardText: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 14.5,
     fontWeight: '800',
     textAlign: 'center',
   },
@@ -1818,13 +1824,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   quickBillText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   tipOptionsGrid: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
   },
   tipOptionBtn: {
     flex: 1,
@@ -1833,7 +1839,15 @@ const styles = StyleSheet.create({
     borderWidth: 1.25,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
+  },
+  tipOptionBtnWide: {
+    flex: 1.45,
+  },
+  tipOptionText: {
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
   },
   customTipInput: {
     borderWidth: 1,

@@ -50,6 +50,7 @@ import {
   buildTaqueriaSeedData,
   LEGACY_SEED_PRODUCT_IDS,
   type PosPageConfig,
+  type ProductTileForm,
   type SeedCategory,
   type SeedCustomer,
   type SeedDiningOption,
@@ -455,8 +456,13 @@ interface PosStoreState {
   removeDraftItem: (itemId: string) => Promise<void>;
   clearDraftItems: () => Promise<void>;
   voidSentItem: (orderId: string, itemId: string, reason: string) => Promise<void>;
-  addCategory: (name: string, color: string) => void;
-  updateCategory: (categoryId: string, name: string, color: string) => void;
+  addCategory: (name: string, color: string, imageUrl?: string | null) => void;
+  updateCategory: (
+    categoryId: string,
+    name: string,
+    color: string,
+    imageUrl?: string | null
+  ) => void;
   addProduct: (input: {
     name: string;
     priceCents: number;
@@ -465,6 +471,7 @@ interface PosStoreState {
     stationId: string | null;
     skipKitchen?: boolean;
     tileColor: string;
+    tileForm?: ProductTileForm;
     imageUrl: string | null;
     attachedModifierGroupIds?: string[];
   }) => void;
@@ -476,6 +483,7 @@ interface PosStoreState {
       name?: string;
       categoryId?: string | null;
       tileColor?: string;
+      tileForm?: ProductTileForm;
       imageUrl?: string | null;
       defaultPriceCents?: number;
       pricingType?: PricingType;
@@ -3940,16 +3948,17 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate();
     },
 
-    addCategory: (name, color) => {
+    addCategory: (name, color, imageUrl = null) => {
       const trimmed = name.trim();
       const catalog = get().catalog;
       if (!trimmed || !catalog) return;
-      const newCat = {
+      const newCat: SeedCategory = {
         id: `cat-${createUuid().slice(0, 8)}`,
         organizationId: catalog.organizationId,
         name: trimmed,
         color,
         sortOrder: catalog.categories.length + 1,
+        imageUrl: imageUrl?.trim() || null,
       };
       set({
         catalog: {
@@ -3960,7 +3969,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate();
     },
 
-    updateCategory: (categoryId, name, color) => {
+    updateCategory: (categoryId, name, color, imageUrl) => {
       const trimmed = name.trim();
       const catalog = get().catalog;
       if (!trimmed || !catalog) return;
@@ -3968,7 +3977,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         catalog: {
           ...catalog,
           categories: catalog.categories.map((c) =>
-            c.id === categoryId ? { ...c, name: trimmed, color } : c
+            c.id === categoryId
+              ? {
+                  ...c,
+                  name: trimmed,
+                  color,
+                  imageUrl: imageUrl !== undefined ? imageUrl?.trim() || null : c.imageUrl,
+                }
+              : c
           ),
         },
       });
@@ -3983,6 +3999,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       stationId,
       skipKitchen = false,
       tileColor,
+      tileForm = 'SQUARE',
       imageUrl,
       attachedModifierGroupIds = [],
     }) => {
@@ -4008,7 +4025,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           prepMinutes: skipKitchen ? 0 : 5,
           sellStandalone: true,
         },
-        tileForm: 'SQUARE',
+        tileForm,
         tileColor,
         imageUrl: imageUrl?.trim() || null,
       };
@@ -4209,6 +4226,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             return {
               ...meta,
               tileColor: patch.tileColor ?? meta.tileColor,
+              tileForm: patch.tileForm ?? meta.tileForm,
               imageUrl: patch.imageUrl !== undefined ? patch.imageUrl : meta.imageUrl,
               product: {
                 ...meta.product,
