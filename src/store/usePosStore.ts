@@ -46,17 +46,19 @@ import {
   type LanNetworkRole,
 } from '@/domain/sync/localHost';
 import type { PersistedOrderRecord } from '@/data/repository';
-import type {
-  PosPageConfig,
-  SeedCategory,
-  SeedCustomer,
-  SeedDiningOption,
-  SeedDiningTable,
-  SeedPaymentMethod,
-  SeedProductMeta,
-  SeedStation,
-  TableShape,
-  TaqueriaCatalogSnapshot,
+import {
+  buildTaqueriaSeedData,
+  LEGACY_SEED_PRODUCT_IDS,
+  type PosPageConfig,
+  type SeedCategory,
+  type SeedCustomer,
+  type SeedDiningOption,
+  type SeedDiningTable,
+  type SeedPaymentMethod,
+  type SeedProductMeta,
+  type SeedStation,
+  type TableShape,
+  type TaqueriaCatalogSnapshot,
 } from '@/data/seed/taqueriaSeed';
 import type { BrandThemeId, ColorSchemeMode } from '@/ui/theme';
 import {
@@ -341,6 +343,7 @@ interface PosStoreState {
     productIds: readonly string[],
     mode: 'REPLACE' | 'ADD'
   ) => void;
+  resetCatalogToDefaultSeed: () => void;
   checkOrderPrintStatus: (
     order: PersistedOrderRecord,
     kind: ThermalTicketKind
@@ -662,6 +665,7 @@ interface StoredUiPrefs {
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
+  seedVersion?: number;
   stations?: SeedStation[];
   categories?: SeedCategory[];
   diningOptions?: SeedDiningOption[];
@@ -1062,6 +1066,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       shifts,
       refunds,
       paymentInfoByOrderId,
+      seedVersion: 2,
       stations: catalog?.stations,
       categories: catalog?.categories,
       diningOptions: catalog?.diningOptions,
@@ -1353,18 +1358,29 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...prefs.posLayoutPrefs,
         };
 
+        const freshSeed = buildTaqueriaSeedData();
+        const isUntouchedLegacySeed =
+          (prefs.seedVersion ?? 1) < 2 &&
+          (!prefs.products ||
+            (prefs.products.length === LEGACY_SEED_PRODUCT_IDS.length &&
+              prefs.products.every(
+                (p) =>
+                  LEGACY_SEED_PRODUCT_IDS.includes(p.product.id) &&
+                  (!p.imageUrl || p.imageUrl.includes('images.unsplash.com'))
+              )));
+
         const hydratedCatalog: TaqueriaCatalogSnapshot = {
           ...catalog,
           organizationName: storeProfile.organizationName,
           storeName: storeProfile.storeName,
           stations:
-            prefs.stations && prefs.stations.length > 0
+            !isUntouchedLegacySeed && prefs.stations && prefs.stations.length > 0
               ? prefs.stations
-              : catalog.stations,
+              : freshSeed.stations,
           categories:
-            prefs.categories && prefs.categories.length > 0
+            !isUntouchedLegacySeed && prefs.categories && prefs.categories.length > 0
               ? prefs.categories
-              : catalog.categories,
+              : freshSeed.categories,
           diningOptions:
             prefs.diningOptions && prefs.diningOptions.length > 0
               ? prefs.diningOptions
@@ -1376,38 +1392,45 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables:
             prefs.tables && prefs.tables.length > 0 ? prefs.tables : catalog.tables,
           products:
-            prefs.products && prefs.products.length > 0
+            !isUntouchedLegacySeed && prefs.products && prefs.products.length > 0
               ? prefs.products
-              : catalog.products,
+              : freshSeed.products,
           variants:
-            prefs.variants && prefs.variants.length > 0
+            !isUntouchedLegacySeed && prefs.variants && prefs.variants.length > 0
               ? prefs.variants
-              : catalog.variants,
+              : freshSeed.variants,
           overrides:
-            prefs.overrides && prefs.overrides.length > 0
+            !isUntouchedLegacySeed && prefs.overrides && prefs.overrides.length > 0
               ? prefs.overrides
-              : catalog.overrides,
+              : freshSeed.overrides,
           modifierGroups:
-            prefs.modifierGroups && prefs.modifierGroups.length > 0
+            !isUntouchedLegacySeed &&
+            prefs.modifierGroups &&
+            prefs.modifierGroups.length > 0
               ? prefs.modifierGroups
-              : catalog.modifierGroups,
+              : freshSeed.modifierGroups,
           modifiers:
-            prefs.modifiers && prefs.modifiers.length > 0
+            !isUntouchedLegacySeed && prefs.modifiers && prefs.modifiers.length > 0
               ? prefs.modifiers
-              : catalog.modifiers,
+              : freshSeed.modifiers,
           productModifierGroups:
-            prefs.productModifierGroups && prefs.productModifierGroups.length > 0
+            !isUntouchedLegacySeed &&
+            prefs.productModifierGroups &&
+            prefs.productModifierGroups.length > 0
               ? prefs.productModifierGroups
-              : catalog.productModifierGroups,
+              : freshSeed.productModifierGroups,
           comboSlots:
-            prefs.comboSlots && prefs.comboSlots.length > 0
+            !isUntouchedLegacySeed && prefs.comboSlots && prefs.comboSlots.length > 0
               ? prefs.comboSlots
-              : catalog.comboSlots,
+              : freshSeed.comboSlots,
           comboSlotOptions:
-            prefs.comboSlotOptions && prefs.comboSlotOptions.length > 0
+            !isUntouchedLegacySeed &&
+            prefs.comboSlotOptions &&
+            prefs.comboSlotOptions.length > 0
               ? prefs.comboSlotOptions
-              : catalog.comboSlotOptions,
+              : freshSeed.comboSlotOptions,
         };
+        const resolvedPages = isUntouchedLegacySeed ? freshSeed.defaultPages : pages;
 
         // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
         set({
@@ -1434,8 +1457,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           brandThemeId: prefs.brandThemeId ?? 'PETROL',
           colorSchemeMode: prefs.colorSchemeMode ?? 'SYSTEM',
           showProductImages: prefs.showProductImages ?? true,
-          posPages: pages,
-          activePageId: pages[0]?.id ?? 'ALL',
+          posPages: resolvedPages,
+          activePageId: resolvedPages[0]?.id ?? 'ALL',
           lastSyncedAt: new Date().toISOString(),
           catalogUpdatedAt: prefs.catalogUpdatedAt ?? null,
           kdsStationAssignments: prefs.kdsStationAssignments ?? {},
@@ -1989,6 +2012,31 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...catalog,
           overrides: nextOverrides,
         },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    resetCatalogToDefaultSeed: () => {
+      const current = get().catalog;
+      if (!current) return;
+      const fresh = buildTaqueriaSeedData();
+      set({
+        catalog: {
+          ...current,
+          stations: fresh.stations,
+          categories: fresh.categories,
+          products: fresh.products,
+          variants: fresh.variants,
+          overrides: fresh.overrides,
+          modifierGroups: fresh.modifierGroups,
+          modifiers: fresh.modifiers,
+          productModifierGroups: fresh.productModifierGroups,
+          comboSlots: fresh.comboSlots,
+          comboSlotOptions: fresh.comboSlotOptions,
+        },
+        posPages: fresh.defaultPages,
+        activePageId: fresh.defaultPages[0]?.id ?? 'ALL',
+        kdsStationAssignments: {},
       });
       broadcastSharedCatalogUpdate();
     },

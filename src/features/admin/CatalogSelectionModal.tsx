@@ -25,6 +25,7 @@ import type {
 import type { ProductVariant } from '@/domain/types';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
+import { resolveProductImageSource } from '@/utils/productImage';
 
 export interface CatalogSelectionModalProps {
   visible: boolean;
@@ -315,10 +316,14 @@ function CatalogSelectionModalContent({
                   },
                   pressed && { opacity: 0.86 },
                 ]}>
-                <View style={[styles.thumbBox, { backgroundColor: item.tileColor }]}>
+                <View
+                  style={[
+                    styles.thumbBox,
+                    { backgroundColor: item.imageUrl ? '#FFFFFF' : item.tileColor },
+                  ]}>
                   {item.imageUrl ? (
                     <Image
-                      source={{ uri: item.imageUrl }}
+                      source={resolveProductImageSource(item.imageUrl)}
                       style={styles.thumbImg}
                       contentFit="cover"
                       transition={120}

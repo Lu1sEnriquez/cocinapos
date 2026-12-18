@@ -9,6 +9,7 @@ import type {
 } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
+import { resolveProductImageSource } from '@/utils/productImage';
 
 interface ProductTileProps {
   meta: SeedProductMeta;
@@ -64,7 +65,8 @@ export function ProductTile({
 
   const p = meta.product;
   const isCombo = p.productType === 'COMBO';
-  const canRenderPhoto = Boolean(showImage && meta.imageUrl && !imageFailed);
+  const imageSource = resolveProductImageSource(meta.imageUrl);
+  const canRenderPhoto = Boolean(showImage && imageSource && !imageFailed);
   const priceLabel =
     isVariablePrice && priceCents === 0
       ? 'Variable'
@@ -86,10 +88,14 @@ export function ProductTile({
           pressed && { backgroundColor: colors.surfaceSubtle },
           !isAvailable && styles.disabled,
         ]}>
-        <View style={[styles.listThumb, { backgroundColor: meta.tileColor }]}>
+        <View
+          style={[
+            styles.listThumb,
+            { backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor },
+          ]}>
           {canRenderPhoto ? (
             <Image
-              source={{ uri: meta.imageUrl! }}
+              source={imageSource}
               style={styles.fillImage}
               contentFit="cover"
               transition={150}
@@ -180,10 +186,14 @@ export function ProductTile({
           pressed && styles.tilePressed,
           !isAvailable && styles.disabled,
         ]}>
-        <View style={[styles.classicMedia, { backgroundColor: meta.tileColor }]}>
+        <View
+          style={[
+            styles.classicMedia,
+            { backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor },
+          ]}>
           {canRenderPhoto ? (
             <Image
-              source={{ uri: meta.imageUrl! }}
+              source={imageSource}
               style={styles.fillImage}
               contentFit="cover"
               transition={180}
@@ -265,7 +275,7 @@ export function ProductTile({
         sizeStyle,
         {
           borderRadius: radiusPx,
-          backgroundColor: meta.tileColor,
+          backgroundColor: canRenderPhoto ? '#FFFFFF' : meta.tileColor,
           borderColor: isCombo ? colors.primary : colors.borderStrong,
           borderWidth: resolvedBorderWidth,
         },
@@ -275,7 +285,7 @@ export function ProductTile({
       {canRenderPhoto ? (
         <>
           <Image
-            source={{ uri: meta.imageUrl! }}
+            source={imageSource}
             style={styles.fillImage}
             contentFit="cover"
             transition={180}

@@ -1,5 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
+import { showAppAlert } from '@/ui/AppAlertHost';
 
 async function launchSelectedImageSource(
   source: 'CAMERA' | 'LIBRARY',
@@ -86,16 +87,16 @@ export async function pickImageAsDataUri(
       resolve(val);
     };
 
-    Alert.alert(
-      'Foto del artículo o negocio',
-      '¿Cómo deseas agregar la imagen?',
-      [
+    showAppAlert({
+      title: 'Foto del artículo o negocio',
+      message: '¿Cómo deseas agregar la imagen?',
+      buttons: [
         { text: 'Tomar foto', onPress: () => finish('CAMERA') },
         { text: 'Elegir de galería', onPress: () => finish('LIBRARY') },
         { text: 'Cancelar', style: 'cancel', onPress: () => finish(null) },
       ],
-      { cancelable: true, onDismiss: () => finish(null) }
-    );
+      onDismiss: () => finish(null),
+    });
   });
 
   if (!choice) return null;

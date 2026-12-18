@@ -556,7 +556,7 @@ describe('buildSalesReport', () => {
     });
 
     expect(report.byCategory.length).toBe(2);
-    expect(report.byCategory[0]?.label).toBe('Tacos');
+    expect(report.byCategory[0]?.label).toBe('Tacos y Plancha');
     expect(report.byCategory[0]?.amountCents).toBe(7500);
     expect(report.byCategory[0]?.sharePercent).toBe(68);
     expect(report.byCategory[1]?.label).toBe('Bebidas');

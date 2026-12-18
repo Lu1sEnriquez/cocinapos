@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import { Trash2, UtensilsCrossed, X } from 'lucide-react-native';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { SeedProductMeta } from '@/data/seed/taqueriaSeed';
@@ -82,10 +83,13 @@ export function SlotPickerModal({
                     },
                   ]}>
                   <View
-                    style={[styles.thumb, { backgroundColor: meta.tileColor }]}>
+                    style={[
+                      styles.thumb,
+                      { backgroundColor: meta.imageUrl ? '#FFFFFF' : meta.tileColor },
+                    ]}>
                     {meta.imageUrl ? (
                       <Image
-                        source={{ uri: meta.imageUrl }}
+                        source={resolveProductImageSource(meta.imageUrl)}
                         style={styles.fillImg}
                         contentFit="cover"
                       />

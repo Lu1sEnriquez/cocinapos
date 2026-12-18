@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import {
   AlertTriangle,
   Beef,
@@ -174,7 +175,7 @@ function ModifierVisual({
           { backgroundColor: bgColor },
         ]}>
         <Image
-          source={{ uri: mod.imageUrl }}
+          source={resolveProductImageSource(mod.imageUrl)}
           style={styles.visualImg}
           contentFit="cover"
         />

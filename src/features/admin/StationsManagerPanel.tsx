@@ -9,8 +9,6 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
-  Alert,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -24,6 +22,7 @@ import type {
 } from '@/data/seed/taqueriaSeed';
 import type { ProductVariant, VariantStoreOverride } from '@/domain/types';
 import { CatalogSelectionModal } from '@/features/admin/CatalogSelectionModal';
+import { showAppAlert } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 const STATION_COLORS = [
@@ -139,24 +138,21 @@ export function StationsManagerPanel({
       count > 0
         ? `Se eliminará "${station.name}". Los ${count} artículo(s) asignados quedarán en "Sin cocina" hasta que los reasignes.`
         : `¿Eliminar el grupo "${station.name}"?`;
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm(msg)) {
-        onDeleteStation(station.id);
-        onToast(`Grupo "${station.name}" eliminado`);
-      }
-      return;
-    }
-    Alert.alert('Eliminar grupo', msg, [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Eliminar',
-        style: 'destructive',
-        onPress: () => {
-          onDeleteStation(station.id);
-          onToast(`Grupo "${station.name}" eliminado`);
+    showAppAlert({
+      title: 'Eliminar grupo',
+      message: msg,
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => {
+            onDeleteStation(station.id);
+            onToast(`Grupo "${station.name}" eliminado`);
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const selectedIdsForPicker = useMemo(() => {

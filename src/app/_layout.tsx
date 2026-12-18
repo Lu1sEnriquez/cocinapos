@@ -1,15 +1,33 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { Appearance, Platform } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
+import { usePosStore } from '@/store/usePosStore';
+import { AppAlertHost } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 export default function RootLayout() {
   const theme = useAppTheme();
+  const colorSchemeMode = usePosStore((s) => s.colorSchemeMode);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (typeof Appearance.setColorScheme !== 'function') return;
+    if (colorSchemeMode === 'DARK') {
+      Appearance.setColorScheme('dark');
+    } else if (colorSchemeMode === 'LIGHT') {
+      Appearance.setColorScheme('light');
+    } else {
+      Appearance.setColorScheme('unspecified');
+    }
+  }, [colorSchemeMode]);
 
   return (
     <PaperProvider theme={theme.paper}>
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }} />
+      <AppAlertHost />
     </PaperProvider>
   );
 }

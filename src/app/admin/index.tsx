@@ -32,8 +32,6 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -70,6 +68,7 @@ import {
   type TileBorderRadiusPreset,
   type TileVisualStyle,
 } from '@/store/usePosStore';
+import { showAppAlert } from '@/ui/AppAlertHost';
 import {
   BRAND_PALETTE_LIST,
   createAppTheme,
@@ -122,16 +121,14 @@ function confirmAction(
   confirmLabel: string,
   onConfirm: () => void
 ): void {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
-      onConfirm();
-    }
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancelar', style: 'cancel' },
-    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
-  ]);
+  showAppAlert({
+    title,
+    message,
+    buttons: [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+    ],
+  });
 }
 
 function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | null }) {
@@ -188,6 +185,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updateStation,
     deleteStation,
     assignProductsToStation,
+    resetCatalogToDefaultSeed,
     addStaffMember,
     updateStaffMember,
     addTable,
@@ -1829,6 +1827,28 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 Restablecer configuración general por defecto
               </Text>
             </Pressable>
+
+            <Pressable
+              onPress={() =>
+                confirmAction(
+                  'Cargar menú de ejemplo actualizado',
+                  'Se reemplazarán tus categorías, artículos, variantes, modificadores y páginas del TPV por el menú demo de taquería (tacos sin cilantro, burros, papas francesas/sazonadas, hamburguesas, bebidas y fotos locales). Tus ventas, impresoras y configuración de tienda se conservan.',
+                  'Cargar menú demo',
+                  () => {
+                    resetCatalogToDefaultSeed();
+                    setToast('Menú de ejemplo actualizado');
+                  }
+                )
+              }
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+              ]}>
+              <Package size={15} color={colors.primary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.primary }]}>
+                Cargar menú demo de taquería actualizado
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -2798,7 +2818,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
   },
   primaryBtn: {
     flexDirection: 'row',

@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import {
   Check,
   ImagePlus,
@@ -703,10 +704,14 @@ export function ComboCatalogPanel({
                     borderColor: colors.border,
                   },
                 ]}>
-                <View style={[styles.thumb, { backgroundColor: meta.tileColor }]}>
+                <View
+                  style={[
+                    styles.thumb,
+                    { backgroundColor: meta.imageUrl ? '#FFFFFF' : meta.tileColor },
+                  ]}>
                   {meta.imageUrl ? (
                     <Image
-                      source={{ uri: meta.imageUrl }}
+                      source={resolveProductImageSource(meta.imageUrl)}
                       style={styles.fillImg}
                       contentFit="cover"
                     />

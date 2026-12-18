@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import {
   Check,
   Copy,
@@ -399,10 +400,14 @@ function ComboBuilderContent({
           <Pressable onPress={onClose} style={styles.closeIconBtn} hitSlop={8}>
             <X size={20} color="#FFFFFF" />
           </Pressable>
-          <View style={[styles.comboThumb, { backgroundColor: comboMeta.tileColor }]}>
+          <View
+            style={[
+              styles.comboThumb,
+              { backgroundColor: comboMeta.imageUrl ? '#FFFFFF' : comboMeta.tileColor },
+            ]}>
             {comboMeta.imageUrl ? (
               <Image
-                source={{ uri: comboMeta.imageUrl }}
+                source={resolveProductImageSource(comboMeta.imageUrl)}
                 style={styles.thumbImg}
                 contentFit="cover"
               />
@@ -619,11 +624,15 @@ function ComboBuilderContent({
                         <View
                           style={[
                             styles.optionThumb,
-                            { backgroundColor: meta?.tileColor ?? colors.surfaceMuted },
+                            {
+                              backgroundColor: meta?.imageUrl
+                                ? '#FFFFFF'
+                                : (meta?.tileColor ?? colors.surfaceMuted),
+                            },
                           ]}>
                           {meta?.imageUrl ? (
                             <Image
-                              source={{ uri: meta.imageUrl }}
+                              source={resolveProductImageSource(meta.imageUrl)}
                               style={styles.thumbImg}
                               contentFit="cover"
                             />

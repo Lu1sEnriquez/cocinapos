@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import { Minus, Plus, UtensilsCrossed, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
@@ -192,10 +193,18 @@ function SingleItemModalContent({
       ]}>
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
         <View style={styles.headerLeft}>
-          <View style={[styles.productThumb, { backgroundColor: productMeta.tileColor }]}>
+          <View
+            style={[
+              styles.productThumb,
+              {
+                backgroundColor: productMeta.imageUrl
+                  ? '#FFFFFF'
+                  : productMeta.tileColor,
+              },
+            ]}>
             {productMeta.imageUrl ? (
               <Image
-                source={{ uri: productMeta.imageUrl }}
+                source={resolveProductImageSource(productMeta.imageUrl)}
                 style={styles.thumbImg}
                 contentFit="cover"
               />

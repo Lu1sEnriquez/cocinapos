@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { resolveProductImageSource } from '@/utils/productImage';
 import { router } from 'expo-router';
 import {
   AlertTriangle,
@@ -360,7 +361,7 @@ export default function ItemsCatalogScreen() {
                     ]}>
                     {newProdImageUrl ? (
                       <Image
-                        source={{ uri: newProdImageUrl }}
+                        source={resolveProductImageSource(newProdImageUrl)}
                         style={styles.fillImg}
                         contentFit="cover"
                       />
@@ -703,7 +704,7 @@ export default function ItemsCatalogScreen() {
                             ]}>
                             {prodImageUrl ? (
                               <Image
-                                source={{ uri: prodImageUrl }}
+                                source={resolveProductImageSource(prodImageUrl)}
                                 style={styles.fillImg}
                                 contentFit="cover"
                               />
@@ -1107,10 +1108,13 @@ export default function ItemsCatalogScreen() {
                     ) : (
                       <View style={styles.prodRow}>
                         <View
-                          style={[styles.prodThumb, { backgroundColor: meta.tileColor }]}>
+                          style={[
+                            styles.prodThumb,
+                            { backgroundColor: meta.imageUrl ? '#FFFFFF' : meta.tileColor },
+                          ]}>
                           {meta.imageUrl ? (
                             <Image
-                              source={{ uri: meta.imageUrl }}
+                              source={resolveProductImageSource(meta.imageUrl)}
                               style={styles.fillImg}
                               contentFit="cover"
                             />
@@ -1479,7 +1483,7 @@ export default function ItemsCatalogScreen() {
                           ]}>
                           {mod.imageUrl ? (
                             <Image
-                              source={{ uri: mod.imageUrl }}
+                              source={resolveProductImageSource(mod.imageUrl)}
                               style={styles.modMiniThumb}
                               contentFit="cover"
                             />
@@ -1876,7 +1880,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
   },
   primaryBtn: {
     flexDirection: 'row',
@@ -2016,7 +2020,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
     fontSize: 13,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     textAlign: 'right',
   },
   rowCard: {

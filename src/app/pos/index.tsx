@@ -2776,7 +2776,7 @@ export default function PosScreen() {
           visible={newPageDialogOpen}
           onDismiss={() => setNewPageDialogOpen(false)}
           style={{ backgroundColor: colors.surface }}>
-          <Dialog.Title>Nueva página personalizable</Dialog.Title>
+          <Dialog.Title style={{ color: colors.ink }}>Nueva página personalizable</Dialog.Title>
           <Dialog.Content>
             <TextInput
               value={newPageNameInput}
@@ -2811,7 +2811,7 @@ export default function PosScreen() {
           visible={confirmCancelTicketOpen && Boolean(activeOrder)}
           onDismiss={() => setConfirmCancelTicketOpen(false)}
           style={{ backgroundColor: colors.surface }}>
-          <Dialog.Title>¿Eliminar ticket abierto?</Dialog.Title>
+          <Dialog.Title style={{ color: colors.ink }}>¿Eliminar ticket abierto?</Dialog.Title>
           <Dialog.Content>
             <Text style={{ color: colors.inkSecondary, fontSize: 14, lineHeight: 20 }}>
               {activeOrder

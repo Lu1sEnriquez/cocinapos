@@ -2167,7 +2167,7 @@ export default function WaiterScreen() {
           visible={confirmCancelOrderOpen && Boolean(activeOrder)}
           onDismiss={() => setConfirmCancelOrderOpen(false)}
           style={{ backgroundColor: colors.surface }}>
-          <Dialog.Title>¿Eliminar cuenta abierta?</Dialog.Title>
+          <Dialog.Title style={{ color: colors.ink }}>¿Eliminar cuenta abierta?</Dialog.Title>
           <Dialog.Content>
             <Text style={{ color: colors.inkSecondary, fontSize: 14, lineHeight: 20 }}>
               {activeOrder
