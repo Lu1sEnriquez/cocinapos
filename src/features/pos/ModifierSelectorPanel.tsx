@@ -247,9 +247,8 @@ export function ModifierSelectorPanel({
         nextGroupIds = [mod.id];
       }
     } else if (isSelected) {
-      if (current.length <= group.minSelect) {
-        return;
-      }
+      // Allow deselecting in multi-select so groups with minSelect === maxSelect (e.g. "choose 2") can be changed;
+      // submit-time validation enforces minSelect.
       nextGroupIds = current.filter((id) => id !== mod.id);
     } else {
       if (group.maxSelect > 0 && current.length >= group.maxSelect) {
@@ -263,14 +262,18 @@ export function ModifierSelectorPanel({
       [group.id]: nextGroupIds,
     };
 
-    // Auto-seed nested triggered group defaults when newly selected
+    // Auto-seed single-choice required nested group defaults when newly selected.
+    // Leave multi-choice nested groups (minSelect >= 2, e.g. "Carnes mixtas") empty so the cashier explicitly picks them.
     if (!isSelected && mod.triggersGroupId && !nextMap[mod.triggersGroupId]?.length) {
-      const nestedMods = modifiers
-        .filter((m) => m.groupId === mod.triggersGroupId && m.isAvailable)
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-      const defaultNested = nestedMods.find((m) => m.isDefault) ?? nestedMods[0];
-      if (defaultNested) {
-        nextMap[mod.triggersGroupId] = [defaultNested.id];
+      const nestedGroup = groupsById.get(mod.triggersGroupId);
+      if (!nestedGroup || (nestedGroup.isRequired && nestedGroup.minSelect <= 1)) {
+        const nestedMods = modifiers
+          .filter((m) => m.groupId === mod.triggersGroupId && m.isAvailable)
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const defaultNested = nestedMods.find((m) => m.isDefault) ?? nestedMods[0];
+        if (defaultNested) {
+          nextMap[mod.triggersGroupId] = [defaultNested.id];
+        }
       }
     }
 
@@ -310,9 +313,16 @@ export function ModifierSelectorPanel({
     );
   };
 
-  const renderGroup = (groupId: string, isNested = false) => {
+  const renderGroup = (
+    groupId: string,
+    isNested = false,
+    visited: ReadonlySet<string> = new Set()
+  ) => {
+    if (visited.has(groupId)) return null;
     const group = groupsById.get(groupId);
     if (!group) return null;
+    const nextVisited = new Set(visited);
+    nextVisited.add(groupId);
     const groupMods = modifiers
       .filter((m) => m.groupId === groupId)
       .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -347,7 +357,11 @@ export function ModifierSelectorPanel({
                   styles.typeBadgeText,
                   { color: group.isRequired ? colors.primary : colors.inkSecondary },
                 ]}>
-                {isSingle ? 'Elige 1' : 'Múltiple'}
+                {isSingle
+                  ? 'Elige 1'
+                  : group.minSelect > 1 && group.minSelect === group.maxSelect
+                    ? `Elige ${group.minSelect} (${selectedIds.length}/${group.maxSelect})`
+                    : 'Múltiple'}
               </Text>
             </View>
           </View>
@@ -519,7 +533,7 @@ export function ModifierSelectorPanel({
           </View>
         )}
 
-        {triggeredGroupIds.map((nestedId) => renderGroup(nestedId, true))}
+        {triggeredGroupIds.map((nestedId) => renderGroup(nestedId, true, nextVisited))}
       </View>
     );
   };

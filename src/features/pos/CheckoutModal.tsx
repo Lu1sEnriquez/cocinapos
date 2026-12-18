@@ -198,6 +198,7 @@ function CheckoutModalContent({
   });
   const [tipMode, setTipMode] = useState<TipSelectionMode>('NONE');
   const [customTipInput, setCustomTipInput] = useState<string>('');
+  const [omittedRuleIds, setOmittedRuleIds] = useState<string[]>([]);
   const [splitMode, setSplitMode] = useState(false);
   const [splitRows, setSplitRows] = useState<SplitPaymentRow[]>([]);
   const [chargingRowId, setChargingRowId] = useState<string | null>(null);
@@ -297,7 +298,14 @@ function CheckoutModalContent({
     visiblePaymentMethods[0];
   const isCash = activeMethod?.methodType === 'CASH';
   const showTipControls = enableCardTips && !isCash;
-  const activePaymentCharges = useMemo(
+  const effectiveTaxChargeRules = useMemo(
+    () =>
+      omittedRuleIds.length === 0
+        ? taxChargeRules
+        : taxChargeRules.filter((r) => !omittedRuleIds.includes(r.id)),
+    [taxChargeRules, omittedRuleIds]
+  );
+  const rawActivePaymentCharges = useMemo(
     () =>
       evaluatePaymentTriggeredRules({
         items: currentOrder.items,
@@ -314,6 +322,30 @@ function CheckoutModalContent({
       activeMethod?.id,
     ]
   );
+  const rawActiveAddedChargeLines = useMemo(
+    () =>
+      rawActivePaymentCharges.lines.filter(
+        (l) => l.taxType === 'ADDED' && l.amountCents > 0
+      ),
+    [rawActivePaymentCharges.lines]
+  );
+  const activePaymentCharges = useMemo(
+    () =>
+      evaluatePaymentTriggeredRules({
+        items: currentOrder.items,
+        rules: effectiveTaxChargeRules,
+        productCategoryById,
+        diningOptionId: currentOrder.diningOptionId,
+        paymentMethodId: activeMethod?.id,
+      }),
+    [
+      currentOrder.items,
+      currentOrder.diningOptionId,
+      effectiveTaxChargeRules,
+      productCategoryById,
+      activeMethod?.id,
+    ]
+  );
   const activeAddedChargeLines = useMemo(
     () =>
       activePaymentCharges.lines.filter(
@@ -323,6 +355,34 @@ function CheckoutModalContent({
   );
   const activeSurchargeCents = activePaymentCharges.totalAddedCents;
   const payableBalanceCents = balanceDueCents + activeSurchargeCents;
+
+  const handleToggleOmittedRule = (ruleId: string) => {
+    const nextOmitted = omittedRuleIds.includes(ruleId)
+      ? omittedRuleIds.filter((id) => id !== ruleId)
+      : [...omittedRuleIds, ruleId];
+    setOmittedRuleIds(nextOmitted);
+    const nextRules = taxChargeRules.filter((r) => !nextOmitted.includes(r.id));
+    const targetItems =
+      selectedSeat === 'FULL'
+        ? currentOrder.items
+        : currentOrder.items.filter((i) => i.seatNumber === selectedSeat);
+    const seatBaseCents =
+      selectedSeat === 'FULL'
+        ? balanceDueCents
+        : Math.min(
+            balanceDueCents,
+            seatBreakdown.find((s) => s.seatNumber === selectedSeat)?.subtotalCents ??
+              balanceDueCents
+          );
+    const nextCharges = evaluatePaymentTriggeredRules({
+      items: targetItems,
+      rules: nextRules,
+      productCategoryById,
+      diningOptionId: currentOrder.diningOptionId,
+      paymentMethodId: activeMethod?.id,
+    });
+    setAmountInput(((seatBaseCents + nextCharges.totalAddedCents) / 100).toFixed(2));
+  };
   const smartCashBills = useMemo(
     () => buildSmartCashBillsCents(payableBalanceCents),
     [payableBalanceCents]
@@ -401,7 +461,7 @@ function CheckoutModalContent({
     try {
       const fullRowCharges = evaluatePaymentTriggeredRules({
         items: currentOrder.items,
-        rules: taxChargeRules,
+        rules: effectiveTaxChargeRules,
         productCategoryById,
         diningOptionId: currentOrder.diningOptionId,
         paymentMethodId: row.methodId,
@@ -521,7 +581,7 @@ function CheckoutModalContent({
         : currentOrder.items.filter((i) => i.seatNumber === seat);
     const seatCharges = evaluatePaymentTriggeredRules({
       items: targetItems,
-      rules: taxChargeRules,
+      rules: effectiveTaxChargeRules,
       productCategoryById,
       diningOptionId: currentOrder.diningOptionId,
       paymentMethodId: activeMethod?.id,
@@ -546,7 +606,7 @@ function CheckoutModalContent({
           : currentOrder.items.filter((i) => i.seatNumber === selectedSeat);
       const evaluatedCharges = evaluatePaymentTriggeredRules({
         items: targetItems,
-        rules: taxChargeRules,
+        rules: effectiveTaxChargeRules,
         productCategoryById,
         diningOptionId: currentOrder.diningOptionId,
         paymentMethodId: activeMethod.id,
@@ -1190,7 +1250,7 @@ function CheckoutModalContent({
                   const MethodIcon = getPaymentMethodIcon(pm.methodType);
                   const methodCharges = evaluatePaymentTriggeredRules({
                     items: currentOrder.items,
-                    rules: taxChargeRules,
+                    rules: effectiveTaxChargeRules,
                     productCategoryById,
                     diningOptionId: currentOrder.diningOptionId,
                     paymentMethodId: pm.id,
@@ -1256,6 +1316,52 @@ function CheckoutModalContent({
                   );
                 })}
               </View>
+              {rawActiveAddedChargeLines.length > 0 ? (
+                <View style={styles.chargeToggleWrap}>
+                  <Text style={[styles.chargeToggleHint, { color: colors.inkSecondary }]}>
+                    Cargos aplicados (toca para omitir):
+                  </Text>
+                  <View style={styles.chargeToggleRow}>
+                    {rawActiveAddedChargeLines.map((line) => {
+                      const isOmitted = omittedRuleIds.includes(line.ruleId);
+                      return (
+                        <Pressable
+                          key={line.ruleId}
+                          onPress={() => handleToggleOmittedRule(line.ruleId)}
+                          style={({ pressed }) => [
+                            styles.chargeToggleChip,
+                            {
+                              borderColor: isOmitted
+                                ? colors.borderStrong
+                                : colors.warning,
+                              backgroundColor: isOmitted
+                                ? colors.surfaceSubtle
+                                : colors.warningSoft,
+                            },
+                            pressed && { opacity: 0.8 },
+                          ]}>
+                          {isOmitted ? (
+                            <X size={12} color={colors.inkMuted} />
+                          ) : (
+                            <Check size={12} color={colors.warning} strokeWidth={3} />
+                          )}
+                          <Text
+                            style={[
+                              styles.chargeToggleText,
+                              {
+                                color: isOmitted ? colors.inkMuted : colors.warning,
+                                textDecorationLine: isOmitted ? 'line-through' : 'none',
+                              },
+                            ]}>
+                            {line.name} ({formatBpsPercent(line.rateBps)}) · +
+                            {formatCurrencyCents(line.amountCents)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.section}>
@@ -1995,5 +2101,31 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     lineHeight: 17,
+  },
+  chargeToggleWrap: {
+    marginTop: 10,
+    gap: 6,
+  },
+  chargeToggleHint: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  chargeToggleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  chargeToggleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  chargeToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

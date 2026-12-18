@@ -195,6 +195,7 @@ export const TAQUERIA_IDS = {
   grpHielo: '50000000-0000-4000-8000-000000000006',
   grpTipoPapas: '50000000-0000-4000-8000-000000000007',
   grpExtras: '50000000-0000-4000-8000-000000000008',
+  grpCarnesMixtas: '50000000-0000-4000-8000-000000000009',
   // Combo slots
   slotTacos: '60000000-0000-4000-8000-000000000001',
   slotAgua: '60000000-0000-4000-8000-000000000002',
@@ -405,8 +406,9 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
     modifierGroups: [
       { id: TAQUERIA_IDS.grpTortilla, organizationId: org, name: 'Tortilla', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 1 },
       { id: TAQUERIA_IDS.grpCarne, organizationId: org, name: 'Carne', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 2 },
-      { id: TAQUERIA_IDS.grpTipoPapas, organizationId: org, name: 'Tipo de papas', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 3 },
-      { id: TAQUERIA_IDS.grpExtras, organizationId: org, name: 'Extras opcionales', minSelect: 0, maxSelect: 3, isRequired: false, sortOrder: 4 },
+      { id: TAQUERIA_IDS.grpCarnesMixtas, organizationId: org, name: 'Carnes mixtas', minSelect: 2, maxSelect: 2, isRequired: true, sortOrder: 3 },
+      { id: TAQUERIA_IDS.grpTipoPapas, organizationId: org, name: 'Tipo de papas', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 4 },
+      { id: TAQUERIA_IDS.grpExtras, organizationId: org, name: 'Extras opcionales', minSelect: 0, maxSelect: 3, isRequired: false, sortOrder: 5 },
       { id: TAQUERIA_IDS.grpSaborAgua, organizationId: org, name: 'Sabor de Agua', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 1 },
       { id: TAQUERIA_IDS.grpEndulzante, organizationId: org, name: 'Endulzante', minSelect: 1, maxSelect: 1, isRequired: true, sortOrder: 2 },
       { id: TAQUERIA_IDS.grpHielo, organizationId: org, name: 'Hielo', minSelect: 0, maxSelect: 1, isRequired: false, sortOrder: 3 },
@@ -419,9 +421,14 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       // Carne (tacos served plain with meat; veggies & salsa are self-serve at the bar)
       { id: '51000000-0000-4000-8000-000000000004', groupId: TAQUERIA_IDS.grpCarne, name: 'Asada', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: true, isAvailable: true, triggersGroupId: null, sortOrder: 1 },
       { id: '51000000-0000-4000-8000-000000000005', groupId: TAQUERIA_IDS.grpCarne, name: 'Adobada', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 2 },
-      { id: '51000000-0000-4000-8000-000000000019', groupId: TAQUERIA_IDS.grpCarne, name: 'Mixta', priceDeltaCents: 500, costDeltaCents: 200, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 3 },
+      { id: '51000000-0000-4000-8000-000000000019', groupId: TAQUERIA_IDS.grpCarne, name: 'Mixta', priceDeltaCents: 500, costDeltaCents: 200, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: TAQUERIA_IDS.grpCarnesMixtas, sortOrder: 3 },
       { id: '51000000-0000-4000-8000-000000000006', groupId: TAQUERIA_IDS.grpCarne, name: 'Tripa', priceDeltaCents: 1500, costDeltaCents: 650, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 4 },
       { id: '51000000-0000-4000-8000-000000000007', groupId: TAQUERIA_IDS.grpCarne, name: 'Cabeza', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 5 },
+      // Carnes mixtas (nested under Mixta: choose exactly 2; Mixta +500 + Tripa +1000 = +1500)
+      { id: '51000000-0000-4000-8000-000000000028', groupId: TAQUERIA_IDS.grpCarnesMixtas, name: 'Asada', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 1 },
+      { id: '51000000-0000-4000-8000-000000000029', groupId: TAQUERIA_IDS.grpCarnesMixtas, name: 'Adobada', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 2 },
+      { id: '51000000-0000-4000-8000-000000000030', groupId: TAQUERIA_IDS.grpCarnesMixtas, name: 'Cabeza', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 3 },
+      { id: '51000000-0000-4000-8000-000000000031', groupId: TAQUERIA_IDS.grpCarnesMixtas, name: 'Tripa', priceDeltaCents: 1000, costDeltaCents: 450, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 4 },
       // Tipo de papas (for Hamburguesa & Boneless)
       { id: '51000000-0000-4000-8000-000000000020', groupId: TAQUERIA_IDS.grpTipoPapas, name: 'Papas a la francesa', priceDeltaCents: 0, costDeltaCents: 0, isAllergy: false, isDefault: true, isAvailable: true, triggersGroupId: null, sortOrder: 1 },
       { id: '51000000-0000-4000-8000-000000000021', groupId: TAQUERIA_IDS.grpTipoPapas, name: 'Papas sazonadas', priceDeltaCents: 1500, costDeltaCents: 500, isAllergy: false, isDefault: false, isAvailable: true, triggersGroupId: null, sortOrder: 2 },

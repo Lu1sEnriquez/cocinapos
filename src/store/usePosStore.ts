@@ -519,6 +519,7 @@ interface PosStoreState {
       isAllergy?: boolean;
       iconName?: string | null;
       imageUrl?: string | null;
+      triggersGroupId?: string | null;
     }
   ) => void;
   updateModifier: (
@@ -530,6 +531,7 @@ interface PosStoreState {
       isAllergy?: boolean;
       iconName?: string | null;
       imageUrl?: string | null;
+      triggersGroupId?: string | null;
     }
   ) => void;
   deleteModifier: (modifierId: string) => void;
@@ -4431,7 +4433,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         catalog: {
           ...catalog,
           modifierGroups: catalog.modifierGroups.filter((g) => g.id !== groupId),
-          modifiers: catalog.modifiers.filter((m) => m.groupId !== groupId),
+          modifiers: catalog.modifiers
+            .filter((m) => m.groupId !== groupId)
+            .map((m) =>
+              m.triggersGroupId === groupId ? { ...m, triggersGroupId: null } : m
+            ),
           productModifierGroups: catalog.productModifierGroups.filter(
             (l) => l.modifierGroupId !== groupId
           ),
@@ -4442,12 +4448,22 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     addModifier: (
       groupId,
-      { name, priceDeltaCents, isDefault = false, isAllergy = false, iconName = null, imageUrl = null }
+      {
+        name,
+        priceDeltaCents,
+        isDefault = false,
+        isAllergy = false,
+        iconName = null,
+        imageUrl = null,
+        triggersGroupId = null,
+      }
     ) => {
       const catalog = get().catalog;
       const trimmed = name.trim();
       if (!catalog || !trimmed) return;
       const groupMods = catalog.modifiers.filter((m) => m.groupId === groupId);
+      const safeTriggersGroupId =
+        triggersGroupId && triggersGroupId !== groupId ? triggersGroupId : null;
       const newMod: Modifier = {
         id: createUuid(),
         groupId,
@@ -4457,7 +4473,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         isAllergy,
         isDefault,
         isAvailable: true,
-        triggersGroupId: null,
+        triggersGroupId: safeTriggersGroupId,
         sortOrder: groupMods.length + 1,
         iconName,
         imageUrl,
@@ -4494,6 +4510,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                     patch.iconName !== undefined ? patch.iconName : m.iconName,
                   imageUrl:
                     patch.imageUrl !== undefined ? patch.imageUrl : m.imageUrl,
+                  triggersGroupId:
+                    patch.triggersGroupId !== undefined
+                      ? patch.triggersGroupId && patch.triggersGroupId !== m.groupId
+                        ? patch.triggersGroupId
+                        : null
+                      : m.triggersGroupId,
                 }
               : m
           ),

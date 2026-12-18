@@ -432,6 +432,17 @@ export default function KdsScreen() {
           );
         })}
         </ScrollView>
+        <View
+          style={[
+            styles.modeHintBar,
+            { backgroundColor: colors.surfaceSubtle, borderTopColor: colors.border },
+          ]}>
+          <Text style={[styles.modeHintText, { color: colors.inkSecondary }]}>
+            {kdsMode === 'ONE_TAP'
+              ? 'Modo 1 toque · Toca un platillo para tacharlo · Toca la cabecera para completar la comanda'
+              : 'Modo 2 pasos · 1er toque: En plancha · 2do toque: Listo · Toca la cabecera para completar'}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.body}>
@@ -527,10 +538,18 @@ export default function KdsScreen() {
                       </View>
                       <View style={styles.ticketHeaderBadges}>
                         {actionableItems.length > 0 ? (
-                          <View style={styles.progressBadge}>
+                          <View
+                            style={[
+                              styles.progressBadge,
+                              doneCount === actionableItems.length && {
+                                backgroundColor: colors.success,
+                              },
+                            ]}>
                             <Check size={12} color="#FFFFFF" strokeWidth={3} />
                             <Text style={styles.progressBadgeText}>
-                              {doneCount}/{actionableItems.length}
+                              {doneCount === actionableItems.length
+                                ? 'Completar'
+                                : `${doneCount}/${actionableItems.length} · Listo`}
                             </Text>
                           </View>
                         ) : null}
@@ -770,6 +789,37 @@ export default function KdsScreen() {
                                 </Text>
                               ) : null}
                             </View>
+                            {!isVoided && !isHold && (isReady || kdsMode === 'TWO_STEP') ? (
+                              <View
+                                style={[
+                                  styles.itemStatusPill,
+                                  {
+                                    backgroundColor: isReady
+                                      ? colors.successSoft
+                                      : isTwoStepCooking
+                                        ? colors.primarySoft
+                                        : colors.surfaceMuted,
+                                  },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.itemStatusPillText,
+                                    {
+                                      color: isReady
+                                        ? colors.success
+                                        : isTwoStepCooking
+                                          ? colors.primary
+                                          : colors.inkSecondary,
+                                    },
+                                  ]}>
+                                  {isReady
+                                    ? 'Listo'
+                                    : isTwoStepCooking
+                                      ? 'En plancha'
+                                      : 'Pendiente'}
+                                </Text>
+                              </View>
+                            ) : null}
                           </Pressable>
                         );
                       })}
@@ -1250,5 +1300,25 @@ const styles = StyleSheet.create({
   },
   allDayMods: {
     fontSize: 12,
+  },
+  modeHintBar: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  modeHintText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  itemStatusPill: {
+    alignSelf: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginLeft: 6,
+  },
+  itemStatusPillText: {
+    fontSize: 10.5,
+    fontWeight: '800',
   },
 });

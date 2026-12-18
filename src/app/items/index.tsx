@@ -27,6 +27,11 @@ import {
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ProductTileForm } from '@/data/seed/taqueriaSeed';
+import { formatBpsPercent } from '@/domain/pricing/channelFees';
+import {
+  buildProductTaxRuleTogglePatch,
+  getProductTaxRuleStatus,
+} from '@/domain/pricing/taxCharges';
 import { ComboCatalogPanel } from '@/features/items/ComboCatalogPanel';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
 import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
@@ -84,7 +89,10 @@ export default function ItemsCatalogScreen() {
     updateModifierGroup,
     deleteModifierGroup,
     addModifier,
+    updateModifier,
     deleteModifier,
+    taxChargeRules,
+    updateTaxChargeRule,
   } = usePosStore();
 
   const [activeTab, setActiveTab] = useState<ItemsTab>('PRODUCTS');
@@ -137,6 +145,8 @@ export default function ItemsCatalogScreen() {
   const [newModAllergy, setNewModAllergy] = useState(false);
   const [newModIcon, setNewModIcon] = useState<string>('auto');
   const [newModImageUrl, setNewModImageUrl] = useState('');
+  const [newModTriggersGroupId, setNewModTriggersGroupId] = useState<string | null>(null);
+  const [editingTriggerModId, setEditingTriggerModId] = useState<string | null>(null);
 
   useEffect(() => {
     void bootstrap();
@@ -1125,6 +1135,66 @@ export default function ItemsCatalogScreen() {
                           </>
                         ) : null}
 
+                        {/* Taxes & Commissions per product */}
+                        {taxChargeRules.length > 0 ? (
+                          <View
+                            style={[
+                              styles.subBox,
+                              {
+                                backgroundColor: colors.surfaceSubtle,
+                                borderColor: colors.border,
+                              },
+                            ]}>
+                            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                              Impuestos y comisiones
+                            </Text>
+                            {taxChargeRules.map((rule) => {
+                              const status = getProductTaxRuleStatus(
+                                rule,
+                                p.id,
+                                prodCatId
+                              );
+                              return (
+                                <View
+                                  key={rule.id}
+                                  style={[
+                                    styles.switchRow,
+                                    !status.canToggle && { opacity: 0.55 },
+                                  ]}>
+                                  <View style={styles.taxRuleSwitchInfo}>
+                                    <Text
+                                      style={[styles.switchLabel, { color: colors.ink }]}>
+                                      {rule.name} ({formatBpsPercent(rule.rateBps)})
+                                    </Text>
+                                    <Text
+                                      style={[
+                                        styles.prodMeta,
+                                        { color: colors.inkSecondary },
+                                      ]}>
+                                      {status.reason}
+                                    </Text>
+                                  </View>
+                                  <Switch
+                                    value={status.enabled}
+                                    disabled={!status.canToggle}
+                                    onValueChange={(nextEnabled) => {
+                                      updateTaxChargeRule(
+                                        rule.id,
+                                        buildProductTaxRuleTogglePatch(
+                                          rule,
+                                          p.id,
+                                          nextEnabled
+                                        )
+                                      );
+                                    }}
+                                    color={colors.primary}
+                                  />
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ) : null}
+
                         <View style={styles.swatchRow}>
                           {TILE_SWATCHES.map((hex) => (
                             <Pressable
@@ -1691,78 +1761,224 @@ export default function ItemsCatalogScreen() {
 
                   {isExpanded ? (
                     <View style={styles.modOptionsStack}>
-                      {mods.map((mod) => (
-                        <View
-                          key={mod.id}
-                          style={[
-                            styles.modOptionRow,
-                            {
-                              borderColor: colors.border,
-                              backgroundColor: colors.surfaceSubtle,
-                            },
-                          ]}>
-                          {mod.imageUrl ? (
-                            <Image
-                              source={resolveProductImageSource(mod.imageUrl)}
-                              style={styles.modMiniThumb}
-                              contentFit="cover"
-                            />
-                          ) : null}
-                          <View style={styles.modOptionInfo}>
-                            <View style={styles.modOptionTitleRow}>
-                              <Text style={[styles.prodName, { color: colors.ink }]}>
-                                {mod.name}
-                              </Text>
-                              {mod.isDefault ? (
+                      {mods.map((mod) => {
+                        const triggeredGroup = mod.triggersGroupId
+                          ? catalog.modifierGroups.find((g) => g.id === mod.triggersGroupId)
+                          : null;
+                        const otherGroups = catalog.modifierGroups.filter(
+                          (g) => g.id !== group.id
+                        );
+                        const isPickingTrigger = editingTriggerModId === mod.id;
+                        return (
+                          <View
+                            key={mod.id}
+                            style={[
+                              styles.modOptionCard,
+                              {
+                                borderColor: colors.border,
+                                backgroundColor: colors.surfaceSubtle,
+                              },
+                            ]}>
+                            <View style={styles.modOptionRowInner}>
+                              {mod.imageUrl ? (
+                                <Image
+                                  source={resolveProductImageSource(mod.imageUrl)}
+                                  style={styles.modMiniThumb}
+                                  contentFit="cover"
+                                />
+                              ) : null}
+                              <View style={styles.modOptionInfo}>
+                                <View style={styles.modOptionTitleRow}>
+                                  <Text style={[styles.prodName, { color: colors.ink }]}>
+                                    {mod.name}
+                                  </Text>
+                                  {mod.isDefault ? (
+                                    <Text
+                                      style={[
+                                        styles.miniTag,
+                                        {
+                                          backgroundColor: colors.primarySoft,
+                                          color: colors.primary,
+                                        },
+                                      ]}>
+                                      Default
+                                    </Text>
+                                  ) : null}
+                                  {mod.isAllergy ? (
+                                    <View
+                                      style={[
+                                        styles.allergyMini,
+                                        { backgroundColor: colors.dangerSoft },
+                                      ]}>
+                                      <AlertTriangle size={10} color={colors.danger} />
+                                      <Text
+                                        style={{
+                                          fontSize: 10,
+                                          fontWeight: '800',
+                                          color: colors.danger,
+                                        }}>
+                                        ALERGIA
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                  {triggeredGroup ? (
+                                    <Text
+                                      style={[
+                                        styles.miniTag,
+                                        {
+                                          backgroundColor: colors.warningSoft,
+                                          color: colors.warning,
+                                        },
+                                      ]}>
+                                      → {triggeredGroup.name}
+                                    </Text>
+                                  ) : null}
+                                </View>
                                 <Text
                                   style={[
-                                    styles.miniTag,
+                                    styles.prodMeta,
+                                    { color: colors.inkSecondary },
+                                  ]}>
+                                  {mod.priceDeltaCents > 0
+                                    ? `+${formatCurrencyCents(mod.priceDeltaCents)}`
+                                    : 'Sin costo extra'}
+                                </Text>
+                              </View>
+
+                              {otherGroups.length > 0 ? (
+                                <Pressable
+                                  onPress={() =>
+                                    setEditingTriggerModId(
+                                      isPickingTrigger ? null : mod.id
+                                    )
+                                  }
+                                  style={[
+                                    styles.outlineBtn,
                                     {
-                                      backgroundColor: colors.primarySoft,
-                                      color: colors.primary,
+                                      borderColor:
+                                        isPickingTrigger || triggeredGroup
+                                          ? colors.primary
+                                          : colors.borderStrong,
+                                      backgroundColor: isPickingTrigger
+                                        ? colors.primarySoft
+                                        : colors.surface,
                                     },
                                   ]}>
-                                  Default
-                                </Text>
-                              ) : null}
-                              {mod.isAllergy ? (
-                                <View
-                                  style={[
-                                    styles.allergyMini,
-                                    { backgroundColor: colors.dangerSoft },
-                                  ]}>
-                                  <AlertTriangle size={10} color={colors.danger} />
                                   <Text
-                                    style={{
-                                      fontSize: 10,
-                                      fontWeight: '800',
-                                      color: colors.danger,
-                                    }}>
-                                    ALERGIA
+                                    style={[
+                                      styles.outlineBtnText,
+                                      {
+                                        color:
+                                          isPickingTrigger || triggeredGroup
+                                            ? colors.primary
+                                            : colors.inkSecondary,
+                                      },
+                                    ]}>
+                                    Subgrupo
                                   </Text>
-                                </View>
+                                </Pressable>
                               ) : null}
-                            </View>
-                            <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
-                              {mod.priceDeltaCents > 0
-                                ? `+${formatCurrencyCents(mod.priceDeltaCents)}`
-                                : 'Sin costo extra'}
-                            </Text>
-                          </View>
 
-                          <Pressable
-                            onPress={() => {
-                              deleteModifier(mod.id);
-                              setToast('Opción eliminada');
-                            }}
-                            style={[
-                              styles.deleteIconBtn,
-                              { backgroundColor: colors.dangerSoft },
-                            ]}>
-                            <Trash2 size={14} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      ))}
+                              <Pressable
+                                onPress={() => {
+                                  if (isPickingTrigger) setEditingTriggerModId(null);
+                                  deleteModifier(mod.id);
+                                  setToast('Opción eliminada');
+                                }}
+                                style={[
+                                  styles.deleteIconBtn,
+                                  { backgroundColor: colors.dangerSoft },
+                                ]}>
+                                <Trash2 size={14} color={colors.danger} />
+                              </Pressable>
+                            </View>
+
+                            {isPickingTrigger ? (
+                              <View
+                                style={[
+                                  styles.triggerPickerBox,
+                                  { borderTopColor: colors.border },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.prodMeta,
+                                    { color: colors.inkSecondary },
+                                  ]}>
+                                  Al elegir {mod.name}, abrir subgrupo:
+                                </Text>
+                                <View style={styles.chipsWrap}>
+                                  <Pressable
+                                    onPress={() => {
+                                      updateModifier(mod.id, { triggersGroupId: null });
+                                      setEditingTriggerModId(null);
+                                      setToast('Subgrupo desvinculado');
+                                    }}
+                                    style={[
+                                      styles.miniChip,
+                                      {
+                                        borderColor: !mod.triggersGroupId
+                                          ? colors.primary
+                                          : colors.borderStrong,
+                                        backgroundColor: !mod.triggersGroupId
+                                          ? colors.primarySoft
+                                          : colors.surface,
+                                      },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.miniChipText,
+                                        {
+                                          color: !mod.triggersGroupId
+                                            ? colors.primary
+                                            : colors.inkSecondary,
+                                        },
+                                      ]}>
+                                      Ninguno
+                                    </Text>
+                                  </Pressable>
+                                  {otherGroups.map((og) => {
+                                    const active = mod.triggersGroupId === og.id;
+                                    return (
+                                      <Pressable
+                                        key={og.id}
+                                        onPress={() => {
+                                          updateModifier(mod.id, {
+                                            triggersGroupId: og.id,
+                                          });
+                                          setEditingTriggerModId(null);
+                                          setToast(`Abre "${og.name}"`);
+                                        }}
+                                        style={[
+                                          styles.miniChip,
+                                          {
+                                            borderColor: active
+                                              ? colors.primary
+                                              : colors.borderStrong,
+                                            backgroundColor: active
+                                              ? colors.primarySoft
+                                              : colors.surface,
+                                          },
+                                        ]}>
+                                        <Text
+                                          style={[
+                                            styles.miniChipText,
+                                            {
+                                              color: active
+                                                ? colors.primary
+                                                : colors.inkSecondary,
+                                            },
+                                          ]}>
+                                          {og.name}
+                                        </Text>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
 
                       {/* Add modifier option form */}
                       <View
@@ -1895,6 +2111,74 @@ export default function ItemsCatalogScreen() {
                           </Pressable>
                         </View>
 
+                        {catalog.modifierGroups.length > 1 ? (
+                          <View style={styles.triggerPickerNew}>
+                            <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
+                              Abre subgrupo al elegir (opcional):
+                            </Text>
+                            <View style={styles.chipsWrap}>
+                              <Pressable
+                                onPress={() => setNewModTriggersGroupId(null)}
+                                style={[
+                                  styles.miniChip,
+                                  {
+                                    borderColor: !newModTriggersGroupId
+                                      ? colors.primary
+                                      : colors.borderStrong,
+                                    backgroundColor: !newModTriggersGroupId
+                                      ? colors.primarySoft
+                                      : colors.surface,
+                                  },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.miniChipText,
+                                    {
+                                      color: !newModTriggersGroupId
+                                        ? colors.primary
+                                        : colors.inkSecondary,
+                                    },
+                                  ]}>
+                                  Ninguno
+                                </Text>
+                              </Pressable>
+                              {catalog.modifierGroups
+                                .filter((og) => og.id !== group.id)
+                                .map((og) => {
+                                  const active = newModTriggersGroupId === og.id;
+                                  return (
+                                    <Pressable
+                                      key={og.id}
+                                      onPress={() => setNewModTriggersGroupId(og.id)}
+                                      style={[
+                                        styles.miniChip,
+                                        {
+                                          borderColor: active
+                                            ? colors.primary
+                                            : colors.borderStrong,
+                                          backgroundColor: active
+                                            ? colors.primarySoft
+                                            : colors.surface,
+                                        },
+                                      ]}>
+                                      <Text
+                                        style={[
+                                          styles.miniChipText,
+                                          {
+                                            color: active
+                                              ? colors.primary
+                                              : colors.inkSecondary,
+                                          },
+                                        ]}>
+                                        {og.name}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                            </View>
+                          </View>
+                        ) : null}
+
                         <Pressable
                           onPress={() => {
                             if (!newModName.trim()) {
@@ -1914,6 +2198,11 @@ export default function ItemsCatalogScreen() {
                               isAllergy: newModAllergy,
                               iconName: newModIcon,
                               imageUrl: newModImageUrl || null,
+                              triggersGroupId:
+                                newModTriggersGroupId &&
+                                newModTriggersGroupId !== group.id
+                                  ? newModTriggersGroupId
+                                  : null,
                             });
                             setNewModName('');
                             setNewModPrice('');
@@ -1921,6 +2210,7 @@ export default function ItemsCatalogScreen() {
                             setNewModAllergy(false);
                             setNewModIcon('auto');
                             setNewModImageUrl('');
+                            setNewModTriggersGroupId(null);
                             setToast('Opción agregada');
                           }}
                           style={[
@@ -2442,5 +2732,29 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     overflow: 'hidden',
+  },
+  taxRuleSwitchInfo: {
+    flex: 1,
+    paddingRight: 10,
+    gap: 1,
+  },
+  modOptionCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  modOptionRowInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  triggerPickerBox: {
+    borderTopWidth: 1,
+    paddingTop: 8,
+    gap: 6,
+  },
+  triggerPickerNew: {
+    gap: 6,
   },
 });

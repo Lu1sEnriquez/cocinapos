@@ -213,3 +213,91 @@ export function evaluatePaymentTriggeredRules(params: {
 
   return { totalAddedCents, totalIncludedCents, lines };
 }
+
+export interface ProductTaxRuleStatus {
+  enabled: boolean;
+  canToggle: boolean;
+  reason: string;
+}
+
+/**
+ * Evaluates whether a tax/charge rule applies to a single product in the catalog editor
+ * and whether toggling it directly at the product level is valid without altering the rule's scope.
+ */
+export function getProductTaxRuleStatus(
+  rule: TaxChargeRule,
+  productId: string,
+  categoryId: string | null
+): ProductTaxRuleStatus {
+  const isExcludedProduct = rule.excludedProductIds.includes(productId);
+  const isExcludedCategory = Boolean(
+    categoryId && rule.excludedCategoryIds?.includes(categoryId)
+  );
+  const inactiveSuffix = rule.isActive ? '' : ' · Regla inactiva';
+
+  if (rule.scope === 'PRODUCTS') {
+    const included = rule.productIds.includes(productId) && !isExcludedProduct;
+    return {
+      enabled: included,
+      canToggle: true,
+      reason: `${included ? 'Incluido en esta regla' : 'No incluido'}${inactiveSuffix}`,
+    };
+  }
+
+  if (rule.scope === 'CATEGORIES') {
+    const inCategory = Boolean(categoryId && rule.categoryIds.includes(categoryId));
+    if (!inCategory || isExcludedCategory) {
+      return {
+        enabled: false,
+        canToggle: false,
+        reason: isExcludedCategory
+          ? 'Categoría excluida en esta regla'
+          : 'Categoría fuera de esta regla',
+      };
+    }
+    return {
+      enabled: !isExcludedProduct,
+      canToggle: true,
+      reason: `${isExcludedProduct ? 'Excluido de esta regla' : 'Aplica por categoría'}${inactiveSuffix}`,
+    };
+  }
+
+  // scope === 'ALL_ITEMS'
+  if (isExcludedCategory) {
+    return {
+      enabled: false,
+      canToggle: false,
+      reason: 'Categoría excluida en esta regla',
+    };
+  }
+  return {
+    enabled: !isExcludedProduct,
+    canToggle: true,
+    reason: `${isExcludedProduct ? 'Excluido de esta regla' : 'Aplica a este producto'}${inactiveSuffix}`,
+  };
+}
+
+/**
+ * Builds the minimal TaxChargeRule patch to enable or disable a single product without changing rule scope.
+ */
+export function buildProductTaxRuleTogglePatch(
+  rule: TaxChargeRule,
+  productId: string,
+  enabled: boolean
+): Partial<Omit<TaxChargeRule, 'id'>> {
+  if (rule.scope === 'PRODUCTS') {
+    return enabled
+      ? {
+          productIds: [...new Set([...rule.productIds, productId])],
+          excludedProductIds: rule.excludedProductIds.filter((id) => id !== productId),
+        }
+      : {
+          productIds: rule.productIds.filter((id) => id !== productId),
+        };
+  }
+  return {
+    excludedProductIds: enabled
+      ? rule.excludedProductIds.filter((id) => id !== productId)
+      : [...new Set([...rule.excludedProductIds, productId])],
+  };
+}

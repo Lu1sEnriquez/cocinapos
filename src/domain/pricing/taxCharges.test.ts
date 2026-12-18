@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { OrderItemDraft } from '../types';
 import {
   buildOrderItemTaxesMap,
+  buildProductTaxRuleTogglePatch,
   evaluatePaymentTriggeredRules,
+  getProductTaxRuleStatus,
   isSystemChargeItem,
   SYSTEM_CHARGE_RULE_PRODUCT_PREFIX,
   type TaxChargeRule,
@@ -228,5 +230,51 @@ describe('taxCharges', () => {
     expect(map['i-taco']?.map((t) => t.id)).toEqual(['r-ex-cat']);
     expect(map['i-ques']).toBeUndefined();
     expect(map['i-ref']).toBeUndefined();
+  });
+
+  it('computes product-level toggle status and minimal patches across all scopes', () => {
+    const allRule = makeRule({
+      id: 'r-all',
+      scope: 'ALL_ITEMS',
+      excludedCategoryIds: ['cat-bebidas'],
+      excludedProductIds: ['p-quesadilla'],
+    });
+    expect(getProductTaxRuleStatus(allRule, 'p-taco', 'cat-tacos').enabled).toBe(true);
+    expect(getProductTaxRuleStatus(allRule, 'p-quesadilla', 'cat-tacos').enabled).toBe(false);
+    expect(getProductTaxRuleStatus(allRule, 'p-refresco', 'cat-bebidas')).toMatchObject({
+      enabled: false,
+      canToggle: false,
+    });
+    expect(buildProductTaxRuleTogglePatch(allRule, 'p-taco', false)).toEqual({
+      excludedProductIds: ['p-quesadilla', 'p-taco'],
+    });
+    expect(buildProductTaxRuleTogglePatch(allRule, 'p-quesadilla', true)).toEqual({
+      excludedProductIds: [],
+    });
+
+    const catRule = makeRule({
+      id: 'r-cat',
+      scope: 'CATEGORIES',
+      categoryIds: ['cat-tacos'],
+    });
+    expect(getProductTaxRuleStatus(catRule, 'p-taco', 'cat-tacos').enabled).toBe(true);
+    expect(getProductTaxRuleStatus(catRule, 'p-refresco', 'cat-bebidas')).toMatchObject({
+      enabled: false,
+      canToggle: false,
+    });
+
+    const prodRule = makeRule({
+      id: 'r-prod',
+      scope: 'PRODUCTS',
+      productIds: ['p-taco'],
+    });
+    expect(getProductTaxRuleStatus(prodRule, 'p-taco', 'cat-tacos').enabled).toBe(true);
+    expect(buildProductTaxRuleTogglePatch(prodRule, 'p-quesadilla', true)).toEqual({
+      productIds: ['p-taco', 'p-quesadilla'],
+      excludedProductIds: [],
+    });
+    expect(buildProductTaxRuleTogglePatch(prodRule, 'p-taco', false)).toEqual({
+      productIds: [],
+    });
   });
 });
