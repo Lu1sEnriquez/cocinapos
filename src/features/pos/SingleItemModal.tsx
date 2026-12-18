@@ -14,6 +14,7 @@ import {
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import type { GroupModifierInput } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
 import type { ModifierControlStyle } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -39,6 +40,7 @@ interface SingleItemModalProps {
     productId: string;
     variantId: string;
     quantity: number;
+    customUnitPriceCents?: number;
     modifierInputs: GroupModifierInput[];
     notes: string | null;
     seatNumber?: number;
@@ -90,6 +92,13 @@ function SingleItemModalContent({
     () => (variants.find((v) => v.isDefault) ?? variants[0])?.id ?? ''
   );
   const [quantity, setQuantity] = useState(1);
+  const [variablePriceInput, setVariablePriceInput] = useState<string>(() => {
+    const defVar = variants.find((v) => v.isDefault) ?? variants[0];
+    if (defVar?.pricingType === 'VARIABLE' && defVar.defaultPriceCents > 0) {
+      return (defVar.defaultPriceCents / 100).toFixed(2);
+    }
+    return '';
+  });
   const [selections, setSelections] = useState<SelectedModifiersMap>(() =>
     buildInitialModifierSelection(
       attachedGroupIds,
@@ -105,6 +114,9 @@ function SingleItemModalContent({
 
   const activeVariant =
     variants.find((v) => v.id === selectedVariantId) ?? variants[0];
+  const activeDiningOption = catalog.diningOptions.find(
+    (d) => d.id === diningOptionId
+  );
   const resolvedConfig = activeVariant
     ? resolveVariantConfig(
         activeVariant,
@@ -114,15 +126,34 @@ function SingleItemModalContent({
       )
     : null;
 
+  const isVariablePrice = activeVariant?.pricingType === 'VARIABLE';
+  const parsedVariablePesos = Number.parseFloat(
+    variablePriceInput.replace(',', '.')
+  );
+  const variableUnitPriceCents =
+    Number.isFinite(parsedVariablePesos) && parsedVariablePesos >= 0
+      ? Math.round(parsedVariablePesos * 100)
+      : 0;
+  const effectiveUnitPriceCents = isVariablePrice
+    ? variableUnitPriceCents
+    : applyChannelPriceMarkupCents(
+        resolvedConfig?.priceCents ?? 0,
+        activeDiningOption?.priceMarkupBps
+      );
+
   const modsDeltaCents = computeSelectedModifiersDeltaCents(
     attachedGroupIds,
     selections,
     catalog.modifiers
   );
-  const totalCents = ((resolvedConfig?.priceCents ?? 0) + modsDeltaCents) * quantity;
+  const totalCents = (effectiveUnitPriceCents + modsDeltaCents) * quantity;
 
   const handleConfirm = async () => {
     if (!activeVariant) return;
+    if (isVariablePrice && (!Number.isFinite(parsedVariablePesos) || parsedVariablePesos < 0)) {
+      setErrorMsg('Ingresa un monto válido para este artículo.');
+      return;
+    }
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -136,6 +167,7 @@ function SingleItemModalContent({
         productId: productMeta.product.id,
         variantId: activeVariant.id,
         quantity,
+        customUnitPriceCents: isVariablePrice ? variableUnitPriceCents : undefined,
         modifierInputs,
         notes: notes.trim() || null,
         seatNumber: effectiveSeat,
@@ -186,6 +218,71 @@ function SingleItemModalContent({
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
+        {isVariablePrice ? (
+          <View
+            style={[
+              styles.sectionCard,
+              { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
+            ]}>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+                Precio / Monto a cobrar
+              </Text>
+              <View style={[styles.reqBadge, { backgroundColor: colors.primarySoft }]}>
+                <Text style={[styles.reqBadgeText, { color: colors.primary }]}>
+                  Variable
+                </Text>
+              </View>
+            </View>
+            <View
+              style={[
+                styles.varPriceWrap,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+              ]}>
+              <Text style={[styles.varPricePrefix, { color: colors.inkMuted }]}>$</Text>
+              <TextInput
+                value={variablePriceInput}
+                onChangeText={setVariablePriceInput}
+                placeholder="0.00"
+                placeholderTextColor={colors.inkMuted}
+                keyboardType="decimal-pad"
+                autoFocus
+                style={[styles.varPriceInput, { color: colors.ink }]}
+              />
+            </View>
+            <View style={styles.quickPriceRow}>
+              {[20, 30, 40, 50, 80, 100].map((pesos) => {
+                const active = variableUnitPriceCents === pesos * 100;
+                return (
+                  <Pressable
+                    key={pesos}
+                    onPress={() => setVariablePriceInput(pesos.toFixed(2))}
+                    style={[
+                      styles.quickPriceChip,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.quickPriceChipText,
+                        { color: active ? colors.primary : colors.ink },
+                      ]}>
+                      ${pesos}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {variants.length > 1 ? (
           <View
             style={[
@@ -252,7 +349,14 @@ function SingleItemModalContent({
                           styles.variantPrice,
                           { color: active ? colors.primary : colors.inkSecondary },
                         ]}>
-                        {formatCurrencyCents(cfg.priceCents)}
+                        {v.pricingType === 'VARIABLE'
+                          ? 'Variable'
+                          : formatCurrencyCents(
+                              applyChannelPriceMarkupCents(
+                                cfg.priceCents,
+                                activeDiningOption?.priceMarkupBps
+                              )
+                            )}
                       </Text>
                     </View>
                   </Pressable>
@@ -566,6 +670,46 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
+  },
+  varPriceWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    minHeight: 54,
+    gap: 6,
+  },
+  varPricePrefix: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  varPriceInput: {
+    flex: 1,
+    fontSize: 26,
+    fontWeight: '900',
+    paddingVertical: 8,
+    fontVariant: ['tabular-nums'],
+  },
+  quickPriceRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  quickPriceChip: {
+    flexGrow: 1,
+    minWidth: 56,
+    minHeight: 38,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  quickPriceChipText: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   errorText: {
     fontSize: 13,

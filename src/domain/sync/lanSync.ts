@@ -3,7 +3,9 @@ import type { PersistedOrderRecord } from '@/data/repository';
 import type {
   SeedCategory,
   SeedCustomer,
+  SeedDiningOption,
   SeedDiningTable,
+  SeedPaymentMethod,
   SeedProductMeta,
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
@@ -40,6 +42,8 @@ export interface SharedCatalogOverlay {
   storeProfile: StoreProfile;
   kdsMode: KdsMode;
   categories: SeedCategory[];
+  diningOptions?: SeedDiningOption[];
+  paymentMethods?: SeedPaymentMethod[];
   tables: SeedDiningTable[];
   products: SeedProductMeta[];
   variants: ProductVariant[];

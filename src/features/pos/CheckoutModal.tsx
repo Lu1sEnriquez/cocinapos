@@ -28,6 +28,10 @@ import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedPaymentMethod } from '@/data/seed/taqueriaSeed';
 import { calculateCashChange } from '@/domain/pricing/calculator';
 import {
+  calculatePaymentSurchargeCents,
+  formatBpsPercent,
+} from '@/domain/pricing/channelFees';
+import {
   buildEqualSplitAmountsCents,
   buildSeatBreakdown,
   buildSmartCashBillsCents,
@@ -54,6 +58,7 @@ interface CheckoutModalProps {
     paymentMethodId: string;
     tenderedCents: number;
     tipCents: number;
+    surchargeCents?: number;
   }) => Promise<{
     changeCents: number;
     closed: boolean;
@@ -132,13 +137,20 @@ function CheckoutModalContent({
     [currentOrder.items]
   );
 
+  const visiblePaymentMethods = useMemo(() => {
+    const active = paymentMethods.filter((m) => m.isActive !== false);
+    return active.length > 0 ? active : paymentMethods;
+  }, [paymentMethods]);
+
   const [selectedSeat, setSelectedSeat] = useState<'FULL' | number>('FULL');
   const [selectedMethodId, setSelectedMethodId] = useState<string>(
-    () => paymentMethods[0]?.id ?? ''
+    () => visiblePaymentMethods[0]?.id ?? ''
   );
-  const [amountInput, setAmountInput] = useState<string>(() =>
-    (balanceDueCents / 100).toFixed(2)
-  );
+  const [amountInput, setAmountInput] = useState<string>(() => {
+    const first = visiblePaymentMethods[0];
+    const initialSurcharge = calculatePaymentSurchargeCents(balanceDueCents, first);
+    return ((balanceDueCents + initialSurcharge) / 100).toFixed(2);
+  });
   const [tipMode, setTipMode] = useState<TipSelectionMode>('NONE');
   const [customTipInput, setCustomTipInput] = useState<string>('');
   const [splitMode, setSplitMode] = useState(false);
@@ -176,12 +188,18 @@ function CheckoutModalContent({
   }, [receiptFeedback, checkScale, checkOpacity]);
 
   const activeMethod =
-    paymentMethods.find((m) => m.id === selectedMethodId) ?? paymentMethods[0];
+    visiblePaymentMethods.find((m) => m.id === selectedMethodId) ??
+    visiblePaymentMethods[0];
   const isCash = activeMethod?.methodType === 'CASH';
   const showTipControls = enableCardTips && !isCash;
+  const activeSurchargeCents = calculatePaymentSurchargeCents(
+    balanceDueCents,
+    activeMethod
+  );
+  const payableBalanceCents = balanceDueCents + activeSurchargeCents;
   const smartCashBills = useMemo(
-    () => buildSmartCashBillsCents(balanceDueCents),
-    [balanceDueCents]
+    () => buildSmartCashBillsCents(payableBalanceCents),
+    [payableBalanceCents]
   );
 
   const buildRowsForCount = (
@@ -189,7 +207,7 @@ function CheckoutModalContent({
     partsCount: number,
     existingPaidRows: SplitPaymentRow[] = []
   ): SplitPaymentRow[] => {
-    const defaultMethodId = paymentMethods[0]?.id ?? '';
+    const defaultMethodId = visiblePaymentMethods[0]?.id ?? '';
     const shares = buildEqualSplitAmountsCents(targetTotalCents, partsCount);
     const unpaidRows: SplitPaymentRow[] = shares.map((cents, idx) => ({
       id: `split-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -255,11 +273,14 @@ function CheckoutModalContent({
     setErrorMsg(null);
     setChargingRowId(row.id);
     try {
+      const rowMethod = visiblePaymentMethods.find((m) => m.id === row.methodId);
+      const rowSurchargeCents = calculatePaymentSurchargeCents(cents, rowMethod);
       const result = await onPay({
         orderId: currentOrder.id,
         paymentMethodId: row.methodId,
-        tenderedCents: cents,
+        tenderedCents: cents + rowSurchargeCents,
         tipCents: 0,
+        surchargeCents: rowSurchargeCents,
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
 
@@ -336,13 +357,17 @@ function CheckoutModalContent({
     : baseTenderedCents + effectiveTipCents;
 
   const previewChange = calculateCashChange(
-    balanceDueCents + effectiveTipCents,
+    payableBalanceCents + effectiveTipCents,
     effectiveTenderedCents
   );
 
   const handleSelectSeat = (seat: 'FULL' | number, cents: number) => {
     setSelectedSeat(seat);
-    setAmountInput((Math.max(0, cents) / 100).toFixed(2));
+    const seatSurcharge =
+      seat === 'FULL'
+        ? activeSurchargeCents
+        : calculatePaymentSurchargeCents(Math.max(0, cents), activeMethod);
+    setAmountInput(((Math.max(0, cents) + seatSurcharge) / 100).toFixed(2));
   };
 
   const handleConfirmPayment = async () => {
@@ -354,11 +379,19 @@ function CheckoutModalContent({
     setErrorMsg(null);
     setSubmitting(true);
     try {
+      const effectiveSurchargeCents =
+        selectedSeat === 'FULL'
+          ? activeSurchargeCents
+          : calculatePaymentSurchargeCents(
+              Math.min(balanceDueCents, baseTenderedCents),
+              activeMethod
+            );
       const result = await onPay({
         orderId: currentOrder.id,
         paymentMethodId: activeMethod.id,
         tenderedCents: effectiveTenderedCents,
         tipCents: effectiveTipCents,
+        surchargeCents: effectiveSurchargeCents,
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
       setReceiptFeedback(result);
@@ -648,7 +681,7 @@ function CheckoutModalContent({
                 </View>
 
                 <View style={styles.rowWrap}>
-                  {paymentMethods.map((pm) => {
+                  {visiblePaymentMethods.map((pm) => {
                     const active = row.methodId === pm.id;
                     const MethodIcon = getPaymentMethodIcon(pm.methodType);
                     return (
@@ -763,19 +796,35 @@ function CheckoutModalContent({
                 POR COBRAR
               </Text>
               <Text style={[styles.heroBalanceValue, { color: colors.primary }]}>
-                {formatCurrencyCents(balanceDueCents)}
+                {formatCurrencyCents(payableBalanceCents)}
               </Text>
-              {currentOrder.paidCents > 0 ? (
+              {currentOrder.paidCents > 0 || activeSurchargeCents > 0 ? (
                 <View style={styles.heroMetaRow}>
                   <Text style={[styles.heroMetaText, { color: colors.inkMuted }]}>
-                    Total {formatCurrencyCents(currentOrder.totalCents)}
+                    Cuenta {formatCurrencyCents(balanceDueCents)}
                   </Text>
-                  <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
-                    •
-                  </Text>
-                  <Text style={[styles.heroMetaText, { color: colors.success }]}>
-                    Pagado {formatCurrencyCents(currentOrder.paidCents)}
-                  </Text>
+                  {activeSurchargeCents > 0 ? (
+                    <>
+                      <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
+                        •
+                      </Text>
+                      <Text style={[styles.heroMetaText, { color: colors.warning }]}>
+                        Cargo {activeMethod?.name} (+
+                        {formatBpsPercent(activeMethod?.surchargeBps)}): +
+                        {formatCurrencyCents(activeSurchargeCents)}
+                      </Text>
+                    </>
+                  ) : null}
+                  {currentOrder.paidCents > 0 ? (
+                    <>
+                      <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
+                        •
+                      </Text>
+                      <Text style={[styles.heroMetaText, { color: colors.success }]}>
+                        Pagado {formatCurrencyCents(currentOrder.paidCents)}
+                      </Text>
+                    </>
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -851,14 +900,23 @@ function CheckoutModalContent({
                 Método de pago
               </Text>
               <View style={styles.methodGrid}>
-                {paymentMethods.map((pm) => {
+                {visiblePaymentMethods.map((pm) => {
                   const active = pm.id === selectedMethodId;
                   const MethodIcon = getPaymentMethodIcon(pm.methodType);
+                  const hasCustomerFee =
+                    Boolean(pm.passFeeToCustomer) && (pm.surchargeBps ?? 0) > 0;
                   return (
                     <Pressable
                       key={pm.id}
                       onPress={() => {
                         setSelectedMethodId(pm.id);
+                        if (selectedSeat === 'FULL') {
+                          const nextFee = calculatePaymentSurchargeCents(
+                            balanceDueCents,
+                            pm
+                          );
+                          setAmountInput(((balanceDueCents + nextFee) / 100).toFixed(2));
+                        }
                         if (pm.methodType === 'CASH') {
                           setTipMode('NONE');
                           setCustomTipInput('');
@@ -867,7 +925,7 @@ function CheckoutModalContent({
                       style={({ pressed }) => [
                         styles.methodCard,
                         {
-                          flexBasis: paymentMethods.length <= 3 ? '30%' : '46%',
+                          flexBasis: visiblePaymentMethods.length <= 3 ? '30%' : '46%',
                           borderColor: active ? colors.primary : colors.borderStrong,
                           backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                         },
@@ -885,6 +943,19 @@ function CheckoutModalContent({
                         ]}>
                         {pm.name}
                       </Text>
+                      {hasCustomerFee ? (
+                        <Text
+                          style={[
+                            styles.methodFeeTag,
+                            {
+                              color: active
+                                ? 'rgba(255,255,255,0.86)'
+                                : colors.warning,
+                            },
+                          ]}>
+                          +{formatBpsPercent(pm.surchargeBps)}
+                        </Text>
+                      ) : null}
                     </Pressable>
                   );
                 })}
@@ -918,11 +989,11 @@ function CheckoutModalContent({
               {isCash ? (
                 <View style={styles.quickBillsGrid}>
                   {(() => {
-                    const exactActive = baseTenderedCents === balanceDueCents;
+                    const exactActive = baseTenderedCents === payableBalanceCents;
                     return (
                       <Pressable
                         onPress={() =>
-                          setAmountInput((balanceDueCents / 100).toFixed(2))
+                          setAmountInput((payableBalanceCents / 100).toFixed(2))
                         }
                         style={[
                           styles.quickBillBtn,
@@ -1407,6 +1478,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     textAlign: 'center',
+  },
+  methodFeeTag: {
+    fontSize: 10,
+    fontWeight: '800',
+    marginTop: -4,
   },
   amountInputWrap: {
     flexDirection: 'row',

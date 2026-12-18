@@ -31,6 +31,14 @@ export interface SeedDiningOption {
   code: 'DINE_IN' | 'TAKEOUT' | 'DELIVERY';
   isDefault: boolean;
   sortOrder: number;
+  /** Whether this order type is active in POS/Waiter (defaults to true). */
+  isActive?: boolean;
+  /** Automatic percentage markup on menu prices for this channel in basis points (e.g. 2500 = +25%). */
+  priceMarkupBps?: number;
+  /** Internal platform commission in basis points (e.g. 2800 = 28%) for net profit reports. */
+  commissionBps?: number;
+  /** Optional fixed fee in cents for this channel (0 by default). */
+  fixedFeeCents?: number;
 }
 
 export type TableShape = 'SQUARE' | 'ROUND';
@@ -53,6 +61,14 @@ export interface SeedPaymentMethod {
   methodType: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
   opensCashDrawer: boolean;
   sortOrder: number;
+  /** Whether this payment method is enabled in Checkout (defaults to true). */
+  isActive?: boolean;
+  /** Internal terminal/processor commission in basis points (e.g. 360 = 3.6%) for reports. */
+  commissionBps?: number;
+  /** Optional customer-facing surcharge in basis points (e.g. 350 = +3.5%). */
+  surchargeBps?: number;
+  /** Disabled by default. When true and surchargeBps > 0, adds surcharge to customer checkout total. */
+  passFeeToCustomer?: boolean;
 }
 
 export interface SeedProductMeta {
@@ -171,9 +187,9 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       { id: TAQUERIA_IDS.catBebidas, organizationId: org, name: 'Bebidas', color: '#2563EB', sortOrder: 4 },
     ],
     diningOptions: [
-      { id: TAQUERIA_IDS.doDineIn, storeId: store, name: 'Aquí', code: 'DINE_IN', isDefault: true, sortOrder: 1 },
-      { id: TAQUERIA_IDS.doTakeout, storeId: store, name: 'Para llevar', code: 'TAKEOUT', isDefault: false, sortOrder: 2 },
-      { id: TAQUERIA_IDS.doDelivery, storeId: store, name: 'Domicilio', code: 'DELIVERY', isDefault: false, sortOrder: 3 },
+      { id: TAQUERIA_IDS.doDineIn, storeId: store, name: 'Aquí', code: 'DINE_IN', isDefault: true, sortOrder: 1, isActive: true, priceMarkupBps: 0, commissionBps: 0, fixedFeeCents: 0 },
+      { id: TAQUERIA_IDS.doTakeout, storeId: store, name: 'Para llevar', code: 'TAKEOUT', isDefault: false, sortOrder: 2, isActive: true, priceMarkupBps: 0, commissionBps: 0, fixedFeeCents: 0 },
+      { id: TAQUERIA_IDS.doDelivery, storeId: store, name: 'Domicilio', code: 'DELIVERY', isDefault: false, sortOrder: 3, isActive: true, priceMarkupBps: 0, commissionBps: 0, fixedFeeCents: 0 },
     ],
     tables: [
       { id: '23000000-0000-4000-8000-000000000001', storeId: store, zone: 'Salón', name: 'Mesa 1', capacity: 4, sortOrder: 1, color: '#0F4C5C', shape: 'SQUARE' },
@@ -183,9 +199,9 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       { id: '23000000-0000-4000-8000-000000000005', storeId: store, zone: 'Barra', name: 'Barra 1', capacity: 2, sortOrder: 5, color: '#6D28D9', shape: 'ROUND' },
     ],
     paymentMethods: [
-      { id: TAQUERIA_IDS.pmCash, storeId: store, name: 'Efectivo', methodType: 'CASH', opensCashDrawer: true, sortOrder: 1 },
-      { id: TAQUERIA_IDS.pmCard, storeId: store, name: 'Tarjeta', methodType: 'CARD', opensCashDrawer: false, sortOrder: 2 },
-      { id: TAQUERIA_IDS.pmTransfer, storeId: store, name: 'Transferencia', methodType: 'TRANSFER', opensCashDrawer: false, sortOrder: 3 },
+      { id: TAQUERIA_IDS.pmCash, storeId: store, name: 'Efectivo', methodType: 'CASH', opensCashDrawer: true, sortOrder: 1, isActive: true, commissionBps: 0, surchargeBps: 0, passFeeToCustomer: false },
+      { id: TAQUERIA_IDS.pmCard, storeId: store, name: 'Tarjeta', methodType: 'CARD', opensCashDrawer: false, sortOrder: 2, isActive: true, commissionBps: 360, surchargeBps: 0, passFeeToCustomer: false },
+      { id: TAQUERIA_IDS.pmTransfer, storeId: store, name: 'Transferencia', methodType: 'TRANSFER', opensCashDrawer: false, sortOrder: 3, isActive: true, commissionBps: 0, surchargeBps: 0, passFeeToCustomer: false },
     ],
     products: [
       {

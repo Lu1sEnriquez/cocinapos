@@ -529,10 +529,15 @@ export function buildComboOrderItems(
 export function canQuickAddProduct(params: {
   product: Pick<Product, 'id' | 'productType'>;
   variantsCount: number;
+  defaultVariantPricingType?: 'FIXED' | 'VARIABLE';
   attachedGroupIds: readonly string[];
   modifierGroups: readonly ModifierGroup[];
 }): boolean {
-  if (params.product.productType === 'COMBO' || params.variantsCount !== 1) {
+  if (
+    params.product.productType === 'COMBO' ||
+    params.variantsCount !== 1 ||
+    params.defaultVariantPricingType === 'VARIABLE'
+  ) {
     return false;
   }
   if (params.attachedGroupIds.length === 0) {

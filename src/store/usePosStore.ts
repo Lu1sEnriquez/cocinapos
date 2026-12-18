@@ -50,7 +50,9 @@ import type {
   PosPageConfig,
   SeedCategory,
   SeedCustomer,
+  SeedDiningOption,
   SeedDiningTable,
+  SeedPaymentMethod,
   SeedProductMeta,
   TableShape,
   TaqueriaCatalogSnapshot,
@@ -82,6 +84,11 @@ import {
   calculateOrderTotals,
   resolveVariantConfig,
 } from '@/domain/pricing/calculator';
+import {
+  applyChannelPriceMarkupCents,
+  formatBpsPercent,
+  SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
+} from '@/domain/pricing/channelFees';
 import {
   buildEscPosPayload,
   buildThermalTicketLines,
@@ -119,6 +126,7 @@ import type {
   ModifierGroup,
   OrderItemDraft,
   PrepStatus,
+  PricingType,
   ProductVariant,
   VariantStoreOverride,
 } from '@/domain/types';
@@ -192,6 +200,7 @@ interface AddSingleItemParams {
   productId: string;
   variantId: string;
   quantity?: number;
+  customUnitPriceCents?: number;
   modifierInputs?: readonly GroupModifierInput[];
   notes?: string | null;
   seatNumber?: number;
@@ -213,6 +222,7 @@ interface PayOrderParams {
   paymentMethodId: string;
   tenderedCents: number;
   tipCents?: number;
+  surchargeCents?: number;
 }
 
 interface PosStoreState {
@@ -400,8 +410,10 @@ interface PosStoreState {
   addProduct: (input: {
     name: string;
     priceCents: number;
+    pricingType?: PricingType;
     categoryId: string | null;
     stationId: string | null;
+    skipKitchen?: boolean;
     tileColor: string;
     imageUrl: string | null;
     attachedModifierGroupIds?: string[];
@@ -416,6 +428,8 @@ interface PosStoreState {
       tileColor?: string;
       imageUrl?: string | null;
       defaultPriceCents?: number;
+      pricingType?: PricingType;
+      stationId?: string | null;
       attachedModifierGroupIds?: string[];
     }
   ) => void;
@@ -480,6 +494,53 @@ interface PosStoreState {
   ) => void;
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
+  addDiningOption: (input: {
+    name: string;
+    code: 'DINE_IN' | 'TAKEOUT' | 'DELIVERY';
+    priceMarkupBps?: number;
+    commissionBps?: number;
+    fixedFeeCents?: number;
+  }) => void;
+  updateDiningOption: (
+    diningOptionId: string,
+    patch: Partial<
+      Pick<
+        SeedDiningOption,
+        | 'name'
+        | 'code'
+        | 'isActive'
+        | 'isDefault'
+        | 'priceMarkupBps'
+        | 'commissionBps'
+        | 'fixedFeeCents'
+      >
+    >
+  ) => void;
+  deleteDiningOption: (diningOptionId: string) => void;
+  addPaymentMethod: (input: {
+    name: string;
+    methodType: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
+    opensCashDrawer?: boolean;
+    commissionBps?: number;
+    surchargeBps?: number;
+    passFeeToCustomer?: boolean;
+  }) => void;
+  updatePaymentMethod: (
+    paymentMethodId: string,
+    patch: Partial<
+      Pick<
+        SeedPaymentMethod,
+        | 'name'
+        | 'methodType'
+        | 'isActive'
+        | 'opensCashDrawer'
+        | 'commissionBps'
+        | 'surchargeBps'
+        | 'passFeeToCustomer'
+      >
+    >
+  ) => void;
+  deletePaymentMethod: (paymentMethodId: string) => void;
   sendActiveOrderToKitchen: () => Promise<void>;
   sendWaiterRoundToKitchen: (orderId: string) => Promise<{
     batchNumber: number;
@@ -547,6 +608,8 @@ interface StoredUiPrefs {
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
   categories?: SeedCategory[];
+  diningOptions?: SeedDiningOption[];
+  paymentMethods?: SeedPaymentMethod[];
   tables?: SeedDiningTable[];
   products?: SeedProductMeta[];
   variants?: ProductVariant[];
@@ -701,6 +764,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       storeProfile: state.storeProfile,
       kdsMode: state.kdsMode,
       categories: state.catalog.categories,
+      diningOptions: state.catalog.diningOptions,
+      paymentMethods: state.catalog.paymentMethods,
       tables: state.catalog.tables,
       products: state.catalog.products,
       variants: state.catalog.variants,
@@ -783,6 +848,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             organizationName: overlay.storeProfile.organizationName,
             storeName: overlay.storeProfile.storeName,
             categories: overlay.categories,
+            diningOptions:
+              overlay.diningOptions && overlay.diningOptions.length > 0
+                ? overlay.diningOptions
+                : currentCatalog.diningOptions,
+            paymentMethods:
+              overlay.paymentMethods && overlay.paymentMethods.length > 0
+                ? overlay.paymentMethods
+                : currentCatalog.paymentMethods,
             tables: overlay.tables,
             products: overlay.products,
             variants: overlay.variants,
@@ -905,6 +978,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       refunds,
       paymentInfoByOrderId,
       categories: catalog?.categories,
+      diningOptions: catalog?.diningOptions,
+      paymentMethods: catalog?.paymentMethods,
       tables: catalog?.tables,
       products: catalog?.products,
       variants: catalog?.variants,
@@ -1172,6 +1247,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             prefs.categories && prefs.categories.length > 0
               ? prefs.categories
               : catalog.categories,
+          diningOptions:
+            prefs.diningOptions && prefs.diningOptions.length > 0
+              ? prefs.diningOptions
+              : catalog.diningOptions,
+          paymentMethods:
+            prefs.paymentMethods && prefs.paymentMethods.length > 0
+              ? prefs.paymentMethods
+              : catalog.paymentMethods,
           tables:
             prefs.tables && prefs.tables.length > 0 ? prefs.tables : catalog.tables,
           products:
@@ -2290,14 +2373,62 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     setOrderDiningOption: async (diningOptionId) => {
       set({ draftDiningOptionId: diningOptionId });
       const activeId = get().activeOrderId;
-      if (!activeId) return;
+      const catalog = get().catalog;
+      if (!activeId || !catalog) return;
       const order = get().orders.find((o) => o.id === activeId);
       if (!order || order.status !== 'OPEN') return;
-      await persistUpdatedOrder({
-        ...order,
-        diningOptionId,
-        updatedAt: new Date().toISOString(),
+
+      const nextDiningOption = catalog.diningOptions.find(
+        (d) => d.id === diningOptionId
+      );
+      const comboParentIds = new Set(
+        order.items
+          .map((i) => i.parentItemId)
+          .filter((id): id is string => Boolean(id))
+      );
+
+      // Recompute DRAFT fixed-price standalone items to reflect the new channel markup/overrides
+      const repricedItems = order.items.map((item) => {
+        if (
+          item.prepStatus !== 'DRAFT' ||
+          item.parentItemId !== null ||
+          comboParentIds.has(item.id) ||
+          item.productId === SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID
+        ) {
+          return item;
+        }
+        const variant = catalog.variants.find((v) => v.id === item.variantId);
+        if (!variant || variant.pricingType === 'VARIABLE') {
+          return item;
+        }
+        const resolved = resolveVariantConfig(
+          variant,
+          catalog.overrides,
+          catalog.storeId,
+          diningOptionId
+        );
+        const nextUnitPrice = applyChannelPriceMarkupCents(
+          resolved.priceCents,
+          nextDiningOption?.priceMarkupBps
+        );
+        const modPriceSum = item.modifiers.reduce(
+          (sum, m) => sum + m.totalPriceDeltaCents,
+          0
+        );
+        const allocatedPriceCents = nextUnitPrice * item.quantity;
+        return {
+          ...item,
+          unitPriceCents: nextUnitPrice,
+          allocatedPriceCents,
+          totalCents: Math.max(0, allocatedPriceCents + modPriceSum - item.discountCents),
+        };
       });
+
+      const updatedOrder = recomputeOrderRecord(
+        { ...order, diningOptionId },
+        repricedItems
+      );
+      await persistUpdatedOrder(updatedOrder);
     },
 
     selectTable: (tableId) => {
@@ -2560,6 +2691,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       productId,
       variantId,
       quantity = 1,
+      customUnitPriceCents,
       modifierInputs = [],
       notes = null,
       seatNumber,
@@ -2580,6 +2712,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const order = await ensureActiveOrder();
+      const activeDiningOption = catalog.diningOptions.find(
+        (d) => d.id === order.diningOptionId
+      );
       const resolved = resolveVariantConfig(
         variant,
         catalog.overrides,
@@ -2592,6 +2727,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       ) {
         throw new Error(`"${productMeta.product.name}" está agotado (86).`);
       }
+
+      const effectiveUnitPriceCents =
+        variant.pricingType === 'VARIABLE' && customUnitPriceCents !== undefined
+          ? Math.max(0, Math.round(customUnitPriceCents))
+          : applyChannelPriceMarkupCents(
+              resolved.priceCents,
+              activeDiningOption?.priceMarkupBps
+            );
 
       const itemId = createUuid();
       const attachedGroupIds = catalog.productModifierGroups
@@ -2632,13 +2775,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         seatNumber: effectiveSeat,
         courseNumber: effectiveCourse,
         quantity,
-        unitPriceCents: resolved.priceCents,
-        allocatedPriceCents: resolved.priceCents * quantity,
+        unitPriceCents: effectiveUnitPriceCents,
+        allocatedPriceCents: effectiveUnitPriceCents * quantity,
         unitCostCents: variant.costCents + Math.round(modCostSum / quantity),
         discountCents: 0,
         taxCents: 0,
-        totalCents: resolved.priceCents * quantity + modPriceSum,
-        prepMinutes: productMeta.product.prepMinutes,
+        totalCents: effectiveUnitPriceCents * quantity + modPriceSum,
+        prepMinutes: resolved.stationId === null ? 0 : productMeta.product.prepMinutes,
         prepStatus: 'DRAFT',
         fireAt: null,
         startedAt: null,
@@ -2684,6 +2827,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const order = await ensureActiveOrder();
+      const activeDiningOption = catalog.diningOptions.find(
+        (d) => d.id === order.diningOptionId
+      );
+      const markupBps = activeDiningOption?.priceMarkupBps ?? 0;
+      const effectiveComboVariant =
+        markupBps > 0
+          ? {
+              ...comboVariant,
+              defaultPriceCents: applyChannelPriceMarkupCents(
+                comboVariant.defaultPriceCents,
+                markupBps
+              ),
+            }
+          : comboVariant;
       const productsById = new Map(catalog.products.map((p) => [p.product.id, p.product]));
       const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
       const modifierGroupIdsByProductId = new Map<string, string[]>();
@@ -2702,7 +2859,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           storeId: catalog.storeId,
           diningOptionId: order.diningOptionId,
           comboProduct: comboMeta.product,
-          comboVariant,
+          comboVariant: effectiveComboVariant,
           notes,
           slots: catalog.comboSlots,
           slotOptions: catalog.comboSlotOptions,
@@ -3031,7 +3188,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       await persistUpdatedOrder(updatedOrder, events);
     },
 
-    payOrder: async ({ orderId, paymentMethodId, tenderedCents, tipCents = 0 }) => {
+    payOrder: async ({
+      orderId,
+      paymentMethodId,
+      tenderedCents,
+      tipCents = 0,
+      surchargeCents = 0,
+    }) => {
       const { catalog, kdsMode, orders } = get();
       if (!catalog) throw new Error('Catálogo no disponible.');
       let order = orders.find((o) => o.id === orderId);
@@ -3040,6 +3203,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const nowIso = new Date().toISOString();
       const pendingEvents: KitchenEvent[] = [];
       let dispatchedBatchId: string | null = null;
+      const methodMeta = catalog.paymentMethods.find((m) => m.id === paymentMethodId);
 
       // Auto-send any remaining DRAFT items to kitchen on checkout so nothing is lost
       if (order.items.some((i) => i.prepStatus === 'DRAFT')) {
@@ -3060,6 +3224,52 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
         pendingEvents.push(...dispatched.events);
         dispatchedBatchId = dispatched.batch.id;
+      }
+
+      // Optional payment method customer surcharge line (non-kitchen, shown on receipt)
+      const safeSurchargeCents = Math.max(0, Math.round(surchargeCents));
+      if (safeSurchargeCents > 0) {
+        const surchargeLabel =
+          methodMeta?.surchargeBps && methodMeta.surchargeBps > 0
+            ? `Cargo ${methodMeta.name} (+${formatBpsPercent(methodMeta.surchargeBps)})`
+            : `Cargo ${methodMeta?.name ?? 'método de pago'}`;
+        const surchargeItem: OrderItemDraft = {
+          id: createUuid(),
+          orderId: order.id,
+          kitchenBatchId: null,
+          parentItemId: null,
+          comboSlotId: null,
+          productId: SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
+          variantId: SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
+          stationId: null,
+          productNameSnapshot: surchargeLabel,
+          variantNameSnapshot: null,
+          seatNumber: 0,
+          courseNumber: 1,
+          quantity: 1,
+          unitPriceCents: safeSurchargeCents,
+          allocatedPriceCents: safeSurchargeCents,
+          unitCostCents: 0,
+          discountCents: 0,
+          taxCents: 0,
+          totalCents: safeSurchargeCents,
+          prepMinutes: 0,
+          prepStatus: 'SERVED',
+          fireAt: nowIso,
+          startedAt: null,
+          readyAt: nowIso,
+          servedAt: nowIso,
+          notes: null,
+          hasAllergy: false,
+          voidReason: null,
+          voidedBy: null,
+          voidedAt: null,
+          modifiers: [],
+        };
+        order = {
+          ...order,
+          items: [...order.items, surchargeItem],
+        };
       }
 
       const additionalTipCents = Math.max(0, Math.round(tipCents));
@@ -3104,7 +3314,6 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         updatedOrder
       );
 
-      const methodMeta = catalog.paymentMethods.find((m) => m.id === paymentMethodId);
       const paymentInfo: ThermalTicketPaymentInfo = {
         methodName: methodMeta?.name ?? 'Pago',
         tenderedCents: cashResult.tenderedCents,
@@ -3353,8 +3562,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     addProduct: ({
       name,
       priceCents,
+      pricingType = 'FIXED',
       categoryId,
       stationId,
+      skipKitchen = false,
       tileColor,
       imageUrl,
       attachedModifierGroupIds = [],
@@ -3367,6 +3578,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const variantId = createUuid();
       const overrideId = createUuid();
       const safePrice = Math.max(0, Math.round(priceCents));
+      const resolvedStationId = skipKitchen
+        ? null
+        : (stationId ?? catalog.stations[0]?.id ?? null);
 
       const newProductMeta: SeedProductMeta = {
         product: {
@@ -3375,7 +3589,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           categoryId,
           name: trimmed,
           productType: 'SINGLE',
-          prepMinutes: 5,
+          prepMinutes: skipKitchen ? 0 : 5,
           sellStandalone: true,
         },
         tileForm: 'SQUARE',
@@ -3389,9 +3603,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         sku: `SKU-${productId.slice(0, 6).toUpperCase()}`,
         option1Value: null,
         option2Value: null,
-        pricingType: 'FIXED',
+        pricingType,
         defaultPriceCents: safePrice,
-        costCents: Math.round(safePrice * 0.35),
+        costCents: pricingType === 'VARIABLE' ? 0 : Math.round(safePrice * 0.35),
         isDefault: true,
       };
 
@@ -3400,7 +3614,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         variantId,
         storeId: catalog.storeId,
         diningOptionId: null,
-        stationId: stationId ?? catalog.stations[0]?.id ?? null,
+        stationId: resolvedStationId,
         priceCents: null,
         isAvailable: true,
         remainingQty: null,
@@ -3556,6 +3770,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             ]
           : catalog.productModifierGroups;
 
+      const defaultVariantId = catalog.variants.find(
+        (v) => v.productId === productId && v.isDefault
+      )?.id;
+
+      const nextOverrides =
+        patch.stationId !== undefined && defaultVariantId
+          ? catalog.overrides.map((o) =>
+              o.variantId === defaultVariantId &&
+              o.storeId === catalog.storeId &&
+              o.diningOptionId === null
+                ? { ...o, stationId: patch.stationId! }
+                : o
+            )
+          : catalog.overrides;
+
       set({
         catalog: {
           ...catalog,
@@ -3572,17 +3801,31 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                   patch.categoryId !== undefined
                     ? patch.categoryId
                     : meta.product.categoryId,
+                prepMinutes:
+                  patch.stationId === null
+                    ? 0
+                    : patch.stationId !== undefined && meta.product.prepMinutes === 0
+                      ? 5
+                      : meta.product.prepMinutes,
               },
             };
           }),
           variants:
-            patch.defaultPriceCents !== undefined
+            patch.defaultPriceCents !== undefined || patch.pricingType !== undefined
               ? catalog.variants.map((v) =>
                   v.productId === productId && v.isDefault
-                    ? { ...v, defaultPriceCents: Math.max(0, patch.defaultPriceCents!) }
+                    ? {
+                        ...v,
+                        defaultPriceCents:
+                          patch.defaultPriceCents !== undefined
+                            ? Math.max(0, patch.defaultPriceCents)
+                            : v.defaultPriceCents,
+                        pricingType: patch.pricingType ?? v.pricingType,
+                      }
                     : v
                 )
               : catalog.variants,
+          overrides: nextOverrides,
           productModifierGroups: nextLinks,
         },
       });
@@ -3921,6 +4164,200 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...catalog,
           tables: catalog.tables.filter((t) => t.id !== tableId),
         },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    addDiningOption: ({
+      name,
+      code,
+      priceMarkupBps = 0,
+      commissionBps = 0,
+      fixedFeeCents = 0,
+    }) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      const newOpt: SeedDiningOption = {
+        id: createUuid(),
+        storeId: catalog.storeId,
+        name: trimmed,
+        code,
+        isDefault: false,
+        sortOrder: catalog.diningOptions.length + 1,
+        isActive: true,
+        priceMarkupBps: Math.max(0, Math.min(10_000, Math.round(priceMarkupBps))),
+        commissionBps: Math.max(0, Math.min(10_000, Math.round(commissionBps))),
+        fixedFeeCents: Math.max(0, Math.round(fixedFeeCents)),
+      };
+      set({
+        catalog: {
+          ...catalog,
+          diningOptions: [...catalog.diningOptions, newOpt],
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    updateDiningOption: (diningOptionId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const activeCount = catalog.diningOptions.filter(
+        (d) => d.isActive !== false
+      ).length;
+      const target = catalog.diningOptions.find((d) => d.id === diningOptionId);
+      if (!target) return;
+      if (patch.isActive === false && target.isActive !== false && activeCount <= 1) {
+        throw new Error('Debe quedar al menos un tipo de pedido activo.');
+      }
+
+      const nextOptions = catalog.diningOptions.map((d) => {
+        if (d.id !== diningOptionId) {
+          return patch.isDefault ? { ...d, isDefault: false } : d;
+        }
+        return {
+          ...d,
+          name: patch.name !== undefined ? patch.name.trim() || d.name : d.name,
+          code: patch.code ?? d.code,
+          isActive: patch.isActive !== undefined ? patch.isActive : d.isActive,
+          isDefault: patch.isDefault !== undefined ? patch.isDefault : d.isDefault,
+          priceMarkupBps:
+            patch.priceMarkupBps !== undefined
+              ? Math.max(0, Math.min(10_000, Math.round(patch.priceMarkupBps)))
+              : d.priceMarkupBps,
+          commissionBps:
+            patch.commissionBps !== undefined
+              ? Math.max(0, Math.min(10_000, Math.round(patch.commissionBps)))
+              : d.commissionBps,
+          fixedFeeCents:
+            patch.fixedFeeCents !== undefined
+              ? Math.max(0, Math.round(patch.fixedFeeCents))
+              : d.fixedFeeCents,
+        };
+      });
+
+      const activeDraft = get().draftDiningOptionId;
+      const nextDefault =
+        nextOptions.find((d) => d.isActive !== false && d.isDefault)?.id ??
+        nextOptions.find((d) => d.isActive !== false)?.id ??
+        nextOptions[0]?.id ??
+        null;
+      const currentDraftStillActive = nextOptions.some(
+        (d) => d.id === activeDraft && d.isActive !== false
+      );
+
+      set({
+        catalog: { ...catalog, diningOptions: nextOptions },
+        draftDiningOptionId: currentDraftStillActive ? activeDraft : nextDefault,
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    deleteDiningOption: (diningOptionId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const remaining = catalog.diningOptions.filter((d) => d.id !== diningOptionId);
+      if (remaining.filter((d) => d.isActive !== false).length === 0) {
+        throw new Error('Debe quedar al menos un tipo de pedido activo.');
+      }
+      const nextDefault =
+        remaining.find((d) => d.isActive !== false && d.isDefault)?.id ??
+        remaining.find((d) => d.isActive !== false)?.id ??
+        remaining[0]?.id ??
+        null;
+      const activeDraft = get().draftDiningOptionId;
+      set({
+        catalog: { ...catalog, diningOptions: remaining },
+        draftDiningOptionId: activeDraft === diningOptionId ? nextDefault : activeDraft,
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    addPaymentMethod: ({
+      name,
+      methodType,
+      opensCashDrawer = methodType === 'CASH',
+      commissionBps = 0,
+      surchargeBps = 0,
+      passFeeToCustomer = false,
+    }) => {
+      const trimmed = name.trim();
+      const catalog = get().catalog;
+      if (!trimmed || !catalog) return;
+      const newMethod: SeedPaymentMethod = {
+        id: createUuid(),
+        storeId: catalog.storeId,
+        name: trimmed,
+        methodType,
+        opensCashDrawer,
+        sortOrder: catalog.paymentMethods.length + 1,
+        isActive: true,
+        commissionBps: Math.max(0, Math.min(10_000, Math.round(commissionBps))),
+        surchargeBps: Math.max(0, Math.min(10_000, Math.round(surchargeBps))),
+        passFeeToCustomer,
+      };
+      set({
+        catalog: {
+          ...catalog,
+          paymentMethods: [...catalog.paymentMethods, newMethod],
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    updatePaymentMethod: (paymentMethodId, patch) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const activeCount = catalog.paymentMethods.filter(
+        (m) => m.isActive !== false
+      ).length;
+      const target = catalog.paymentMethods.find((m) => m.id === paymentMethodId);
+      if (!target) return;
+      if (patch.isActive === false && target.isActive !== false && activeCount <= 1) {
+        throw new Error('Debe quedar al menos un método de pago activo.');
+      }
+
+      const nextMethods = catalog.paymentMethods.map((m) => {
+        if (m.id !== paymentMethodId) return m;
+        return {
+          ...m,
+          name: patch.name !== undefined ? patch.name.trim() || m.name : m.name,
+          methodType: patch.methodType ?? m.methodType,
+          isActive: patch.isActive !== undefined ? patch.isActive : m.isActive,
+          opensCashDrawer:
+            patch.opensCashDrawer !== undefined
+              ? patch.opensCashDrawer
+              : m.opensCashDrawer,
+          commissionBps:
+            patch.commissionBps !== undefined
+              ? Math.max(0, Math.min(10_000, Math.round(patch.commissionBps)))
+              : m.commissionBps,
+          surchargeBps:
+            patch.surchargeBps !== undefined
+              ? Math.max(0, Math.min(10_000, Math.round(patch.surchargeBps)))
+              : m.surchargeBps,
+          passFeeToCustomer:
+            patch.passFeeToCustomer !== undefined
+              ? patch.passFeeToCustomer
+              : m.passFeeToCustomer,
+        };
+      });
+
+      set({
+        catalog: { ...catalog, paymentMethods: nextMethods },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    deletePaymentMethod: (paymentMethodId) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const remaining = catalog.paymentMethods.filter((m) => m.id !== paymentMethodId);
+      if (remaining.filter((m) => m.isActive !== false).length === 0) {
+        throw new Error('Debe quedar al menos un método de pago activo.');
+      }
+      set({
+        catalog: { ...catalog, paymentMethods: remaining },
       });
       broadcastSharedCatalogUpdate();
     },

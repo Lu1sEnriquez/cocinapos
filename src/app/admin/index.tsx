@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CreditCard,
   History,
   ImagePlus,
   LayoutGrid,
@@ -34,6 +35,7 @@ import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
+import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
@@ -58,7 +60,14 @@ const TABLE_COLORS = [
   '#475569',
 ];
 
-type StoreConfigTab = 'STORE' | 'APPEARANCE' | 'TABLES' | 'TEAM' | 'LAN' | 'PRINTERS';
+type StoreConfigTab =
+  | 'STORE'
+  | 'CHANNELS'
+  | 'APPEARANCE'
+  | 'TABLES'
+  | 'TEAM'
+  | 'LAN'
+  | 'PRINTERS';
 
 export default function StoreSettingsScreen() {
   const { colors } = useAppTheme();
@@ -115,6 +124,12 @@ export default function StoreSettingsScreen() {
     updateTable,
     moveTableOrder,
     deleteTable,
+    addDiningOption,
+    updateDiningOption,
+    deleteDiningOption,
+    addPaymentMethod,
+    updatePaymentMethod,
+    deletePaymentMethod,
   } = usePosStore();
 
   const [selectedSection, setSelectedSection] = useState<StoreConfigTab | null>(null);
@@ -190,6 +205,14 @@ export default function StoreSettingsScreen() {
       icon: Store,
       badge: storeProfile.logoUrl ? 'Con logo' : undefined,
       badgeTone: 'success',
+    },
+    {
+      id: 'CHANNELS',
+      title: 'Tipos de pedido y pagos',
+      subtitle: 'Activa canales (DiDi, Uber, En línea), % extra y comisiones',
+      icon: CreditCard,
+      badge: `${catalog.diningOptions.filter((d) => d.isActive !== false).length} canales`,
+      badgeTone: 'neutral',
     },
     {
       id: 'APPEARANCE',
@@ -1717,6 +1740,20 @@ export default function StoreSettingsScreen() {
             onUpdateConfig={updateLanConfig}
             onReconnect={reconnectLanHub}
             onSyncNow={triggerManualSync}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {activeTab === 'CHANNELS' ? (
+          <OrderAndPaymentConfigPanel
+            diningOptions={catalog.diningOptions}
+            paymentMethods={catalog.paymentMethods}
+            onAddDiningOption={addDiningOption}
+            onUpdateDiningOption={updateDiningOption}
+            onDeleteDiningOption={deleteDiningOption}
+            onAddPaymentMethod={addPaymentMethod}
+            onUpdatePaymentMethod={updatePaymentMethod}
+            onDeletePaymentMethod={deletePaymentMethod}
             onToast={setToast}
           />
         ) : null}

@@ -151,6 +151,18 @@ export function dispatchKitchenBatch(
       };
     }
 
+    // Non-kitchen items (e.g. delivery fee, packaging, payment surcharge) bypass KDS completely
+    if (item.stationId === null) {
+      return {
+        ...item,
+        kitchenBatchId: batch.id,
+        prepStatus: 'SERVED' as const,
+        fireAt: nowIso,
+        readyAt: nowIso,
+        servedAt: nowIso,
+      };
+    }
+
     if (item.courseNumber > activeCourseNumber) {
       return {
         ...item,

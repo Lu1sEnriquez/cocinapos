@@ -84,6 +84,8 @@ export default function ItemsCatalogScreen() {
   const [showNewProdForm, setShowNewProdForm] = useState(false);
   const [newProdName, setNewProdName] = useState('');
   const [newProdPrice, setNewProdPrice] = useState('');
+  const [newProdVariablePrice, setNewProdVariablePrice] = useState(false);
+  const [newProdSkipKitchen, setNewProdSkipKitchen] = useState(false);
   const [newProdCatId, setNewProdCatId] = useState<string | null>(null);
   const [newProdStationId, setNewProdStationId] = useState<string | null>(null);
   const [newProdImageUrl, setNewProdImageUrl] = useState('');
@@ -94,6 +96,8 @@ export default function ItemsCatalogScreen() {
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [prodNameInput, setProdNameInput] = useState('');
   const [prodPriceInput, setProdPriceInput] = useState('');
+  const [prodVariablePrice, setProdVariablePrice] = useState(false);
+  const [prodStationId, setProdStationId] = useState<string | null>(null);
   const [prodCatId, setProdCatId] = useState<string | null>(null);
   const [prodTileColor, setProdTileColor] = useState(TILE_SWATCHES[0]);
   const [prodImageUrl, setProdImageUrl] = useState('');
@@ -161,10 +165,17 @@ export default function ItemsCatalogScreen() {
     const defaultVar = catalog.variants.find(
       (v) => v.productId === productId && v.isDefault
     );
+    const defaultOverride = defaultVar
+      ? catalog.overrides.find(
+          (o) => o.variantId === defaultVar.id && o.diningOptionId === null
+        )
+      : undefined;
     if (!meta) return;
     setEditingProdId(productId);
     setProdNameInput(meta.product.name);
     setProdPriceInput(((defaultVar?.defaultPriceCents ?? 0) / 100).toFixed(2));
+    setProdVariablePrice(defaultVar?.pricingType === 'VARIABLE');
+    setProdStationId(defaultOverride?.stationId ?? null);
     setProdCatId(meta.product.categoryId);
     setProdTileColor(meta.tileColor);
     setProdImageUrl(meta.imageUrl ?? '');
@@ -183,7 +194,7 @@ export default function ItemsCatalogScreen() {
     const priceCents =
       Number.isFinite(parsedPrice) && parsedPrice >= 0
         ? Math.round(parsedPrice * 100)
-        : undefined;
+        : 0;
 
     updateProductAppearance(editingProdId, {
       name: prodNameInput,
@@ -191,6 +202,8 @@ export default function ItemsCatalogScreen() {
       tileColor: prodTileColor,
       imageUrl: prodImageUrl.trim() || null,
       defaultPriceCents: priceCents,
+      pricingType: prodVariablePrice ? 'VARIABLE' : 'FIXED',
+      stationId: prodStationId,
       attachedModifierGroupIds: prodModGroupIds,
     });
     setEditingProdId(null);
@@ -292,6 +305,39 @@ export default function ItemsCatalogScreen() {
               </Pressable>
             </View>
 
+            {!catalog.products.some((p) =>
+              p.product.name.trim().toLowerCase().includes('envío') ||
+              p.product.name.trim().toLowerCase().includes('envio')
+            ) ? (
+              <Pressable
+                onPress={() => {
+                  addProduct({
+                    name: 'Envío a domicilio',
+                    priceCents: 0,
+                    pricingType: 'VARIABLE',
+                    categoryId: catalog.categories[0]?.id ?? null,
+                    stationId: null,
+                    skipKitchen: true,
+                    tileColor: '#0F4C5C',
+                    imageUrl: null,
+                  });
+                  setToast('"Envío a domicilio" (precio variable, sin cocina) creado');
+                }}
+                style={[
+                  styles.uploadBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                    alignSelf: 'flex-start',
+                  },
+                ]}>
+                <Plus size={15} color={colors.primary} />
+                <Text style={[styles.uploadBtnText, { color: colors.primary }]}>
+                  {'Crear rápido: "Envío a domicilio" (precio variable, sin cocina)'}
+                </Text>
+              </Pressable>
+            ) : null}
+
             {showNewProdForm ? (
               <View
                 style={[
@@ -368,7 +414,7 @@ export default function ItemsCatalogScreen() {
                   <TextInput
                     value={newProdPrice}
                     onChangeText={setNewProdPrice}
-                    placeholder="Precio ($)"
+                    placeholder={newProdVariablePrice ? 'Sugerido ($)' : 'Precio ($)'}
                     placeholderTextColor={colors.inkMuted}
                     keyboardType="decimal-pad"
                     style={[
@@ -376,6 +422,22 @@ export default function ItemsCatalogScreen() {
                       styles.priceInput,
                       { borderColor: colors.borderStrong, color: colors.ink },
                     ]}
+                  />
+                </View>
+
+                <View style={styles.switchRowInline}>
+                  <View style={styles.flexInput}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Precio variable (capturar al cobrar)
+                    </Text>
+                    <Text style={[styles.sectionSub, { color: colors.inkMuted }]}>
+                      Ideal para envío a domicilio, carne por kilo o cargos manuales
+                    </Text>
+                  </View>
+                  <Switch
+                    value={newProdVariablePrice}
+                    onValueChange={setNewProdVariablePrice}
+                    color={colors.primary}
                   />
                 </View>
 
@@ -423,11 +485,15 @@ export default function ItemsCatalogScreen() {
                 <View style={styles.chipsWrap}>
                   {catalog.stations.map((st) => {
                     const active =
+                      !newProdSkipKitchen &&
                       (newProdStationId ?? catalog.stations[0]?.id) === st.id;
                     return (
                       <Pressable
                         key={st.id}
-                        onPress={() => setNewProdStationId(st.id)}
+                        onPress={() => {
+                          setNewProdSkipKitchen(false);
+                          setNewProdStationId(st.id);
+                        }}
                         style={[
                           styles.miniChip,
                           {
@@ -445,6 +511,34 @@ export default function ItemsCatalogScreen() {
                       </Pressable>
                     );
                   })}
+                  <Pressable
+                    onPress={() => {
+                      setNewProdSkipKitchen(true);
+                      setNewProdStationId(null);
+                    }}
+                    style={[
+                      styles.miniChip,
+                      {
+                        borderColor: newProdSkipKitchen
+                          ? colors.primary
+                          : colors.borderStrong,
+                        backgroundColor: newProdSkipKitchen
+                          ? colors.primarySoft
+                          : colors.surface,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        {
+                          color: newProdSkipKitchen
+                            ? colors.primary
+                            : colors.inkSecondary,
+                        },
+                      ]}>
+                      Sin cocina (no sale en KDS)
+                    </Text>
+                  </Pressable>
                 </View>
 
                 <Text style={[styles.fieldLabel, { color: colors.ink }]}>
@@ -527,21 +621,34 @@ export default function ItemsCatalogScreen() {
                         setToast('Escribe el nombre del producto');
                         return;
                       }
-                      if (!Number.isFinite(parsed) || parsed < 0) {
+                      if (
+                        !newProdVariablePrice &&
+                        (!Number.isFinite(parsed) || parsed < 0)
+                      ) {
                         setToast('Escribe un precio válido');
                         return;
                       }
+                      const safePriceCents =
+                        Number.isFinite(parsed) && parsed > 0
+                          ? Math.round(parsed * 100)
+                          : 0;
                       addProduct({
                         name: trimmed,
-                        priceCents: Math.round(parsed * 100),
+                        priceCents: safePriceCents,
+                        pricingType: newProdVariablePrice ? 'VARIABLE' : 'FIXED',
                         categoryId: newProdCatId ?? catalog.categories[0]?.id ?? null,
-                        stationId: newProdStationId ?? catalog.stations[0]?.id ?? null,
+                        stationId: newProdSkipKitchen
+                          ? null
+                          : (newProdStationId ?? catalog.stations[0]?.id ?? null),
+                        skipKitchen: newProdSkipKitchen,
                         tileColor: newProdTileColor,
                         imageUrl: newProdImageUrl.trim() || null,
                         attachedModifierGroupIds: newProdModGroupIds,
                       });
                       setNewProdName('');
                       setNewProdPrice('');
+                      setNewProdVariablePrice(false);
+                      setNewProdSkipKitchen(false);
                       setNewProdImageUrl('');
                       setNewProdModGroupIds([]);
                       setShowNewProdForm(false);
@@ -650,7 +757,7 @@ export default function ItemsCatalogScreen() {
                           <TextInput
                             value={prodPriceInput}
                             onChangeText={setProdPriceInput}
-                            placeholder="Precio"
+                            placeholder={prodVariablePrice ? 'Sugerido' : 'Precio'}
                             keyboardType="decimal-pad"
                             style={[
                               styles.input,
@@ -659,6 +766,88 @@ export default function ItemsCatalogScreen() {
                             ]}
                           />
                         </View>
+
+                        {p.productType !== 'COMBO' ? (
+                          <>
+                            <View style={styles.switchRowInline}>
+                              <View style={styles.flexInput}>
+                                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                                  Precio variable (capturar al cobrar)
+                                </Text>
+                              </View>
+                              <Switch
+                                value={prodVariablePrice}
+                                onValueChange={setProdVariablePrice}
+                                color={colors.primary}
+                              />
+                            </View>
+
+                            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                              Estación de cocina
+                            </Text>
+                            <View style={styles.chipsWrap}>
+                              {catalog.stations.map((st) => {
+                                const active = prodStationId === st.id;
+                                return (
+                                  <Pressable
+                                    key={st.id}
+                                    onPress={() => setProdStationId(st.id)}
+                                    style={[
+                                      styles.miniChip,
+                                      {
+                                        borderColor: active
+                                          ? colors.primary
+                                          : colors.borderStrong,
+                                        backgroundColor: active
+                                          ? colors.primarySoft
+                                          : colors.surface,
+                                      },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.miniChipText,
+                                        {
+                                          color: active
+                                            ? colors.primary
+                                            : colors.inkSecondary,
+                                        },
+                                      ]}>
+                                      {st.name}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                              <Pressable
+                                onPress={() => setProdStationId(null)}
+                                style={[
+                                  styles.miniChip,
+                                  {
+                                    borderColor:
+                                      prodStationId === null
+                                        ? colors.primary
+                                        : colors.borderStrong,
+                                    backgroundColor:
+                                      prodStationId === null
+                                        ? colors.primarySoft
+                                        : colors.surface,
+                                  },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.miniChipText,
+                                    {
+                                      color:
+                                        prodStationId === null
+                                          ? colors.primary
+                                          : colors.inkSecondary,
+                                    },
+                                  ]}>
+                                  Sin cocina (no sale en KDS)
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </>
+                        ) : null}
 
                         <TextInput
                           value={prodImageUrl}
@@ -933,7 +1122,21 @@ export default function ItemsCatalogScreen() {
                           </Text>
                           <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
                             {catName} ·{' '}
-                            {formatCurrencyCents(defaultVar?.defaultPriceCents ?? 0)}
+                            {defaultVar?.pricingType === 'VARIABLE'
+                              ? 'Precio variable'
+                              : formatCurrencyCents(defaultVar?.defaultPriceCents ?? 0)}
+                            {(() => {
+                              const ov = defaultVar
+                                ? catalog.overrides.find(
+                                    (o) =>
+                                      o.variantId === defaultVar.id &&
+                                      o.diningOptionId === null
+                                  )
+                                : undefined;
+                              return p.productType !== 'COMBO' && ov?.stationId === null
+                                ? ' · Sin cocina'
+                                : '';
+                            })()}
                             {prodVariants.length > 1
                               ? ` · ${prodVariants.length} variantes`
                               : ''}
@@ -1949,6 +2152,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
+  },
+  switchRowInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 4,
   },
   toastAnchor: {
     position: 'absolute',

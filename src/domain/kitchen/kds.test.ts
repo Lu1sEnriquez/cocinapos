@@ -424,4 +424,42 @@ describe('selectVisibleKdsStationItems', () => {
     expect(visible.hasActiveWork).toBe(false);
     expect(visible.stationItems).toEqual([]);
   });
+
+  it('bypasses KDS for standalone non-kitchen items (stationId: null, e.g. delivery fee)', () => {
+    const items = [
+      makeItem({
+        id: 'taco-1',
+        stationId: 'st-plancha',
+        prepStatus: 'DRAFT',
+        productNameSnapshot: 'Taco',
+      }),
+      makeItem({
+        id: 'envio-1',
+        stationId: null,
+        prepStatus: 'DRAFT',
+        productNameSnapshot: 'Envío a domicilio',
+        unitPriceCents: 3500,
+        totalCents: 3500,
+      }),
+    ];
+
+    const dispatched = dispatchKitchenBatch({
+      storeId: 'store-1',
+      orderId: 'ord-1',
+      items,
+      existingBatches: [],
+      kdsMode: 'ONE_TAP',
+      actorUserId: 'user-1',
+      nowIso: '2026-12-17T20:00:00.000Z',
+      idGenerator: () => 'gen-id',
+    });
+
+    const envio = dispatched.updatedItems.find((i) => i.id === 'envio-1');
+    const taco = dispatched.updatedItems.find((i) => i.id === 'taco-1');
+    expect(envio?.prepStatus).toBe('SERVED');
+    expect(taco?.prepStatus).toBe('COOKING');
+
+    const visibleAll = selectVisibleKdsStationItems(dispatched.updatedItems, null);
+    expect(visibleAll.stationItems.map((i) => i.id)).toEqual(['taco-1']);
+  });
 });

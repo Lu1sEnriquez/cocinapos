@@ -1,6 +1,10 @@
 import type { PersistedOrderRecord } from '../../data/repository';
 import type { TaqueriaCatalogSnapshot } from '../../data/seed/taqueriaSeed';
 import type { RefundRecord } from '../../store/usePosStore';
+import {
+  calculateCommissionCents,
+  SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
+} from '../pricing/channelFees';
 import type { ThermalTicketPaymentInfo } from '../printing/escpos';
 import type { ShiftRecord } from '../shifts/shift';
 
@@ -33,6 +37,16 @@ export interface ChannelSalesBreakdown {
   channelKey: SalesChannelKey;
   label: string;
   amountCents: number;
+  ordersCount: number;
+  sharePercent: number;
+}
+
+export interface DiningOptionSalesBreakdown {
+  diningOptionId: string;
+  label: string;
+  code: SalesChannelKey;
+  amountCents: number;
+  commissionCents: number;
   ordersCount: number;
   sharePercent: number;
 }
@@ -99,11 +113,15 @@ export interface SalesReportSummary {
   netSalesCents: number;
   tipsCents: number;
   totalCollectedCents: number;
+  estimatedPaymentFeesCents: number;
+  estimatedChannelFeesCents: number;
+  netAfterCommissionsCents: number;
   paidOrdersCount: number;
   voidedOrdersCount: number;
   averageTicketCents: number;
   byPaymentMethod: PaymentMethodBreakdown[];
   byChannel: ChannelSalesBreakdown[];
+  byDiningOption: DiningOptionSalesBreakdown[];
   byCategory: CategorySalesBreakdown[];
   topProducts: TopProductRow[];
   peakHours: HourlySalesBucket[];
@@ -340,7 +358,7 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
   const averageTicketCents =
     paidOrdersCount > 0 ? Math.round(netSalesCents / paidOrdersCount) : 0;
 
-  // Payment method breakdown
+  // Payment method breakdown & estimated processor commissions
   const methodTotals: Record<PaymentMethodBucketType, number> = {
     CASH: 0,
     CARD: 0,
@@ -354,24 +372,41 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     OTHER: new Set(),
   };
   const coveredOrderIds = new Set<string>();
+  const paymentMethodById = new Map(
+    catalog?.paymentMethods.map((m) => [m.id, m]) ?? []
+  );
+  let estimatedPaymentFeesCents = 0;
 
   for (const shift of shifts) {
     for (const entry of shift.payments) {
       if (!paidOrderIds.has(entry.orderId)) continue;
       const bucket = entry.methodType;
-      methodTotals[bucket] += Math.max(0, entry.amountCents);
+      const amt = Math.max(0, entry.amountCents);
+      methodTotals[bucket] += amt;
       methodOrders[bucket].add(entry.orderId);
       coveredOrderIds.add(entry.orderId);
+      const pmMeta = paymentMethodById.get(entry.paymentMethodId);
+      estimatedPaymentFeesCents += calculateCommissionCents(amt, pmMeta?.commissionBps);
     }
   }
 
   for (const order of paidOrders) {
     if (coveredOrderIds.has(order.id)) continue;
     const bucket = inferFallbackPaymentType(order, paymentInfoByOrderId, catalog);
-    const collected =
-      order.paidCents > 0 ? order.paidCents : Math.max(0, order.totalCents);
-    methodTotals[bucket] += Math.max(0, collected);
+    const collected = Math.max(
+      0,
+      order.paidCents > 0 ? order.paidCents : Math.max(0, order.totalCents)
+    );
+    methodTotals[bucket] += collected;
     methodOrders[bucket].add(order.id);
+    const infoName = paymentInfoByOrderId[order.id]?.methodName?.trim().toLowerCase();
+    const matchedPm = infoName
+      ? catalog?.paymentMethods.find((m) => m.name.trim().toLowerCase() === infoName)
+      : catalog?.paymentMethods.find((m) => m.methodType === bucket);
+    estimatedPaymentFeesCents += calculateCommissionCents(
+      collected,
+      matchedPm?.commissionBps
+    );
   }
 
   const totalMethodCollected =
@@ -398,7 +433,7 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     })
   );
 
-  // Channel breakdown
+  // Channel breakdown + per-dining-option breakdown with platform commissions
   const channelTotals: Record<SalesChannelKey, number> = {
     DINE_IN: 0,
     TAKEOUT: 0,
@@ -409,6 +444,21 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     TAKEOUT: 0,
     DELIVERY: 0,
   };
+  const diningOptionById = new Map(
+    catalog?.diningOptions.map((d) => [d.id, d]) ?? []
+  );
+  const diningOptionAgg = new Map<
+    string,
+    {
+      diningOptionId: string;
+      label: string;
+      code: SalesChannelKey;
+      amountCents: number;
+      commissionCents: number;
+      ordersCount: number;
+    }
+  >();
+  let estimatedChannelFeesCents = 0;
 
   for (const order of paidOrders) {
     const channel = classifyOrderChannel(order, catalog);
@@ -420,6 +470,34 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     );
     channelTotals[channel] += orderNetCents;
     channelOrders[channel] += 1;
+
+    const diningOpt = order.diningOptionId
+      ? diningOptionById.get(order.diningOptionId)
+      : undefined;
+    const optKey = diningOpt?.id ?? channel;
+    const optLabel = diningOpt?.name ?? CHANNEL_LABELS[channel];
+    const optCode = diningOpt?.code ?? channel;
+    const optCommissionCents = calculateCommissionCents(
+      orderNetCents,
+      diningOpt?.commissionBps
+    );
+    estimatedChannelFeesCents += optCommissionCents;
+
+    const prevOpt = diningOptionAgg.get(optKey);
+    if (prevOpt) {
+      prevOpt.amountCents += orderNetCents;
+      prevOpt.commissionCents += optCommissionCents;
+      prevOpt.ordersCount += 1;
+    } else {
+      diningOptionAgg.set(optKey, {
+        diningOptionId: optKey,
+        label: optLabel,
+        code: optCode,
+        amountCents: orderNetCents,
+        commissionCents: optCommissionCents,
+        ordersCount: 1,
+      });
+    }
   }
 
   const totalChannelSales =
@@ -437,6 +515,20 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
       totalChannelSales
     ),
   }));
+
+  const byDiningOption: DiningOptionSalesBreakdown[] = Array.from(
+    diningOptionAgg.values()
+  )
+    .sort((a, b) => b.amountCents - a.amountCents)
+    .map((entry) => ({
+      ...entry,
+      sharePercent: computeSharePercent(entry.amountCents, totalChannelSales),
+    }));
+
+  const netAfterCommissionsCents = Math.max(
+    0,
+    netSalesCents - estimatedPaymentFeesCents - estimatedChannelFeesCents
+  );
 
   // Top products, combos, and category breakdown without double-counting combo children
   const catalogProductMap = new Map(
@@ -470,6 +562,9 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     }
 
     for (const root of rootItems) {
+      if (root.productId === SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID) {
+        continue;
+      }
       const children = childrenByParentId.get(root.id) ?? [];
       const childrenDeltaCents = children.reduce(
         (sum, child) => sum + Math.max(0, child.totalCents),
@@ -638,11 +733,15 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     netSalesCents,
     tipsCents,
     totalCollectedCents,
+    estimatedPaymentFeesCents,
+    estimatedChannelFeesCents,
+    netAfterCommissionsCents,
     paidOrdersCount,
     voidedOrdersCount,
     averageTicketCents,
     byPaymentMethod,
     byChannel,
+    byDiningOption,
     byCategory,
     topProducts,
     peakHours,

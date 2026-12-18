@@ -42,6 +42,7 @@ import {
 } from '@/domain/kitchen/waiterRound';
 import { canQuickAddProduct } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
 import type {
   ThermalTicketKind,
   ThermalTicketPaymentInfo,
@@ -470,6 +471,7 @@ export default function WaiterScreen() {
       canQuickAddProduct({
         product: meta.product,
         variantsCount: productVariants.length,
+        defaultVariantPricingType: productVariants[0]?.pricingType,
         attachedGroupIds,
         modifierGroups: catalog.modifierGroups,
       })
@@ -1008,13 +1010,24 @@ export default function WaiterScreen() {
                 )
               : null;
 
+            const activeChannelMarkupBps =
+              catalog.diningOptions.find((d) => d.id === activeDiningOptionId)
+                ?.priceMarkupBps ?? 0;
             return (
               <View
                 key={meta.product.id}
                 style={{ width: `${Math.floor(96 / cols)}%` }}>
                 <ProductTile
                   meta={meta}
-                  priceCents={resolved?.priceCents ?? 0}
+                  priceCents={
+                    defaultVar?.pricingType === 'VARIABLE'
+                      ? (resolved?.priceCents ?? 0)
+                      : applyChannelPriceMarkupCents(
+                          resolved?.priceCents ?? 0,
+                          activeChannelMarkupBps
+                        )
+                  }
+                  isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                   isAvailable={resolved?.isAvailable ?? true}
                   showImage={showProductImages}
                   showPrice={posLayoutPrefs.showPriceOnGrid}

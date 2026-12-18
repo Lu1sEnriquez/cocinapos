@@ -47,6 +47,10 @@ import { canQuickAddProduct } from '@/domain/combos/builder';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
 import { orderHasSentKitchenItems } from '@/domain/kitchen/orderTableOps';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import {
+  applyChannelPriceMarkupCents,
+  formatBpsPercent,
+} from '@/domain/pricing/channelFees';
 import type {
   ThermalTicketKind,
   ThermalTicketPaymentInfo,
@@ -286,11 +290,18 @@ export default function PosScreen() {
   const activeDiningOptionId =
     activeOrder?.diningOptionId ??
     draftDiningOptionId ??
+    catalog.diningOptions.find((d) => d.isActive !== false && d.isDefault)?.id ??
+    catalog.diningOptions.find((d) => d.isActive !== false)?.id ??
     catalog.diningOptions[0]?.id ??
     null;
   const activeDiningOption =
     catalog.diningOptions.find((d) => d.id === activeDiningOptionId) ??
+    catalog.diningOptions.find((d) => d.isActive !== false) ??
     catalog.diningOptions[0];
+  const visibleDiningOptions = catalog.diningOptions.filter(
+    (d) => d.isActive !== false
+  );
+  const activeChannelMarkupBps = activeDiningOption?.priceMarkupBps ?? 0;
   const activeTableId = activeOrder ? activeOrder.tableId : draftTableId;
   const activeTable = activeTableId
     ? catalog.tables.find((t) => t.id === activeTableId) ?? null
@@ -509,6 +520,7 @@ export default function PosScreen() {
       canQuickAddProduct({
         product: meta.product,
         variantsCount: productVariants.length,
+        defaultVariantPricingType: productVariants[0]?.pricingType,
         attachedGroupIds,
         modifierGroups: catalog.modifierGroups,
       })
@@ -749,7 +761,15 @@ export default function PosScreen() {
                   <ProductTile
                     key={meta.product.id}
                     meta={meta}
-                    priceCents={resolved?.priceCents ?? 0}
+                    priceCents={
+                      defaultVar?.pricingType === 'VARIABLE'
+                        ? (resolved?.priceCents ?? 0)
+                        : applyChannelPriceMarkupCents(
+                            resolved?.priceCents ?? 0,
+                            activeChannelMarkupBps
+                          )
+                    }
+                    isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                     isAvailable={resolved?.isAvailable ?? true}
                     showImage={showProductImages}
                     showPrice={posLayoutPrefs.showPriceOnGrid}
@@ -849,7 +869,15 @@ export default function PosScreen() {
                   <View key={slotIndex} style={styles.editableTileWrap}>
                     <ProductTile
                       meta={meta}
-                      priceCents={resolved?.priceCents ?? 0}
+                      priceCents={
+                        defaultVar?.pricingType === 'VARIABLE'
+                          ? (resolved?.priceCents ?? 0)
+                          : applyChannelPriceMarkupCents(
+                              resolved?.priceCents ?? 0,
+                              activeChannelMarkupBps
+                            )
+                      }
+                      isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                       isAvailable={true}
                       showImage={showProductImages}
                       showPrice={posLayoutPrefs.showPriceOnGrid}
@@ -891,7 +919,15 @@ export default function PosScreen() {
                 <ProductTile
                   key={slotIndex}
                   meta={meta}
-                  priceCents={resolved?.priceCents ?? 0}
+                  priceCents={
+                    defaultVar?.pricingType === 'VARIABLE'
+                      ? (resolved?.priceCents ?? 0)
+                      : applyChannelPriceMarkupCents(
+                          resolved?.priceCents ?? 0,
+                          activeChannelMarkupBps
+                        )
+                  }
+                  isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                   isAvailable={resolved?.isAvailable ?? true}
                   showImage={showProductImages}
                   showPrice={posLayoutPrefs.showPriceOnGrid}
@@ -1235,7 +1271,15 @@ export default function PosScreen() {
                     <ProductTile
                       key={p.id}
                       meta={meta}
-                      priceCents={resolved?.priceCents ?? 0}
+                      priceCents={
+                        defaultVar?.pricingType === 'VARIABLE'
+                          ? (resolved?.priceCents ?? 0)
+                          : applyChannelPriceMarkupCents(
+                              resolved?.priceCents ?? 0,
+                              activeChannelMarkupBps
+                            )
+                      }
+                      isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                       isAvailable={resolved?.isAvailable ?? true}
                       showImage={showProductImages}
                       showPrice={posLayoutPrefs.showPriceOnGrid}
@@ -1275,7 +1319,15 @@ export default function PosScreen() {
                 <ProductTile
                   key={p.id}
                   meta={meta}
-                  priceCents={resolved?.priceCents ?? 0}
+                  priceCents={
+                    defaultVar?.pricingType === 'VARIABLE'
+                      ? (resolved?.priceCents ?? 0)
+                      : applyChannelPriceMarkupCents(
+                          resolved?.priceCents ?? 0,
+                          activeChannelMarkupBps
+                        )
+                  }
+                  isVariablePrice={defaultVar?.pricingType === 'VARIABLE'}
                   isAvailable={resolved?.isAvailable ?? true}
                   showImage={showProductImages}
                   viewMode="LIST"
@@ -1565,18 +1617,28 @@ export default function PosScreen() {
                 ]}>
                 <Text style={[styles.compactSelectText, { color: colors.ink }]}>
                   {activeDiningOption?.name ?? 'Aquí'}
+                  {activeChannelMarkupBps > 0
+                    ? ` (+${formatBpsPercent(activeChannelMarkupBps)})`
+                    : ''}
                 </Text>
                 <ChevronDown size={15} color={colors.inkSecondary} />
               </Pressable>
             }>
-            {catalog.diningOptions.map((opt) => (
+            {(visibleDiningOptions.length > 0
+              ? visibleDiningOptions
+              : catalog.diningOptions
+            ).map((opt) => (
               <Menu.Item
                 key={opt.id}
                 onPress={() => {
                   setDiningMenuVisible(false);
                   void setOrderDiningOption(opt.id);
                 }}
-                title={opt.name}
+                title={
+                  (opt.priceMarkupBps ?? 0) > 0
+                    ? `${opt.name} (+${formatBpsPercent(opt.priceMarkupBps)})`
+                    : opt.name
+                }
               />
             ))}
           </Menu>

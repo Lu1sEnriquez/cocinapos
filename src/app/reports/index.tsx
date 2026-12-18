@@ -75,6 +75,16 @@ const CHANNEL_COLORS: Record<SalesChannelKey, string> = {
   DELIVERY: '#2563EB',
 };
 
+const CUSTOM_CHANNEL_PALETTE = [
+  '#0F4C5C',
+  '#EA580C',
+  '#2563EB',
+  '#16A34A',
+  '#7C3AED',
+  '#D97706',
+  '#DB2777',
+] as const;
+
 function formatCompactPesos(cents: number): string {
   const pesos = cents / 100;
   if (pesos >= 10000) {
@@ -188,19 +198,33 @@ export default function SalesReportsScreen() {
     [report.byCategory]
   );
 
-  const channelSlices = useMemo<DonutSlice[]>(
-    () =>
-      report.byChannel.map((row) => ({
-        key: row.channelKey,
+  const channelSlices = useMemo<DonutSlice[]>(() => {
+    if (report.byDiningOption.length > 0) {
+      return report.byDiningOption.map((row, idx) => ({
+        key: row.diningOptionId,
         label: row.label,
         value: row.amountCents,
         formattedValue: formatCurrencyCents(row.amountCents),
         sharePercent: row.sharePercent,
-        color: CHANNEL_COLORS[row.channelKey],
-        sublabel: `${row.ordersCount} ${row.ordersCount === 1 ? 'ticket' : 'tickets'}`,
-      })),
-    [report.byChannel]
-  );
+        color:
+          CUSTOM_CHANNEL_PALETTE[idx % CUSTOM_CHANNEL_PALETTE.length] ??
+          CHANNEL_COLORS[row.code],
+        sublabel:
+          row.commissionCents > 0
+            ? `${row.ordersCount} tkt · Com. -${formatCurrencyCents(row.commissionCents)}`
+            : `${row.ordersCount} ${row.ordersCount === 1 ? 'ticket' : 'tickets'}`,
+      }));
+    }
+    return report.byChannel.map((row) => ({
+      key: row.channelKey,
+      label: row.label,
+      value: row.amountCents,
+      formattedValue: formatCurrencyCents(row.amountCents),
+      sharePercent: row.sharePercent,
+      color: CHANNEL_COLORS[row.channelKey],
+      sublabel: `${row.ordersCount} ${row.ordersCount === 1 ? 'ticket' : 'tickets'}`,
+    }));
+  }, [report.byDiningOption, report.byChannel]);
 
   const barChartData = useMemo<BarChartDatum[]>(() => {
     if (effectiveBarMode === 'HOUR') {
@@ -489,6 +513,25 @@ export default function SalesReportsScreen() {
               Sobre venta neta
             </Text>
           </View>
+
+          {report.estimatedPaymentFeesCents + report.estimatedChannelFeesCents > 0 ? (
+            <View
+              style={[
+                styles.kpiCard,
+                { backgroundColor: colors.surface, borderColor: colors.warningBorder },
+              ]}>
+              <Text style={[styles.kpiLabel, { color: colors.inkSecondary }]}>
+                Neto tras comisiones
+              </Text>
+              <Text style={[styles.kpiValue, { color: colors.primary }]}>
+                {formatCurrencyCents(report.netAfterCommissionsCents)}
+              </Text>
+              <Text style={[styles.kpiSub, { color: colors.warning }]}>
+                Term. -{formatCurrencyCents(report.estimatedPaymentFeesCents)} · Apps -
+                {formatCurrencyCents(report.estimatedChannelFeesCents)}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* Sales Trend Vertical Bar Chart (Hourly / Daily) */}

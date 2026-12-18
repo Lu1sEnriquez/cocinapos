@@ -570,4 +570,78 @@ describe('buildSalesReport', () => {
     expect(report.auditSummary.recentVoidedItems).toHaveLength(1);
     expect(report.auditSummary.recentVoidedItems[0]?.reason).toBe('Cliente cambió de opinión');
   });
+
+  it('calculates payment and custom channel commissions and ignores surcharge rows in topProducts', () => {
+    const customCatalog = {
+      ...catalog,
+      diningOptions: [
+        ...catalog.diningOptions,
+        {
+          id: 'do-didi',
+          storeId: TAQUERIA_IDS.store,
+          name: 'DiDi Food',
+          code: 'DELIVERY' as const,
+          isDefault: false,
+          sortOrder: 4,
+          isActive: true,
+          priceMarkupBps: 2500,
+          commissionBps: 2800,
+          fixedFeeCents: 0,
+        },
+      ],
+    };
+
+    const orders: PersistedOrderRecord[] = [
+      makeOrder({
+        id: 'o-didi',
+        diningOptionId: 'do-didi',
+        tableId: null,
+        subtotalCents: 10000,
+        totalCents: 10000,
+        paidCents: 10000,
+        items: [
+          makeOrderItem({
+            id: 'i-1',
+            orderId: 'o-didi',
+            productId: TAQUERIA_IDS.prodTaco,
+            productNameSnapshot: 'Taco',
+            quantity: 2,
+            totalCents: 9640,
+          }),
+          makeOrderItem({
+            id: 'i-surcharge',
+            orderId: 'o-didi',
+            productId: 'sys-payment-surcharge',
+            productNameSnapshot: 'Cargo Tarjeta (+3.6%)',
+            quantity: 1,
+            totalCents: 360,
+          }),
+        ],
+      }),
+    ];
+
+    const report = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog: customCatalog,
+      shifts: [],
+      paymentInfoByOrderId: {
+        'o-didi': {
+          methodName: 'Tarjeta',
+          tenderedCents: 10000,
+          changeCents: 0,
+        },
+      },
+      range: 'TODAY',
+      referenceBusinessDate: '2026-12-14',
+    });
+
+    expect(report.estimatedChannelFeesCents).toBe(2800); // 28% DiDi
+    expect(report.estimatedPaymentFeesCents).toBe(360); // 3.6% Card
+    expect(report.netAfterCommissionsCents).toBe(6840);
+    expect(report.byDiningOption).toHaveLength(1);
+    expect(report.byDiningOption[0]?.label).toBe('DiDi Food');
+    expect(report.byDiningOption[0]?.commissionCents).toBe(2800);
+    expect(report.topProducts.map((p) => p.productId)).toEqual([TAQUERIA_IDS.prodTaco]);
+  });
 });

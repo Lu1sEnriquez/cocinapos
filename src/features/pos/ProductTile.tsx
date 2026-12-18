@@ -13,6 +13,7 @@ import { formatCurrencyCents } from '@/utils/format';
 interface ProductTileProps {
   meta: SeedProductMeta;
   priceCents: number;
+  isVariablePrice?: boolean;
   isAvailable: boolean;
   showImage: boolean;
   showPrice?: boolean;
@@ -45,6 +46,7 @@ function isLightColorHex(hex: string): boolean {
 export function ProductTile({
   meta,
   priceCents,
+  isVariablePrice = false,
   isAvailable,
   showImage,
   showPrice = true,
@@ -63,6 +65,10 @@ export function ProductTile({
   const p = meta.product;
   const isCombo = p.productType === 'COMBO';
   const canRenderPhoto = Boolean(showImage && meta.imageUrl && !imageFailed);
+  const priceLabel =
+    isVariablePrice && priceCents === 0
+      ? 'Variable'
+      : formatCurrencyCents(priceCents);
 
   if (viewMode === 'LIST') {
     return (
@@ -138,7 +144,7 @@ export function ProductTile({
               </View>
             ) : null}
             <Text style={[styles.listPrice, { color: colors.ink }]}>
-              {formatCurrencyCents(priceCents)}
+              {priceLabel}
             </Text>
           </View>
         )}
@@ -232,7 +238,7 @@ export function ProductTile({
           </Text>
           {showPrice ? (
             <Text style={[styles.classicPrice, { color: colors.primary }]}>
-              {formatCurrencyCents(priceCents)}
+              {priceLabel}
             </Text>
           ) : null}
         </View>
@@ -303,7 +309,7 @@ export function ProductTile({
           {showPrice ? (
             <View style={styles.priceCornerBadge}>
               <Text style={styles.priceCornerText}>
-                {formatCurrencyCents(priceCents)}
+                {priceLabel}
               </Text>
             </View>
           ) : null}
@@ -359,7 +365,7 @@ export function ProductTile({
                     : 'rgba(255,255,255,0.88)',
                 },
               ]}>
-              {formatCurrencyCents(priceCents)}
+              {priceLabel}
             </Text>
           ) : null}
         </View>
