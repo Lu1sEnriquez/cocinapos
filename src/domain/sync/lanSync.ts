@@ -69,6 +69,7 @@ export interface SharedCatalogOverlay {
   /** Maps KDS deviceCode (e.g. "K1") -> assigned stationIds (empty = all stations) */
   kdsStationAssignments?: Record<string, string[]>;
   taxChargeRules?: TaxChargeRule[];
+  floorMapGrid?: { cols: number; rows: number };
 }
 
 export interface LanSyncEnvelope {

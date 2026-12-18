@@ -101,6 +101,14 @@ import {
   type TaxChargeRule,
 } from '@/domain/pricing/taxCharges';
 import {
+  clampFloorGridConfig,
+  DEFAULT_FLOOR_COLS,
+  DEFAULT_FLOOR_ROWS,
+  getDefaultTableSpan,
+  moveTableOnFloorGrid,
+  resolveFloorTableRects,
+} from '@/domain/tables/floorMap';
+import {
   buildEscPosPayload,
   buildThermalTicketLines,
   encodeEscPosPayloadBase64,
@@ -204,6 +212,9 @@ export interface PosLayoutPrefs {
   enableDeliveryBoard: boolean;
   enableCardTips: boolean;
   enableSounds: boolean;
+  enableFloorMap: boolean;
+  floorMapCols: number;
+  floorMapRows: number;
   thermalPaperWidth: ThermalPaperWidth;
 }
 
@@ -223,6 +234,9 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   enableDeliveryBoard: false,
   enableCardTips: true,
   enableSounds: true,
+  enableFloorMap: true,
+  floorMapCols: DEFAULT_FLOOR_COLS,
+  floorMapRows: DEFAULT_FLOOR_ROWS,
   thermalPaperWidth: 80,
 };
 
@@ -554,6 +568,10 @@ interface PosStoreState {
     capacity?: number;
     color?: string;
     shape?: TableShape;
+    gridX?: number;
+    gridY?: number;
+    spanW?: number;
+    spanH?: number;
   }) => void;
   updateTable: (
     tableId: string,
@@ -563,8 +581,14 @@ interface PosStoreState {
       capacity?: number;
       color?: string;
       shape?: TableShape;
+      gridX?: number;
+      gridY?: number;
+      spanW?: number;
+      spanH?: number;
     }
   ) => void;
+  moveTableOnFloor: (tableId: string, gridX: number, gridY: number) => void;
+  setFloorMapDimensions: (cols: number, rows: number) => void;
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
   addDiningOption: (input: {
@@ -885,6 +909,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
       kdsStationAssignments: state.kdsStationAssignments,
       taxChargeRules: state.taxChargeRules,
+      floorMapGrid: {
+        cols: state.posLayoutPrefs.floorMapCols,
+        rows: state.posLayoutPrefs.floorMapRows,
+      },
     };
   }
 
@@ -986,6 +1014,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           kdsStationAssignments:
             overlay.kdsStationAssignments ?? get().kdsStationAssignments,
           taxChargeRules: overlay.taxChargeRules ?? get().taxChargeRules,
+          posLayoutPrefs: overlay.floorMapGrid
+            ? {
+                ...get().posLayoutPrefs,
+                ...(() => {
+                  const clamped = clampFloorGridConfig(
+                    overlay.floorMapGrid.cols,
+                    overlay.floorMapGrid.rows
+                  );
+                  return {
+                    floorMapCols: clamped.cols,
+                    floorMapRows: clamped.rows,
+                  };
+                })(),
+              }
+            : get().posLayoutPrefs,
           catalogUpdatedAt: overlay.updatedAt,
           lastSyncedAt: new Date().toISOString(),
         });
@@ -4651,51 +4694,146 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate();
     },
 
-    addTable: ({ name, zone = '', capacity = 4, color = '#0F4C5C', shape = 'SQUARE' }) => {
+    addTable: ({
+      name,
+      zone = '',
+      capacity = 4,
+      color = '#0F4C5C',
+      shape = 'SQUARE',
+      gridX,
+      gridY,
+      spanW,
+      spanH,
+    }) => {
       const trimmed = name.trim();
-      const catalog = get().catalog;
+      const { catalog, posLayoutPrefs } = get();
       if (!trimmed || !catalog) return;
-      const newTable: SeedDiningTable = {
+      const defaults = getDefaultTableSpan(shape);
+      const draftTable: SeedDiningTable = {
         id: createUuid(),
         storeId: catalog.storeId,
         name: trimmed,
         zone: zone.trim(),
-        capacity: Math.max(1, Math.min(30, Math.round(capacity) || 4)),
+        capacity: Math.max(1, Math.min(24, Math.round(capacity) || 4)),
         sortOrder: catalog.tables.length + 1,
         color,
         shape,
+        gridX,
+        gridY,
+        spanW: spanW ?? defaults.spanW,
+        spanH: spanH ?? defaults.spanH,
       };
+      const nextTables = [...catalog.tables, draftTable];
+      const rects = resolveFloorTableRects(nextTables, {
+        cols: posLayoutPrefs.floorMapCols,
+        rows: posLayoutPrefs.floorMapRows,
+      });
+      const assigned = rects[rects.length - 1];
+      const finalTable: SeedDiningTable = assigned
+        ? {
+            ...draftTable,
+            gridX: assigned.x,
+            gridY: assigned.y,
+            spanW: assigned.spanW,
+            spanH: assigned.spanH,
+          }
+        : draftTable;
       set({
         catalog: {
           ...catalog,
-          tables: [...catalog.tables, newTable],
+          tables: [...catalog.tables, finalTable],
         },
       });
       broadcastSharedCatalogUpdate();
     },
 
-    updateTable: (tableId, { name, zone, capacity, color, shape }) => {
+    updateTable: (
+      tableId,
+      { name, zone, capacity, color, shape, gridX, gridY, spanW, spanH }
+    ) => {
       const trimmed = name.trim();
-      const catalog = get().catalog;
+      const { catalog, posLayoutPrefs } = get();
       if (!trimmed || !catalog) return;
+      const updated = catalog.tables.map((t) => {
+        if (t.id !== tableId) return t;
+        const nextShape = shape ?? t.shape;
+        const defaults = getDefaultTableSpan(nextShape);
+        return {
+          ...t,
+          name: trimmed,
+          zone: zone !== undefined ? zone.trim() : t.zone,
+          capacity:
+            capacity !== undefined
+              ? Math.max(1, Math.min(24, Math.round(capacity) || t.capacity))
+              : t.capacity,
+          color: color ?? t.color,
+          shape: nextShape,
+          gridX: gridX ?? t.gridX,
+          gridY: gridY ?? t.gridY,
+          spanW: spanW ?? (shape && shape !== t.shape ? defaults.spanW : t.spanW),
+          spanH: spanH ?? (shape && shape !== t.shape ? defaults.spanH : t.spanH),
+        };
+      });
+      const rects = resolveFloorTableRects(updated, {
+        cols: posLayoutPrefs.floorMapCols,
+        rows: posLayoutPrefs.floorMapRows,
+      });
+      const rectById = new Map(rects.map((r) => [r.tableId, r]));
       set({
         catalog: {
           ...catalog,
-          tables: catalog.tables.map((t) =>
-            t.id === tableId
-              ? {
-                  ...t,
-                  name: trimmed,
-                  zone: zone !== undefined ? zone.trim() : t.zone,
-                  capacity:
-                    capacity !== undefined
-                      ? Math.max(1, Math.min(30, Math.round(capacity) || t.capacity))
-                      : t.capacity,
-                  color: color ?? t.color,
-                  shape: shape ?? t.shape,
-                }
-              : t
-          ),
+          tables: updated.map((t) => {
+            const r = rectById.get(t.id);
+            return r
+              ? { ...t, gridX: r.x, gridY: r.y, spanW: r.spanW, spanH: r.spanH }
+              : t;
+          }),
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    moveTableOnFloor: (tableId, gridX, gridY) => {
+      const { catalog, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const nextTables = moveTableOnFloorGrid(catalog.tables, tableId, gridX, gridY, {
+        cols: posLayoutPrefs.floorMapCols,
+        rows: posLayoutPrefs.floorMapRows,
+      });
+      set({
+        catalog: {
+          ...catalog,
+          tables: nextTables,
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    setFloorMapDimensions: (cols, rows) => {
+      const { catalog, posLayoutPrefs } = get();
+      const clamped = clampFloorGridConfig(cols, rows);
+      const nextPrefs: PosLayoutPrefs = {
+        ...posLayoutPrefs,
+        floorMapCols: clamped.cols,
+        floorMapRows: clamped.rows,
+      };
+      if (!catalog) {
+        set({ posLayoutPrefs: nextPrefs });
+        persistUiPrefs();
+        return;
+      }
+      const rects = resolveFloorTableRects(catalog.tables, clamped);
+      const rectById = new Map(rects.map((r) => [r.tableId, r]));
+      set({
+        posLayoutPrefs: nextPrefs,
+        catalog: {
+          ...catalog,
+          tables: catalog.tables.map((t) => {
+            const r = rectById.get(t.id);
+            return r
+              ? { ...t, gridX: r.x, gridY: r.y, spanW: r.spanW, spanH: r.spanH }
+              : t;
+          }),
         },
       });
       broadcastSharedCatalogUpdate();

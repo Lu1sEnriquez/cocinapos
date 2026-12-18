@@ -8,6 +8,8 @@ import {
   ClipboardList,
   Clock,
   Flame,
+  LayoutGrid,
+  Map as MapIcon,
   Minus,
   MoreVertical,
   Plus,
@@ -62,6 +64,8 @@ import { ProductTile } from '@/features/pos/ProductTile';
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
+import { FloorMapView } from '@/features/tables/FloorMapView';
+import type { FloorTableVisualStatus } from '@/features/tables/TableShapeSvg';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
@@ -730,6 +734,39 @@ export default function WaiterScreen() {
           </ScrollView>
 
           <Pressable
+            onPress={() =>
+              updatePosLayoutPrefs({ enableFloorMap: !posLayoutPrefs.enableFloorMap })
+            }
+            style={[
+              styles.viewModeToggleBtn,
+              {
+                borderColor: posLayoutPrefs.enableFloorMap
+                  ? colors.primaryBorder
+                  : colors.borderStrong,
+                backgroundColor: posLayoutPrefs.enableFloorMap
+                  ? colors.primarySoft
+                  : colors.surface,
+              },
+            ]}>
+            {posLayoutPrefs.enableFloorMap ? (
+              <LayoutGrid size={15} color={colors.primary} />
+            ) : (
+              <MapIcon size={15} color={colors.inkSecondary} />
+            )}
+            <Text
+              style={[
+                styles.viewModeToggleText,
+                {
+                  color: posLayoutPrefs.enableFloorMap
+                    ? colors.primary
+                    : colors.inkSecondary,
+                },
+              ]}>
+              {posLayoutPrefs.enableFloorMap ? 'Tarjetas' : 'Croquis'}
+            </Text>
+          </Pressable>
+
+          <Pressable
             onPress={() => handleOpenTable(null)}
             style={[styles.takeoutBtn, { backgroundColor: colors.primary }]}>
             <Plus size={16} color="#FFFFFF" />
@@ -737,8 +774,49 @@ export default function WaiterScreen() {
           </Pressable>
         </View>
 
-        {/* Dining Tables Grid */}
-        {filteredTableModels.length > 0 ? (
+        {/* Dining Tables: Visual Floor Map OR Classic Card Grid */}
+        {posLayoutPrefs.enableFloorMap &&
+        selectedZone !== ZONE_TAKEOUT &&
+        catalog.tables.length > 0 ? (
+          <FloorMapView
+            tables={catalog.tables}
+            gridCols={posLayoutPrefs.floorMapCols}
+            gridRows={posLayoutPrefs.floorMapRows}
+            editable={false}
+            dimmedTableIds={
+              selectedZone === 'ALL'
+                ? undefined
+                : new Set(
+                    catalog.tables
+                      .filter((t) => (t.zone.trim() || 'Salón') !== selectedZone)
+                      .map((t) => t.id)
+                  )
+            }
+            statusByTableId={
+              new Map<string, FloorTableVisualStatus>(
+                tableModels.map((model) => {
+                  const elapsed = model.sinceIso
+                    ? formatElapsedMinutes(model.sinceIso, nowMs)
+                    : null;
+                  return [
+                    model.table.id,
+                    {
+                      isOccupied: Boolean(model.openOrder),
+                      hasReady: (model.summary?.readyCount ?? 0) > 0,
+                      hasHeld: model.heldCourses.length > 0,
+                      folio: model.openOrder?.displayNumber,
+                      totalCents: model.openOrder?.totalCents,
+                      roundCount: model.roundCount,
+                      elapsedLabel: elapsed?.label,
+                    },
+                  ];
+                })
+              )
+            }
+            showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+            onPressTable={(tableId) => handleOpenTable(tableId)}
+          />
+        ) : filteredTableModels.length > 0 ? (
           <View style={styles.tableGrid}>
             {filteredTableModels.map((model) => {
               const { table, openOrder, roundCount, sinceIso } = model;
@@ -2983,5 +3061,18 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  viewModeToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  viewModeToggleText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

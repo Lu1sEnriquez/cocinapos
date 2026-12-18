@@ -44,7 +44,7 @@ export interface SeedDiningOption {
   fixedFeeCents?: number;
 }
 
-export type TableShape = 'SQUARE' | 'ROUND';
+export type TableShape = 'SQUARE' | 'RECTANGLE' | 'ROUND' | 'OVAL';
 
 export interface SeedDiningTable {
   id: string;
@@ -55,6 +55,10 @@ export interface SeedDiningTable {
   sortOrder: number;
   color?: string;
   shape?: TableShape;
+  gridX?: number;
+  gridY?: number;
+  spanW?: number;
+  spanH?: number;
 }
 
 export interface SeedPaymentMethod {
@@ -246,11 +250,11 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       { id: TAQUERIA_IDS.doDelivery, storeId: store, name: 'Domicilio', code: 'DELIVERY', isDefault: false, sortOrder: 3, isActive: true, priceMarkupBps: 0, commissionBps: 0, fixedFeeCents: 0 },
     ],
     tables: [
-      { id: '23000000-0000-4000-8000-000000000001', storeId: store, zone: 'Salón', name: 'Mesa 1', capacity: 4, sortOrder: 1, color: '#0F4C5C', shape: 'SQUARE' },
-      { id: '23000000-0000-4000-8000-000000000002', storeId: store, zone: 'Salón', name: 'Mesa 2', capacity: 4, sortOrder: 2, color: '#0F4C5C', shape: 'SQUARE' },
-      { id: '23000000-0000-4000-8000-000000000003', storeId: store, zone: 'Salón', name: 'Mesa 3', capacity: 6, sortOrder: 3, color: '#256D43', shape: 'SQUARE' },
-      { id: '23000000-0000-4000-8000-000000000004', storeId: store, zone: 'Terraza', name: 'Mesa 4', capacity: 4, sortOrder: 4, color: '#C2410C', shape: 'ROUND' },
-      { id: '23000000-0000-4000-8000-000000000005', storeId: store, zone: 'Barra', name: 'Barra 1', capacity: 2, sortOrder: 5, color: '#6D28D9', shape: 'ROUND' },
+      { id: '23000000-0000-4000-8000-000000000001', storeId: store, zone: 'Salón', name: 'Mesa 1', capacity: 4, sortOrder: 1, color: '#0F4C5C', shape: 'SQUARE', gridX: 0, gridY: 0, spanW: 1, spanH: 1 },
+      { id: '23000000-0000-4000-8000-000000000002', storeId: store, zone: 'Salón', name: 'Mesa 2', capacity: 4, sortOrder: 2, color: '#0F4C5C', shape: 'SQUARE', gridX: 2, gridY: 0, spanW: 1, spanH: 1 },
+      { id: '23000000-0000-4000-8000-000000000003', storeId: store, zone: 'Salón', name: 'Mesa 3', capacity: 6, sortOrder: 3, color: '#256D43', shape: 'RECTANGLE', gridX: 4, gridY: 0, spanW: 2, spanH: 1 },
+      { id: '23000000-0000-4000-8000-000000000004', storeId: store, zone: 'Terraza', name: 'Mesa 4', capacity: 4, sortOrder: 4, color: '#C2410C', shape: 'ROUND', gridX: 1, gridY: 2, spanW: 1, spanH: 1 },
+      { id: '23000000-0000-4000-8000-000000000005', storeId: store, zone: 'Barra', name: 'Barra 1', capacity: 4, sortOrder: 5, color: '#6D28D9', shape: 'OVAL', gridX: 3, gridY: 2, spanW: 2, spanH: 1 },
     ],
     paymentMethods: [
       { id: TAQUERIA_IDS.pmCash, storeId: store, name: 'Efectivo', methodType: 'CASH', opensCashDrawer: true, sortOrder: 1, isActive: true, commissionBps: 0, surchargeBps: 0, passFeeToCustomer: false },

@@ -7,6 +7,7 @@ import {
   Clock,
   LayoutGrid,
   List,
+  Map as MapIcon,
   Menu as MenuIcon,
   MessageSquare,
   Minus,
@@ -81,6 +82,7 @@ import {
 } from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
+import { FloorMapModal } from '@/features/tables/FloorMapModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -191,6 +193,7 @@ export default function PosScreen() {
     payment: ThermalTicketPaymentInfo | null;
   } | null>(null);
   const [openOrdersOpen, setOpenOrdersOpen] = useState(false);
+  const [floorMapModalOpen, setFloorMapModalOpen] = useState(false);
   const [confirmCancelTicketOpen, setConfirmCancelTicketOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'MENU' | 'TICKET'>('MENU');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -1534,6 +1537,16 @@ export default function PosScreen() {
         }}
         title={`Tickets abiertos (${openOrders.length})`}
       />
+      {posLayoutPrefs.enableFloorMap && catalog.tables.length > 0 ? (
+        <Menu.Item
+          leadingIcon={({ color }) => <MapIcon size={17} color={color} />}
+          onPress={() => {
+            closeMenu();
+            setFloorMapModalOpen(true);
+          }}
+          title="Ver croquis de mesas"
+        />
+      ) : null}
       {posLayoutPrefs.enableSeatSelection ? (
         <Menu.Item
           leadingIcon={({ color }) => <Users size={17} color={color} />}
@@ -1790,6 +1803,23 @@ export default function PosScreen() {
               {activeTable ? activeTable.name : 'Personalizar / Mesa'}
             </Text>
           </Pressable>
+
+          {posLayoutPrefs.enableFloorMap && catalog.tables.length > 0 ? (
+            <Pressable
+              onPress={() => setFloorMapModalOpen(true)}
+              style={[
+                styles.croquisTriggerBtn,
+                {
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.primarySoft,
+                },
+              ]}>
+              <MapIcon size={14} color={colors.primary} />
+              <Text style={[styles.croquisTriggerText, { color: colors.primary }]}>
+                Croquis
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Compact Plato / Persona selector (hidden until expanded or multi-plate!) */}
@@ -2752,6 +2782,22 @@ export default function PosScreen() {
         }}
         onCancelOrders={requestCancelOrders}
         onNewOrder={startNewOrder}
+      />
+
+      <FloorMapModal
+        visible={floorMapModalOpen}
+        tables={catalog.tables}
+        openOrders={openOrders}
+        activeTableId={activeTableId}
+        enableFloorMap={posLayoutPrefs.enableFloorMap}
+        gridCols={posLayoutPrefs.floorMapCols}
+        gridRows={posLayoutPrefs.floorMapRows}
+        showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        onToggleFloorMap={(next) => updatePosLayoutPrefs({ enableFloorMap: next })}
+        onSelectTable={(tableId) => {
+          selectTable(tableId);
+        }}
+        onClose={() => setFloorMapModalOpen(false)}
       />
 
       <SaveTicketModal
@@ -3952,5 +3998,18 @@ const styles = StyleSheet.create({
   shiftSkipText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  croquisTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  croquisTriggerText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

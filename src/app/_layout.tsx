@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { Appearance, Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { PaperProvider } from 'react-native-paper';
 import {
   initialWindowMetrics,
@@ -28,12 +29,14 @@ export default function RootLayout() {
   }, [colorSchemeMode]);
 
   return (
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <PaperProvider theme={theme.paper}>
-        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false }} />
-        <AppAlertHost />
-      </PaperProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <PaperProvider theme={theme.paper}>
+          <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+          <Stack screenOptions={{ headerShown: false }} />
+          <AppAlertHost />
+        </PaperProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

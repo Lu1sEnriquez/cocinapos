@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   List,
   Lock,
+  Minus,
   Monitor,
   Moon,
   Package,
@@ -45,8 +46,8 @@ import {
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PosViewMode } from '@/data/device-config/schemas';
-import type { TableShape } from '@/data/seed/taqueriaSeed';
 import { DEFAULT_THERMAL_LOGO_OPTIONS } from '@/domain/printing/thermalLogo';
+import { clampFloorGridConfig } from '@/domain/tables/floorMap';
 import type { KdsMode } from '@/domain/types';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
@@ -60,6 +61,8 @@ import {
 import { StationsManagerPanel } from '@/features/admin/StationsManagerPanel';
 import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
+import { FloorMapView } from '@/features/tables/FloorMapView';
+import { TableEditorModal } from '@/features/tables/TableEditorModal';
 import {
   DEFAULT_POS_LAYOUT_PREFS,
   usePosStore,
@@ -79,15 +82,6 @@ import {
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { playPosSound } from '@/utils/posSounds';
-
-const TABLE_COLORS = [
-  '#0F4C5C',
-  '#256D43',
-  '#1E4B8F',
-  '#C2410C',
-  '#6D28D9',
-  '#475569',
-];
 
 type StoreConfigTab =
   | 'STORE'
@@ -194,6 +188,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updateStaffMember,
     addTable,
     updateTable,
+    moveTableOnFloor,
+    setFloorMapDimensions,
     moveTableOrder,
     deleteTable,
     addDiningOption,
@@ -234,16 +230,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const [draftKdsMode, setDraftKdsMode] = useState<KdsMode>(kdsMode);
   const [draftLayout, setDraftLayout] = useState<PosLayoutPrefs>(posLayoutPrefs);
 
-  // Predefined tables state
-  const [newTableName, setNewTableName] = useState('');
-  const [newTableZone, setNewTableZone] = useState('');
-  const [newTableColor, setNewTableColor] = useState(TABLE_COLORS[0]);
-  const [newTableShape, setNewTableShape] = useState<TableShape>('SQUARE');
+  // Tables & floor-map modal state
+  const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
-  const [editTableName, setEditTableName] = useState('');
-  const [editTableZone, setEditTableZone] = useState('');
-  const [editTableColor, setEditTableColor] = useState(TABLE_COLORS[0]);
-  const [editTableShape, setEditTableShape] = useState<TableShape>('SQUARE');
 
   useEffect(() => {
     if (!toast) return;
@@ -1744,6 +1733,25 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               <View style={styles.switchRow}>
                 <View style={styles.switchInfo}>
                   <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Croquis visual de mesas (Meseros y TPV)
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Dibuja tus mesas con su forma, sillas y acomodo real; si lo apagas se
+                    muestra la cuadrícula rápida de tarjetas.
+                  </Text>
+                </View>
+                <Switch
+                  value={draftLayout.enableFloorMap}
+                  onValueChange={(v) => patchDraftLayout({ enableFloorMap: v })}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
                     Tablero público de Entrega (TV / Barra)
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
@@ -1866,117 +1874,181 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
         {activeTab === 'TABLES' ? (
           <View style={styles.sectionStack}>
-
             <View
               style={[
                 styles.panel,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Nueva mesa predefinida
-              </Text>
-              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                Distingue tus mesas con color, forma y el orden exacto de tu local. La zona
-                es opcional.
-              </Text>
-              <View style={styles.inlineForm}>
-                <TextInput
-                  value={newTableName}
-                  onChangeText={setNewTableName}
-                  placeholder="Ej. Mesa 5, Barra 2..."
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.input,
-                    styles.flexInput,
-                    { borderColor: colors.borderStrong, color: colors.ink },
-                  ]}
-                />
-                <TextInput
-                  value={newTableZone}
-                  onChangeText={setNewTableZone}
-                  placeholder="Etiqueta / zona (opcional)"
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.input,
-                    styles.zoneInputWide,
-                    { borderColor: colors.borderStrong, color: colors.ink },
-                  ]}
+              <View style={styles.floorHeaderRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                    Croquis visual del salón
+                  </Text>
+                  <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                    Activa o desactiva la vista de plano en Meseros y TPV, o arrastra
+                    cada mesa para acomodarla en la cuadrícula.
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    setEditingTableId(null);
+                    setTableEditorOpen(true);
+                  }}
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
+                  <Plus size={16} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>Nueva mesa</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Usar Croquis en Meseros y TPV
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Si lo apagas, Meseros y TPV usan tarjetas simples.
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.enableFloorMap}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ enableFloorMap: v });
+                    patchDraftLayout({ enableFloorMap: v });
+                  }}
+                  color={colors.primary}
                 />
               </View>
 
-              <View style={styles.tableStyleControls}>
-                <View style={styles.swatchRow}>
-                  {TABLE_COLORS.map((hex) => (
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.gridScaleRow}>
+                <View style={styles.gridScaleBox}>
+                  <Text style={[styles.gridScaleLabel, { color: colors.inkSecondary }]}>
+                    Columnas (X)
+                  </Text>
+                  <View style={styles.gridStepControls}>
                     <Pressable
-                      key={hex}
-                      onPress={() => setNewTableColor(hex)}
+                      onPress={() => {
+                        const next = clampFloorGridConfig(
+                          posLayoutPrefs.floorMapCols - 1,
+                          posLayoutPrefs.floorMapRows
+                        );
+                        setFloorMapDimensions(next.cols, next.rows);
+                        patchDraftLayout({
+                          floorMapCols: next.cols,
+                          floorMapRows: next.rows,
+                        });
+                      }}
                       style={[
-                        styles.colorDot,
-                        { backgroundColor: hex },
-                        newTableColor === hex && styles.colorDotSelected,
-                      ]}
-                    />
-                  ))}
+                        styles.stepBtnSmall,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Minus size={14} color={colors.ink} />
+                    </Pressable>
+                    <Text style={[styles.stepValSmall, { color: colors.ink }]}>
+                      {posLayoutPrefs.floorMapCols}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        const next = clampFloorGridConfig(
+                          posLayoutPrefs.floorMapCols + 1,
+                          posLayoutPrefs.floorMapRows
+                        );
+                        setFloorMapDimensions(next.cols, next.rows);
+                        patchDraftLayout({
+                          floorMapCols: next.cols,
+                          floorMapRows: next.rows,
+                        });
+                      }}
+                      style={[
+                        styles.stepBtnSmall,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Plus size={14} color={colors.ink} />
+                    </Pressable>
+                  </View>
                 </View>
 
-                <View style={styles.pillRow}>
-                  {(
-                    [
-                      { id: 'SQUARE', label: 'Cuadrada' },
-                      { id: 'ROUND', label: 'Redonda' },
-                    ] as const
-                  ).map((sh) => {
-                    const active = newTableShape === sh.id;
-                    return (
-                      <Pressable
-                        key={sh.id}
-                        onPress={() => setNewTableShape(sh.id)}
-                        style={[
-                          styles.miniShapeBtn,
-                          {
-                            borderColor: active ? colors.primary : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.miniShapeText,
-                            { color: active ? colors.primary : colors.inkSecondary },
-                          ]}>
-                          {sh.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                <View style={styles.gridScaleBox}>
+                  <Text style={[styles.gridScaleLabel, { color: colors.inkSecondary }]}>
+                    Filas (Y)
+                  </Text>
+                  <View style={styles.gridStepControls}>
+                    <Pressable
+                      onPress={() => {
+                        const next = clampFloorGridConfig(
+                          posLayoutPrefs.floorMapCols,
+                          posLayoutPrefs.floorMapRows - 1
+                        );
+                        setFloorMapDimensions(next.cols, next.rows);
+                        patchDraftLayout({
+                          floorMapCols: next.cols,
+                          floorMapRows: next.rows,
+                        });
+                      }}
+                      style={[
+                        styles.stepBtnSmall,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Minus size={14} color={colors.ink} />
+                    </Pressable>
+                    <Text style={[styles.stepValSmall, { color: colors.ink }]}>
+                      {posLayoutPrefs.floorMapRows}
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        const next = clampFloorGridConfig(
+                          posLayoutPrefs.floorMapCols,
+                          posLayoutPrefs.floorMapRows + 1
+                        );
+                        setFloorMapDimensions(next.cols, next.rows);
+                        patchDraftLayout({
+                          floorMapCols: next.cols,
+                          floorMapRows: next.rows,
+                        });
+                      }}
+                      style={[
+                        styles.stepBtnSmall,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Plus size={14} color={colors.ink} />
+                    </Pressable>
+                  </View>
                 </View>
               </View>
 
-              <Pressable
-                onPress={() => {
-                  if (!newTableName.trim()) {
-                    setToast('Escribe el nombre de la mesa');
-                    return;
-                  }
-                  addTable({
-                    name: newTableName.trim(),
-                    zone: newTableZone.trim(),
-                    color: newTableColor,
-                    shape: newTableShape,
-                  });
-                  setNewTableName('');
-                  setNewTableZone('');
-                  setToast('Mesa predefinida creada');
+              <FloorMapView
+                tables={catalog.tables}
+                gridCols={posLayoutPrefs.floorMapCols}
+                gridRows={posLayoutPrefs.floorMapRows}
+                editable
+                showZoneAndCapacity
+                onMoveTable={(tableId, gridX, gridY) => {
+                  moveTableOnFloor(tableId, gridX, gridY);
+                  setToast('Posición actualizada en el croquis');
                 }}
-                style={[
-                  styles.primaryBtn,
-                  styles.selfStartBtn,
-                  { backgroundColor: colors.primary },
-                ]}>
-                <Plus size={16} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>Agregar mesa</Text>
-              </Pressable>
+                onPressTable={(tableId) => {
+                  setEditingTableId(tableId);
+                  setTableEditorOpen(true);
+                }}
+              />
+
+              <Text style={[styles.panelSub, { color: colors.inkMuted }]}>
+                Arrastra cualquier mesa a otra celda para acomodar o intercambiar;
+                tócala para cambiar forma, comensales, escala X×Y o color.
+              </Text>
             </View>
 
             <View
@@ -1988,9 +2060,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 Mesas configuradas ({catalog.tables.length})
               </Text>
               {catalog.tables.map((tbl, tblIdx) => {
-                const isEditing = editingTableId === tbl.id;
                 const tblAccent = tbl.color ?? colors.primary;
-                const isRound = tbl.shape === 'ROUND';
+                const isRound = tbl.shape === 'ROUND' || tbl.shape === 'OVAL';
 
                 return (
                   <View
@@ -2002,192 +2073,79 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    {isEditing ? (
-                      <View style={styles.catEditBox}>
-                        <View style={styles.inlineForm}>
-                          <TextInput
-                            value={editTableName}
-                            onChangeText={setEditTableName}
-                            placeholder="Nombre"
-                            style={[
-                              styles.input,
-                              styles.flexInput,
-                              { borderColor: colors.borderStrong, color: colors.ink },
-                            ]}
-                          />
-                          <TextInput
-                            value={editTableZone}
-                            onChangeText={setEditTableZone}
-                            placeholder="Zona (opcional)"
-                            placeholderTextColor={colors.inkMuted}
-                            style={[
-                              styles.input,
-                              styles.zoneInputWide,
-                              { borderColor: colors.borderStrong, color: colors.ink },
-                            ]}
-                          />
-                        </View>
-                        <View style={styles.tableStyleControls}>
-                          <View style={styles.swatchRow}>
-                            {TABLE_COLORS.map((hex) => (
-                              <Pressable
-                                key={hex}
-                                onPress={() => setEditTableColor(hex)}
-                                style={[
-                                  styles.colorDot,
-                                  { backgroundColor: hex },
-                                  editTableColor === hex && styles.colorDotSelected,
-                                ]}
-                              />
-                            ))}
-                          </View>
-                          <View style={styles.pillRow}>
-                            {(
-                              [
-                                { id: 'SQUARE', label: 'Cuadrada' },
-                                { id: 'ROUND', label: 'Redonda' },
-                              ] as const
-                            ).map((sh) => {
-                              const active = editTableShape === sh.id;
-                              return (
-                                <Pressable
-                                  key={sh.id}
-                                  onPress={() => setEditTableShape(sh.id)}
-                                  style={[
-                                    styles.miniShapeBtn,
-                                    {
-                                      borderColor: active
-                                        ? colors.primary
-                                        : colors.borderStrong,
-                                      backgroundColor: active
-                                        ? colors.primarySoft
-                                        : colors.surface,
-                                    },
-                                  ]}>
-                                  <Text
-                                    style={[
-                                      styles.miniShapeText,
-                                      {
-                                        color: active
-                                          ? colors.primary
-                                          : colors.inkSecondary,
-                                      },
-                                    ]}>
-                                    {sh.label}
-                                  </Text>
-                                </Pressable>
-                              );
-                            })}
-                          </View>
-                        </View>
-                        <View style={styles.editActions}>
-                          <Pressable
-                            onPress={() => setEditingTableId(null)}
-                            style={styles.cancelSmallBtn}>
-                            <Text style={{ color: colors.inkSecondary, fontWeight: '700' }}>
-                              Cancelar
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              updateTable(tbl.id, {
-                                name: editTableName,
-                                zone: editTableZone,
-                                color: editTableColor,
-                                shape: editTableShape,
-                              });
-                              setEditingTableId(null);
-                              setToast('Mesa actualizada');
-                            }}
-                            style={[
-                              styles.saveSmallBtn,
-                              { backgroundColor: colors.primary },
-                            ]}>
-                            <Text style={styles.saveSmallText}>Guardar</Text>
-                          </Pressable>
-                        </View>
+                    <View style={styles.catLeft}>
+                      <View
+                        style={[
+                          styles.tableBadgeShape,
+                          isRound && styles.tableBadgeRound,
+                          { backgroundColor: tblAccent },
+                        ]}>
+                        <Utensils size={13} color="#FFFFFF" />
                       </View>
-                    ) : (
-                      <>
-                        <View style={styles.catLeft}>
-                          <View
-                            style={[
-                              styles.tableBadgeShape,
-                              isRound && styles.tableBadgeRound,
-                              { backgroundColor: tblAccent },
-                            ]}>
-                            <Utensils size={13} color="#FFFFFF" />
-                          </View>
-                          <View>
-                            <Text style={[styles.catName, { color: colors.ink }]}>
-                              {tbl.name}
-                            </Text>
-                            {tbl.zone ? (
-                              <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
-                                {tbl.zone}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </View>
-                        <View style={styles.tableRowActions}>
-                          <Pressable
-                            disabled={tblIdx === 0}
-                            onPress={() => moveTableOrder(tbl.id, 'UP')}
-                            style={[
-                              styles.orderBtn,
-                              { borderColor: colors.borderStrong },
-                              tblIdx === 0 && { opacity: 0.35 },
-                            ]}>
-                            <ChevronUp size={15} color={colors.inkSecondary} />
-                          </Pressable>
-                          <Pressable
-                            disabled={tblIdx === catalog.tables.length - 1}
-                            onPress={() => moveTableOrder(tbl.id, 'DOWN')}
-                            style={[
-                              styles.orderBtn,
-                              { borderColor: colors.borderStrong },
-                              tblIdx === catalog.tables.length - 1 && { opacity: 0.35 },
-                            ]}>
-                            <ChevronDown size={15} color={colors.inkSecondary} />
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              setEditingTableId(tbl.id);
-                              setEditTableName(tbl.name);
-                              setEditTableZone(tbl.zone);
-                              setEditTableColor(tbl.color ?? TABLE_COLORS[0]);
-                              setEditTableShape(tbl.shape ?? 'SQUARE');
-                            }}
-                            style={[
-                              styles.outlineBtn,
-                              { borderColor: colors.borderStrong },
-                            ]}>
-                            <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
-                              Editar
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              try {
-                                deleteTable(tbl.id);
-                                setToast('Mesa eliminada');
-                              } catch (err) {
-                                setToast(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'No se pudo eliminar la mesa'
-                                );
-                              }
-                            }}
-                            style={[
-                              styles.deleteIconBtn,
-                              { backgroundColor: colors.dangerSoft },
-                            ]}>
-                            <Trash2 size={15} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      </>
-                    )}
+                      <View>
+                        <Text style={[styles.catName, { color: colors.ink }]}>
+                          {tbl.name}
+                        </Text>
+                        <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
+                          {tbl.zone || 'Salón'} · {tbl.capacity} pers. · {tbl.spanW ?? 1}×
+                          {tbl.spanH ?? 1}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.tableRowActions}>
+                      <Pressable
+                        disabled={tblIdx === 0}
+                        onPress={() => moveTableOrder(tbl.id, 'UP')}
+                        style={[
+                          styles.orderBtn,
+                          { borderColor: colors.borderStrong },
+                          tblIdx === 0 && { opacity: 0.35 },
+                        ]}>
+                        <ChevronUp size={15} color={colors.inkSecondary} />
+                      </Pressable>
+                      <Pressable
+                        disabled={tblIdx === catalog.tables.length - 1}
+                        onPress={() => moveTableOrder(tbl.id, 'DOWN')}
+                        style={[
+                          styles.orderBtn,
+                          { borderColor: colors.borderStrong },
+                          tblIdx === catalog.tables.length - 1 && { opacity: 0.35 },
+                        ]}>
+                        <ChevronDown size={15} color={colors.inkSecondary} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          setEditingTableId(tbl.id);
+                          setTableEditorOpen(true);
+                        }}
+                        style={[
+                          styles.outlineBtn,
+                          { borderColor: colors.borderStrong },
+                        ]}>
+                        <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
+                          Editar
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          try {
+                            deleteTable(tbl.id);
+                            setToast('Mesa eliminada');
+                          } catch (err) {
+                            setToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'No se pudo eliminar la mesa'
+                            );
+                          }
+                        }}
+                        style={[
+                          styles.deleteIconBtn,
+                          { backgroundColor: colors.dangerSoft },
+                        ]}>
+                        <Trash2 size={15} color={colors.danger} />
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}
@@ -2409,6 +2367,66 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           </View>
         </View>
       )}
+
+      <TableEditorModal
+        visible={tableEditorOpen}
+        table={
+          editingTableId
+            ? (catalog.tables.find((t) => t.id === editingTableId) ?? null)
+            : null
+        }
+        existingZones={Array.from(
+          new Set(
+            catalog.tables
+              .map((t) => t.zone.trim())
+              .filter((z) => z.length > 0)
+          )
+        )}
+        maxCols={posLayoutPrefs.floorMapCols}
+        maxRows={posLayoutPrefs.floorMapRows}
+        onClose={() => {
+          setTableEditorOpen(false);
+          setEditingTableId(null);
+        }}
+        onSave={(input) => {
+          if (input.tableId) {
+            updateTable(input.tableId, {
+              name: input.name,
+              zone: input.zone,
+              capacity: input.capacity,
+              color: input.color,
+              shape: input.shape,
+              spanW: input.spanW,
+              spanH: input.spanH,
+            });
+            setToast('Mesa actualizada');
+          } else {
+            addTable({
+              name: input.name,
+              zone: input.zone,
+              capacity: input.capacity,
+              color: input.color,
+              shape: input.shape,
+              spanW: input.spanW,
+              spanH: input.spanH,
+            });
+            setToast('Mesa agregada al croquis');
+          }
+        }}
+        onDelete={(tableId) => {
+          try {
+            deleteTable(tableId);
+            setTableEditorOpen(false);
+            setEditingTableId(null);
+            setToast('Mesa eliminada');
+          } catch (err) {
+            setToast(
+              err instanceof Error ? err.message : 'No se pudo eliminar la mesa'
+            );
+          }
+        }}
+        onToast={setToast}
+      />
 
       {toast ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
@@ -2995,5 +3013,48 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  floorHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  gridScaleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  gridScaleBox: {
+    flex: 1,
+    minWidth: 160,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gridScaleLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  gridStepControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepBtnSmall: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepValSmall: {
+    fontSize: 14,
+    fontWeight: '800',
+    minWidth: 22,
+    textAlign: 'center',
   },
 });
