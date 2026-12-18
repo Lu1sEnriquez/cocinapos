@@ -11,8 +11,18 @@ import {
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Switch } from 'react-native-paper';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import type {
   ComboSlotDraftInput,
@@ -52,6 +62,8 @@ export function ComboCatalogPanel({
   onToast,
 }: ComboCatalogPanelProps) {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isFullScreen = width < 780;
 
   const comboProducts = useMemo(
     () => catalog.products.filter((m) => m.product.productType === 'COMBO'),
@@ -307,37 +319,62 @@ export function ComboCatalogPanel({
           {comboProducts.length === 1 ? 'combo configurado' : 'combos configurados'}
         </Text>
         <Pressable
-          onPress={() => {
-            if (isFormOpen) {
-              setIsFormOpen(false);
-            } else {
-              openNewComboForm();
-            }
-          }}
+          onPress={openNewComboForm}
           style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
-          {isFormOpen ? (
-            <X size={16} color="#FFFFFF" />
-          ) : (
-            <Plus size={16} color="#FFFFFF" />
-          )}
-          <Text style={styles.primaryBtnText}>
-            {isFormOpen ? 'Cerrar' : 'Nuevo combo'}
-          </Text>
+          <Plus size={16} color="#FFFFFF" />
+          <Text style={styles.primaryBtnText}>Nuevo combo</Text>
         </Pressable>
       </View>
 
-      {isFormOpen ? (
-        <View
+      <Modal
+        visible={isFormOpen}
+        animationType="slide"
+        transparent={false}
+        presentationStyle="pageSheet"
+        onRequestClose={() => setIsFormOpen(false)}>
+        <SafeAreaView
           style={[
-            styles.panel,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            styles.modalRoot,
+            { backgroundColor: isFullScreen ? colors.surface : 'rgba(15, 23, 42, 0.56)' },
+            !isFullScreen && styles.modalBackdropCenter,
           ]}>
-          <View style={styles.titleRow}>
-            <Sparkles size={18} color={colors.primary} />
-            <Text style={[styles.panelTitle, { color: colors.ink }]}>
-              {editingProductId ? 'Editar combo' : 'Nuevo combo por pasos'}
-            </Text>
-          </View>
+          <View
+            style={[
+              styles.modalSheet,
+              isFullScreen
+                ? [styles.modalSheetFull, { backgroundColor: colors.canvas }]
+                : [
+                    styles.modalSheetCard,
+                    { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                  ],
+            ]}>
+            <View
+              style={[
+                styles.modalHeader,
+                { backgroundColor: colors.surface, borderBottomColor: colors.border },
+              ]}>
+              <View style={styles.titleRow}>
+                <Sparkles size={18} color={colors.primary} />
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  {editingProductId ? 'Editar combo' : 'Nuevo combo por pasos'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setIsFormOpen(false)}
+                hitSlop={8}
+                style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={18} color={colors.ink} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.modalBody}
+              keyboardShouldPersistTaps="handled">
+              <View
+                style={[
+                  styles.panel,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
 
           <View style={styles.rowGap}>
             <TextInput
@@ -648,26 +685,36 @@ export function ComboCatalogPanel({
               ) : null}
             </View>
           ))}
+              </View>
+            </ScrollView>
 
-          <View style={styles.formFooter}>
-            <Pressable
-              onPress={() => setIsFormOpen(false)}
-              style={styles.cancelBtn}>
-              <Text style={{ color: colors.inkSecondary, fontWeight: '700' }}>
-                Cancelar
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={handleSave}
-              style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
-              <Check size={16} color="#FFFFFF" />
-              <Text style={styles.primaryBtnText}>
-                {editingProductId ? 'Guardar combo' : 'Crear combo'}
-              </Text>
-            </Pressable>
+            <View
+              style={[
+                styles.modalFooter,
+                { backgroundColor: colors.surface, borderTopColor: colors.border },
+              ]}>
+              <Pressable
+                onPress={() => setIsFormOpen(false)}
+                style={[
+                  styles.cancelBtn,
+                  { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
+                ]}>
+                <Text style={{ color: colors.inkSecondary, fontWeight: '700' }}>
+                  Cancelar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSave}
+                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>
+                  {editingProductId ? 'Guardar combo' : 'Crear combo'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
-        </View>
-      ) : null}
+        </SafeAreaView>
+      </Modal>
 
       {/* Combo Cards List */}
       <View style={styles.listStack}>
@@ -1044,5 +1091,54 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modalRoot: {
+    flex: 1,
+  },
+  modalBackdropCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalSheet: {
+    overflow: 'hidden',
+  },
+  modalSheetFull: {
+    flex: 1,
+  },
+  modalSheetCard: {
+    width: '100%',
+    maxWidth: 680,
+    maxHeight: '90%',
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  modalCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBody: {
+    padding: 16,
+    gap: 12,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
   },
 });

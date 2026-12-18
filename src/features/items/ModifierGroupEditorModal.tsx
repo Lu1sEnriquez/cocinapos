@@ -1,0 +1,1384 @@
+import { Image } from 'expo-image';
+import {
+  AlertTriangle,
+  Check,
+  GitBranch,
+  ImagePlus,
+  Minus,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react-native';
+import { useMemo, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
+import type { Modifier, ModifierGroup } from '@/domain/types';
+import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
+import { useAppTheme } from '@/ui/useAppTheme';
+import { formatCurrencyCents } from '@/utils/format';
+import { pickImageAsDataUri } from '@/utils/imagePicker';
+import { resolveProductImageSource } from '@/utils/productImage';
+
+interface DraftOption {
+  tempId: string;
+  name: string;
+  priceDeltaCents: number;
+  isDefault: boolean;
+  isAllergy: boolean;
+  iconName: string | null;
+  imageUrl: string | null;
+  triggersGroupId: string | null;
+}
+
+interface ModifierGroupEditorModalProps {
+  visible: boolean;
+  groupId: string | null;
+  catalog: TaqueriaCatalogSnapshot;
+  onClose: () => void;
+  onAddGroup: (input: {
+    name: string;
+    isRequired: boolean;
+    minSelect: number;
+    maxSelect: number;
+  }) => string;
+  onUpdateGroup: (
+    groupId: string,
+    patch: {
+      name?: string;
+      isRequired?: boolean;
+      minSelect?: number;
+      maxSelect?: number;
+    }
+  ) => void;
+  onAddModifier: (
+    groupId: string,
+    input: {
+      name: string;
+      priceDeltaCents: number;
+      isDefault?: boolean;
+      isAllergy?: boolean;
+      iconName?: string | null;
+      imageUrl?: string | null;
+      triggersGroupId?: string | null;
+    }
+  ) => void;
+  onUpdateModifier: (
+    modifierId: string,
+    patch: {
+      name?: string;
+      priceDeltaCents?: number;
+      isDefault?: boolean;
+      isAllergy?: boolean;
+      iconName?: string | null;
+      imageUrl?: string | null;
+      triggersGroupId?: string | null;
+    }
+  ) => void;
+  onDeleteModifier: (modifierId: string) => void;
+  onToast: (message: string) => void;
+}
+
+function formatGroupRuleLabel(g: ModifierGroup): string {
+  if (g.maxSelect === 1) {
+    return g.minSelect >= 1 ? 'Única · Obligatoria' : 'Única · Opcional';
+  }
+  const minPart = g.minSelect > 0 ? `Mín ${g.minSelect}` : 'Opcional';
+  const maxPart = g.maxSelect === 0 ? 'Sin límite' : `Máx ${g.maxSelect}`;
+  return `Múltiple · ${minPart} · ${maxPart}`;
+}
+
+function ModifierGroupEditorForm({
+  groupId,
+  catalog,
+  onClose,
+  onAddGroup,
+  onUpdateGroup,
+  onAddModifier,
+  onUpdateModifier,
+  onDeleteModifier,
+  onToast,
+}: Omit<ModifierGroupEditorModalProps, 'visible'>) {
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const isFullScreen = width < 780;
+
+  const existingGroup = useMemo(
+    () => (groupId ? catalog.modifierGroups.find((g) => g.id === groupId) ?? null : null),
+    [catalog.modifierGroups, groupId]
+  );
+
+  const [name, setName] = useState(existingGroup?.name ?? '');
+  const [selectionMode, setSelectionMode] = useState<'SINGLE' | 'MULTI'>(() =>
+    existingGroup && existingGroup.maxSelect === 1 ? 'SINGLE' : 'MULTI'
+  );
+  const [minSelect, setMinSelect] = useState<number>(() => existingGroup?.minSelect ?? 0);
+  const [maxSelect, setMaxSelect] = useState<number>(() => {
+    if (!existingGroup) return 0; // 0 = unlimited default for new multi group
+    return existingGroup.maxSelect === 1 ? 2 : existingGroup.maxSelect;
+  });
+
+  // Draft options used only when creating a brand-new group
+  const [draftOptions, setDraftOptions] = useState<DraftOption[]>([]);
+
+  // Inline option editor (for creating or editing an option inside the modal)
+  const [editingModId, setEditingModId] = useState<string | null>(null);
+  const [optName, setOptName] = useState('');
+  const [optPrice, setOptPrice] = useState('');
+  const [optDefault, setOptDefault] = useState(false);
+  const [optAllergy, setOptAllergy] = useState(false);
+  const [optIcon, setOptIcon] = useState<string>('auto');
+  const [optImageUrl, setOptImageUrl] = useState('');
+  const [optTriggersGroupId, setOptTriggersGroupId] = useState<string | null>(null);
+
+  const existingMods = useMemo(
+    () =>
+      existingGroup
+        ? catalog.modifiers
+            .filter((m) => m.groupId === existingGroup.id)
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+        : [],
+    [catalog.modifiers, existingGroup]
+  );
+
+  const otherGroups = useMemo(
+    () => catalog.modifierGroups.filter((g) => g.id !== existingGroup?.id),
+    [catalog.modifierGroups, existingGroup?.id]
+  );
+
+  // Dependency awareness: which parent modifiers open this group, and which products use it
+  const parentTriggers = useMemo(() => {
+    if (!existingGroup) return [];
+    const groupsById = new Map(catalog.modifierGroups.map((g) => [g.id, g]));
+    return catalog.modifiers
+      .filter((m) => m.triggersGroupId === existingGroup.id)
+      .map((m) => ({
+        modifierName: m.name,
+        parentGroupName: groupsById.get(m.groupId)?.name ?? 'Grupo',
+      }));
+  }, [catalog.modifierGroups, catalog.modifiers, existingGroup]);
+
+  const linkedProductNames = useMemo(() => {
+    if (!existingGroup) return [];
+    const prodMap = new Map(catalog.products.map((p) => [p.product.id, p.product.name]));
+    return catalog.productModifierGroups
+      .filter((l) => l.modifierGroupId === existingGroup.id)
+      .map((l) => prodMap.get(l.productId))
+      .filter((n): n is string => Boolean(n));
+  }, [catalog.productModifierGroups, catalog.products, existingGroup]);
+
+  const resetOptionForm = () => {
+    setEditingModId(null);
+    setOptName('');
+    setOptPrice('');
+    setOptDefault(false);
+    setOptAllergy(false);
+    setOptIcon('auto');
+    setOptImageUrl('');
+    setOptTriggersGroupId(null);
+  };
+
+  const startEditExistingMod = (mod: Modifier) => {
+    setEditingModId(mod.id);
+    setOptName(mod.name);
+    setOptPrice(mod.priceDeltaCents > 0 ? (mod.priceDeltaCents / 100).toFixed(2) : '');
+    setOptDefault(mod.isDefault);
+    setOptAllergy(mod.isAllergy);
+    setOptIcon(mod.iconName ?? 'auto');
+    setOptImageUrl(mod.imageUrl ?? '');
+    setOptTriggersGroupId(mod.triggersGroupId);
+  };
+
+  const startEditDraftMod = (mod: DraftOption) => {
+    setEditingModId(mod.tempId);
+    setOptName(mod.name);
+    setOptPrice(mod.priceDeltaCents > 0 ? (mod.priceDeltaCents / 100).toFixed(2) : '');
+    setOptDefault(mod.isDefault);
+    setOptAllergy(mod.isAllergy);
+    setOptIcon(mod.iconName ?? 'auto');
+    setOptImageUrl(mod.imageUrl ?? '');
+    setOptTriggersGroupId(mod.triggersGroupId);
+  };
+
+  const handlePickOptionPhoto = async () => {
+    try {
+      const dataUri = await pickImageAsDataUri([1, 1], { quality: 0.72 });
+      if (dataUri) {
+        setOptImageUrl(dataUri);
+        onToast('Foto de opción lista');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
+    }
+  };
+
+  const handleSaveOption = () => {
+    const trimmed = optName.trim();
+    if (!trimmed) {
+      onToast('Escribe el nombre de la opción');
+      return;
+    }
+    const parsed = Number.parseFloat((optPrice || '0').replace(',', '.'));
+    const priceDeltaCents =
+      Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) : 0;
+
+    if (existingGroup) {
+      if (editingModId) {
+        onUpdateModifier(editingModId, {
+          name: trimmed,
+          priceDeltaCents,
+          isDefault: optDefault,
+          isAllergy: optAllergy,
+          iconName: optIcon,
+          imageUrl: optImageUrl.trim() || null,
+          triggersGroupId: optTriggersGroupId,
+        });
+        onToast('Opción actualizada');
+      } else {
+        onAddModifier(existingGroup.id, {
+          name: trimmed,
+          priceDeltaCents,
+          isDefault: optDefault,
+          isAllergy: optAllergy,
+          iconName: optIcon,
+          imageUrl: optImageUrl.trim() || null,
+          triggersGroupId: optTriggersGroupId,
+        });
+        onToast('Opción agregada');
+      }
+    } else if (editingModId) {
+      setDraftOptions((prev) =>
+        prev.map((d) =>
+          d.tempId === editingModId
+            ? {
+                ...d,
+                name: trimmed,
+                priceDeltaCents,
+                isDefault: optDefault,
+                isAllergy: optAllergy,
+                iconName: optIcon,
+                imageUrl: optImageUrl.trim() || null,
+                triggersGroupId: optTriggersGroupId,
+              }
+            : d
+        )
+      );
+    } else {
+      setDraftOptions((prev) => [
+        ...prev,
+        {
+          tempId: `draft-${Date.now()}-${prev.length}`,
+          name: trimmed,
+          priceDeltaCents,
+          isDefault: optDefault,
+          isAllergy: optAllergy,
+          iconName: optIcon,
+          imageUrl: optImageUrl.trim() || null,
+          triggersGroupId: optTriggersGroupId,
+        },
+      ]);
+    }
+    resetOptionForm();
+  };
+
+  const effectiveMaxSelect = selectionMode === 'SINGLE' ? 1 : maxSelect;
+  const effectiveMinSelect =
+    selectionMode === 'SINGLE'
+      ? Math.min(1, Math.max(0, minSelect))
+      : effectiveMaxSelect > 0
+        ? Math.min(minSelect, effectiveMaxSelect)
+        : Math.max(0, minSelect);
+
+  const handleSaveGroup = () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      onToast('Escribe el nombre del grupo');
+      return;
+    }
+
+    if (existingGroup) {
+      onUpdateGroup(existingGroup.id, {
+        name: trimmed,
+        minSelect: effectiveMinSelect,
+        maxSelect: effectiveMaxSelect,
+        isRequired: effectiveMinSelect > 0,
+      });
+      onToast('Grupo actualizado');
+      onClose();
+      return;
+    }
+
+    const createdId = onAddGroup({
+      name: trimmed,
+      minSelect: effectiveMinSelect,
+      maxSelect: effectiveMaxSelect,
+      isRequired: effectiveMinSelect > 0,
+    });
+    for (const draft of draftOptions) {
+      onAddModifier(createdId, {
+        name: draft.name,
+        priceDeltaCents: draft.priceDeltaCents,
+        isDefault: draft.isDefault,
+        isAllergy: draft.isAllergy,
+        iconName: draft.iconName,
+        imageUrl: draft.imageUrl,
+        triggersGroupId: draft.triggersGroupId,
+      });
+    }
+    onToast('Grupo de modificadores creado');
+    onClose();
+  };
+
+  const renderModeCard = (
+    mode: 'SINGLE' | 'MULTI',
+    title: string,
+    subtitle: string
+  ) => {
+    const active = selectionMode === mode;
+    return (
+      <Pressable
+        onPress={() => {
+          setSelectionMode(mode);
+          if (mode === 'SINGLE') {
+            setMinSelect((prev) => (prev > 0 ? 1 : 0));
+          } else if (maxSelect === 1) {
+            setMaxSelect(0);
+          }
+        }}
+        style={[
+          styles.modeCard,
+          {
+            borderColor: active ? colors.primary : colors.borderStrong,
+            backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+          },
+        ]}>
+        <Text
+          style={[
+            styles.modeCardTitle,
+            { color: active ? colors.primary : colors.ink },
+          ]}>
+          {title}
+        </Text>
+        <Text style={[styles.modeCardSub, { color: colors.inkSecondary }]}>
+          {subtitle}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  const displayedOptions = existingGroup ? existingMods : draftOptions;
+
+  const content = (
+    <View
+      style={[
+        styles.sheet,
+        isFullScreen
+          ? [styles.sheetFull, { backgroundColor: colors.canvas }]
+          : [
+              styles.sheetCard,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ],
+      ]}>
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        ]}>
+        <View style={styles.headerTitleRow}>
+          <SlidersHorizontal size={18} color={colors.primary} />
+          <Text style={[styles.headerTitle, { color: colors.ink }]}>
+            {existingGroup ? 'Editar grupo de modificadores' : 'Nuevo grupo de modificadores'}
+          </Text>
+        </View>
+        <Pressable
+          onPress={onClose}
+          hitSlop={8}
+          style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+          <X size={18} color={colors.ink} />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled">
+        {/* Group Rules Card */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.label, { color: colors.ink }]}>Nombre del grupo</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="Ej. Carne, Carnes mixtas, Extras, Endulzante..."
+            placeholderTextColor={colors.inkMuted}
+            style={[
+              styles.input,
+              {
+                borderColor: colors.borderStrong,
+                backgroundColor: colors.surfaceSubtle,
+                color: colors.ink,
+              },
+            ]}
+          />
+
+          <Text style={[styles.label, { color: colors.ink }]}>Tipo de selección</Text>
+          <View style={styles.modeRow}>
+            {renderModeCard('SINGLE', 'Única (Radio)', 'El cliente elige 1 opción')}
+            {renderModeCard('MULTI', 'Múltiple (Check)', 'Elige mínimo y máximo')}
+          </View>
+
+          {selectionMode === 'SINGLE' ? (
+            <View style={styles.stepperRow}>
+              <View style={styles.stepperInfo}>
+                <Text style={[styles.stepperTitle, { color: colors.ink }]}>
+                  ¿Es obligatorio elegir una opción?
+                </Text>
+                <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
+                  {effectiveMinSelect >= 1
+                    ? 'Obligatorio: debe elegir 1 opción'
+                    : 'Opcional: puede dejarlo sin marcar'}
+                </Text>
+              </View>
+              <View style={styles.inlinePills}>
+                <Pressable
+                  onPress={() => setMinSelect(0)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      borderColor:
+                        effectiveMinSelect === 0 ? colors.primary : colors.borderStrong,
+                      backgroundColor:
+                        effectiveMinSelect === 0 ? colors.primarySoft : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.miniChipText,
+                      {
+                        color:
+                          effectiveMinSelect === 0 ? colors.primary : colors.inkSecondary,
+                      },
+                    ]}>
+                    Opcional
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setMinSelect(1)}
+                  style={[
+                    styles.miniChip,
+                    {
+                      borderColor:
+                        effectiveMinSelect >= 1 ? colors.primary : colors.borderStrong,
+                      backgroundColor:
+                        effectiveMinSelect >= 1 ? colors.primarySoft : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.miniChipText,
+                      {
+                        color:
+                          effectiveMinSelect >= 1 ? colors.primary : colors.inkSecondary,
+                      },
+                    ]}>
+                    Obligatorio
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.limitsStack}>
+              {/* Min select stepper */}
+              <View style={styles.stepperRow}>
+                <View style={styles.stepperInfo}>
+                  <Text style={[styles.stepperTitle, { color: colors.ink }]}>
+                    Mínimo a elegir
+                  </Text>
+                  <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
+                    {effectiveMinSelect === 0
+                      ? '0 = Opcional (no obliga selección)'
+                      : `Obligatorio: al menos ${effectiveMinSelect}`}
+                  </Text>
+                </View>
+                <View style={styles.stepperControls}>
+                  <Pressable
+                    onPress={() => setMinSelect((v) => Math.max(0, v - 1))}
+                    style={[
+                      styles.stepBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Minus size={14} color={colors.ink} />
+                  </Pressable>
+                  <Text style={[styles.stepVal, { color: colors.ink }]}>
+                    {effectiveMinSelect}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      setMinSelect((v) => {
+                        const next = v + 1;
+                        if (maxSelect > 0 && next > maxSelect) {
+                          setMaxSelect(next);
+                        }
+                        return next;
+                      })
+                    }
+                    style={[
+                      styles.stepBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Plus size={14} color={colors.ink} />
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Max select stepper + unlimited */}
+              <View style={styles.stepperRow}>
+                <View style={styles.stepperInfo}>
+                  <Text style={[styles.stepperTitle, { color: colors.ink }]}>
+                    Máximo a elegir
+                  </Text>
+                  <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
+                    {maxSelect === 0
+                      ? 'Sin límite de opciones'
+                      : `Máximo ${maxSelect} ${maxSelect === 1 ? 'opción' : 'opciones'}`}
+                  </Text>
+                </View>
+                <View style={styles.stepperControls}>
+                  <Pressable
+                    onPress={() => setMaxSelect(0)}
+                    style={[
+                      styles.miniChip,
+                      {
+                        borderColor:
+                          maxSelect === 0 ? colors.primary : colors.borderStrong,
+                        backgroundColor:
+                          maxSelect === 0 ? colors.primarySoft : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        { color: maxSelect === 0 ? colors.primary : colors.inkSecondary },
+                      ]}>
+                      Sin límite
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() =>
+                      setMaxSelect((v) => {
+                        const base = v === 0 ? Math.max(2, effectiveMinSelect) : v - 1;
+                        return Math.max(Math.max(2, effectiveMinSelect), base);
+                      })
+                    }
+                    style={[
+                      styles.stepBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Minus size={14} color={colors.ink} />
+                  </Pressable>
+                  <Text style={[styles.stepVal, { color: colors.ink }]}>
+                    {maxSelect === 0 ? '∞' : maxSelect}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      setMaxSelect((v) =>
+                        v === 0 ? Math.max(2, effectiveMinSelect) : v + 1
+                      )
+                    }
+                    style={[
+                      styles.stepBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Plus size={14} color={colors.ink} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Dependency info box when editing */}
+          {existingGroup ? (
+            <View
+              style={[
+                styles.depBox,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+              ]}>
+              <View style={styles.depTitleRow}>
+                <GitBranch size={14} color={colors.primary} />
+                <Text style={[styles.depTitle, { color: colors.ink }]}>
+                  De qué depende / dónde se usa
+                </Text>
+              </View>
+              {parentTriggers.length > 0 ? (
+                <Text style={[styles.depLine, { color: colors.warning }]}>
+                  Se abre como subgrupo desde:{' '}
+                  {parentTriggers
+                    .map((t) => `${t.parentGroupName} → ${t.modifierName}`)
+                    .join(', ')}
+                </Text>
+              ) : null}
+              <Text style={[styles.depLine, { color: colors.inkSecondary }]}>
+                {linkedProductNames.length > 0
+                  ? `Asignado directo a ${linkedProductNames.length} producto(s): ${linkedProductNames
+                      .slice(0, 5)
+                      .join(', ')}${linkedProductNames.length > 5 ? '…' : ''}`
+                  : parentTriggers.length > 0
+                    ? 'Solo se muestra cuando el cliente selecciona la opción padre.'
+                    : 'Aún no está asignado a ningún producto ni opción padre.'}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Options list */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.sectionTitle, { color: colors.ink }]}>
+            Opciones del grupo ({displayedOptions.length})
+          </Text>
+
+          {displayedOptions.length === 0 ? (
+            <Text style={[styles.emptyHint, { color: colors.inkMuted }]}>
+              Agrega las opciones que el cajero podrá elegir debajo.
+            </Text>
+          ) : (
+            <View style={styles.optionsList}>
+              {displayedOptions.map((opt) => {
+                const isExisting = 'id' in opt;
+                const optKey = isExisting ? opt.id : opt.tempId;
+                const isEditingThis = editingModId === optKey;
+                const triggered = opt.triggersGroupId
+                  ? catalog.modifierGroups.find((g) => g.id === opt.triggersGroupId)
+                  : null;
+                return (
+                  <View
+                    key={optKey}
+                    style={[
+                      styles.optRow,
+                      {
+                        borderColor: isEditingThis ? colors.primary : colors.border,
+                        backgroundColor: isEditingThis
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    {opt.imageUrl ? (
+                      <Image
+                        source={resolveProductImageSource(opt.imageUrl)}
+                        style={styles.optThumb}
+                        contentFit="cover"
+                      />
+                    ) : null}
+                    <View style={styles.optInfo}>
+                      <View style={styles.optTitleRow}>
+                        <Text style={[styles.optName, { color: colors.ink }]}>
+                          {opt.name}
+                        </Text>
+                        {opt.isDefault ? (
+                          <Text
+                            style={[
+                              styles.badge,
+                              {
+                                backgroundColor: colors.primarySoft,
+                                color: colors.primary,
+                              },
+                            ]}>
+                            Default
+                          </Text>
+                        ) : null}
+                        {opt.isAllergy ? (
+                          <View
+                            style={[
+                              styles.allergyBadge,
+                              { backgroundColor: colors.dangerSoft },
+                            ]}>
+                            <AlertTriangle size={10} color={colors.danger} />
+                            <Text style={[styles.allergyText, { color: colors.danger }]}>
+                              ALERGIA
+                            </Text>
+                          </View>
+                        ) : null}
+                        {triggered ? (
+                          <Text
+                            style={[
+                              styles.badge,
+                              {
+                                backgroundColor: colors.warningSoft,
+                                color: colors.warning,
+                              },
+                            ]}>
+                            → {triggered.name}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text style={[styles.optMeta, { color: colors.inkSecondary }]}>
+                        {opt.priceDeltaCents > 0
+                          ? `+${formatCurrencyCents(opt.priceDeltaCents)}`
+                          : 'Sin costo extra'}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        isExisting
+                          ? startEditExistingMod(opt)
+                          : startEditDraftMod(opt)
+                      }
+                      style={[
+                        styles.iconActionBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                        },
+                      ]}>
+                      <Pencil size={14} color={colors.ink} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        if (isEditingThis) resetOptionForm();
+                        if (isExisting) {
+                          onDeleteModifier(opt.id);
+                          onToast('Opción eliminada');
+                        } else {
+                          setDraftOptions((prev) =>
+                            prev.filter((d) => d.tempId !== opt.tempId)
+                          );
+                        }
+                      }}
+                      style={[
+                        styles.iconActionBtn,
+                        {
+                          borderColor: colors.dangerSoft,
+                          backgroundColor: colors.dangerSoft,
+                        },
+                      ]}>
+                      <Trash2 size={14} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {/* Add / Edit Option Sub-Form */}
+          <View
+            style={[
+              styles.subForm,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: editingModId ? colors.primary : colors.border,
+              },
+            ]}>
+            <View style={styles.subFormHeader}>
+              <Text style={[styles.label, { color: colors.ink }]}>
+                {editingModId ? 'Editando opción' : 'Agregar opción'}
+              </Text>
+              {editingModId ? (
+                <Pressable onPress={resetOptionForm}>
+                  <Text style={[styles.clearEditText, { color: colors.primary }]}>
+                    Cancelar edición
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.inlineInputs}>
+              <TextInput
+                value={optName}
+                onChangeText={setOptName}
+                placeholder="Nombre (ej. Asada, Mixta, Queso extra)"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  styles.flexInput,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+              <TextInput
+                value={optPrice}
+                onChangeText={setOptPrice}
+                placeholder="+$0.00"
+                placeholderTextColor={colors.inkMuted}
+                keyboardType="decimal-pad"
+                style={[
+                  styles.input,
+                  styles.priceInput,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.chipsWrap}>
+              {MODIFIER_ICON_OPTIONS.map((ic) => {
+                const active = optIcon === ic.id;
+                return (
+                  <Pressable
+                    key={ic.id}
+                    onPress={() => setOptIcon(ic.id)}
+                    style={[
+                      styles.miniChip,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active ? colors.primarySoft : colors.surface,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        { color: active ? colors.primary : colors.inkSecondary },
+                      ]}>
+                      {ic.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.chipsWrap}>
+              <Pressable
+                onPress={() => setOptDefault((v) => !v)}
+                style={[
+                  styles.miniChip,
+                  {
+                    borderColor: optDefault ? colors.primary : colors.borderStrong,
+                    backgroundColor: optDefault ? colors.primarySoft : colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.miniChipText,
+                    { color: optDefault ? colors.primary : colors.ink },
+                  ]}>
+                  Por defecto
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setOptAllergy((v) => !v)}
+                style={[
+                  styles.miniChip,
+                  {
+                    borderColor: optAllergy ? colors.danger : colors.borderStrong,
+                    backgroundColor: optAllergy ? colors.dangerSoft : colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.miniChipText,
+                    { color: optAllergy ? colors.danger : colors.ink },
+                  ]}>
+                  Es alergia
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => void handlePickOptionPhoto()}
+                style={[
+                  styles.miniChip,
+                  styles.iconChip,
+                  {
+                    borderColor: optImageUrl ? colors.primary : colors.borderStrong,
+                    backgroundColor: colors.surface,
+                  },
+                ]}>
+                <ImagePlus size={13} color={colors.primary} />
+                <Text style={[styles.miniChipText, { color: colors.primary }]}>
+                  {optImageUrl ? 'Cambiar foto' : 'Foto opcional'}
+                </Text>
+              </Pressable>
+              {optImageUrl ? (
+                <Pressable
+                  onPress={() => setOptImageUrl('')}
+                  style={[
+                    styles.miniChip,
+                    { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                  ]}>
+                  <Text style={[styles.miniChipText, { color: colors.danger }]}>
+                    Quitar foto
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {otherGroups.length > 0 ? (
+              <View style={styles.triggerBlock}>
+                <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
+                  Al elegir esta opción, abrir subgrupo (condicional):
+                </Text>
+                <View style={styles.chipsWrap}>
+                  <Pressable
+                    onPress={() => setOptTriggersGroupId(null)}
+                    style={[
+                      styles.miniChip,
+                      {
+                        borderColor: !optTriggersGroupId
+                          ? colors.primary
+                          : colors.borderStrong,
+                        backgroundColor: !optTriggersGroupId
+                          ? colors.primarySoft
+                          : colors.surface,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        {
+                          color: !optTriggersGroupId
+                            ? colors.primary
+                            : colors.inkSecondary,
+                        },
+                      ]}>
+                      Ninguno
+                    </Text>
+                  </Pressable>
+                  {otherGroups.map((og) => {
+                    const active = optTriggersGroupId === og.id;
+                    return (
+                      <Pressable
+                        key={og.id}
+                        onPress={() => setOptTriggersGroupId(og.id)}
+                        style={[
+                          styles.miniChip,
+                          {
+                            borderColor: active ? colors.primary : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surface,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.miniChipText,
+                            { color: active ? colors.primary : colors.inkSecondary },
+                          ]}>
+                          {og.name} ({formatGroupRuleLabel(og)})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+
+            <Pressable
+              onPress={handleSaveOption}
+              style={[
+                styles.addOptBtn,
+                { backgroundColor: colors.primary },
+              ]}>
+              {editingModId ? (
+                <Check size={15} color="#FFFFFF" />
+              ) : (
+                <Plus size={15} color="#FFFFFF" />
+              )}
+              <Text style={styles.addOptBtnText}>
+                {editingModId ? 'Guardar opción' : 'Agregar opción'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          { backgroundColor: colors.surface, borderTopColor: colors.border },
+        ]}>
+        <Pressable
+          onPress={onClose}
+          style={[
+            styles.cancelBtn,
+            { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
+          ]}>
+          <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>Cancelar</Text>
+        </Pressable>
+        <Pressable
+          onPress={handleSaveGroup}
+          style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+          <Check size={16} color="#FFFFFF" />
+          <Text style={styles.saveText}>
+            {existingGroup ? 'Guardar cambios' : 'Crear grupo'}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  if (isFullScreen) {
+    return (
+      <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+        {content}
+      </SafeAreaView>
+    );
+  }
+
+  return <View style={styles.backdrop}>{content}</View>;
+}
+
+export function ModifierGroupEditorModal(props: ModifierGroupEditorModalProps) {
+  if (!props.visible) return null;
+  return (
+    <Modal
+      visible={props.visible}
+      animationType="slide"
+      transparent={false}
+      presentationStyle="pageSheet"
+      onRequestClose={props.onClose}>
+      <ModifierGroupEditorForm
+        key={props.groupId ?? 'new-mod-group'}
+        groupId={props.groupId}
+        catalog={props.catalog}
+        onClose={props.onClose}
+        onAddGroup={props.onAddGroup}
+        onUpdateGroup={props.onUpdateGroup}
+        onAddModifier={props.onAddModifier}
+        onUpdateModifier={props.onUpdateModifier}
+        onDeleteModifier={props.onDeleteModifier}
+        onToast={props.onToast}
+      />
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  fullRoot: { flex: 1 },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  sheet: { overflow: 'hidden' },
+  sheetFull: { flex: 1 },
+  sheetCard: {
+    width: '100%',
+    maxWidth: 640,
+    maxHeight: '90%',
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: {
+    padding: 16,
+    gap: 14,
+  },
+  card: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modeCard: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    padding: 11,
+    gap: 3,
+  },
+  modeCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  modeCardSub: {
+    fontSize: 11.5,
+  },
+  limitsStack: {
+    gap: 12,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  stepperInfo: {
+    flex: 1,
+    minWidth: 150,
+    gap: 2,
+  },
+  stepperTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  stepperSub: {
+    fontSize: 12,
+  },
+  inlinePills: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  stepperControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepVal: {
+    minWidth: 26,
+    textAlign: 'center',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  depBox: {
+    borderRadius: 11,
+    borderWidth: 1,
+    padding: 10,
+    gap: 4,
+  },
+  depTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  depTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  depLine: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  emptyHint: {
+    fontSize: 12.5,
+  },
+  optionsList: {
+    gap: 8,
+  },
+  optRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+    padding: 10,
+  },
+  optThumb: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+  },
+  optInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  optTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  optName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  optMeta: {
+    fontSize: 12,
+  },
+  badge: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  allergyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  allergyText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  iconActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subForm: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  subFormHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  clearEditText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  inlineInputs: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  flexInput: {
+    flex: 1,
+  },
+  priceInput: {
+    width: 96,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  miniChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  iconChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  miniChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  triggerBlock: {
+    gap: 6,
+  },
+  addOptBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  addOptBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  cancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  cancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  saveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  saveText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+});

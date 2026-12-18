@@ -503,11 +503,17 @@ interface PosStoreState {
   addModifierGroup: (input: {
     name: string;
     isRequired: boolean;
+    minSelect?: number;
     maxSelect: number;
   }) => string;
   updateModifierGroup: (
     groupId: string,
-    patch: { name?: string; isRequired?: boolean; maxSelect?: number }
+    patch: {
+      name?: string;
+      isRequired?: boolean;
+      minSelect?: number;
+      maxSelect?: number;
+    }
   ) => void;
   deleteModifierGroup: (groupId: string) => void;
   addModifier: (
@@ -4372,21 +4378,32 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate();
     },
 
-    addModifierGroup: ({ name, isRequired, maxSelect }) => {
+    addModifierGroup: ({ name, isRequired, minSelect, maxSelect }) => {
       const catalog = get().catalog;
       const trimmed = name.trim();
       if (!catalog || !trimmed) {
         throw new Error('Escribe el nombre del grupo de modificadores.');
       }
       const groupId = createUuid();
-      const safeMax = Math.max(1, Math.round(maxSelect) || 1);
+      // maxSelect === 0 means unlimited multi-select; 1 = single choice; >= 2 = capped multi-select
+      const safeMax = Math.max(0, Math.round(maxSelect));
+      let safeMin =
+        minSelect !== undefined
+          ? Math.max(0, Math.round(minSelect))
+          : isRequired
+            ? 1
+            : 0;
+      if (safeMax > 0) {
+        safeMin = Math.min(safeMin, safeMax);
+      }
+      const safeRequired = minSelect !== undefined ? safeMin > 0 : isRequired;
       const newGroup: ModifierGroup = {
         id: groupId,
         organizationId: catalog.organizationId,
         name: trimmed,
-        minSelect: isRequired ? 1 : 0,
+        minSelect: safeMin,
         maxSelect: safeMax,
-        isRequired,
+        isRequired: safeRequired,
         sortOrder: catalog.modifierGroups.length + 1,
       };
       set({
@@ -4407,17 +4424,32 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ...catalog,
           modifierGroups: catalog.modifierGroups.map((g) => {
             if (g.id !== groupId) return g;
-            const nextRequired =
-              patch.isRequired !== undefined ? patch.isRequired : g.isRequired;
             const nextMax =
               patch.maxSelect !== undefined
-                ? Math.max(1, Math.round(patch.maxSelect))
+                ? Math.max(0, Math.round(patch.maxSelect))
                 : g.maxSelect;
+            let nextMin =
+              patch.minSelect !== undefined
+                ? Math.max(0, Math.round(patch.minSelect))
+                : patch.isRequired !== undefined
+                  ? patch.isRequired
+                    ? Math.max(1, g.minSelect)
+                    : 0
+                  : g.minSelect;
+            if (nextMax > 0) {
+              nextMin = Math.min(nextMin, nextMax);
+            }
+            const nextRequired =
+              patch.minSelect !== undefined
+                ? nextMin > 0
+                : patch.isRequired !== undefined
+                  ? patch.isRequired
+                  : nextMin > 0;
             return {
               ...g,
               name: patch.name?.trim() || g.name,
               isRequired: nextRequired,
-              minSelect: nextRequired ? 1 : 0,
+              minSelect: nextMin,
               maxSelect: nextMax,
             };
           }),
