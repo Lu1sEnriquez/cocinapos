@@ -140,7 +140,17 @@ function summarizePieceModifiers(
     const ids = selections[gid] ?? [];
     for (const id of ids) {
       const m = modsById.get(id);
-      if (m) names.push(m.name);
+      if (!m) continue;
+      if (m.triggersGroupId) {
+        const nestedNames = (selections[m.triggersGroupId] ?? [])
+          .map((nid) => modsById.get(nid)?.name)
+          .filter((n): n is string => Boolean(n));
+        names.push(
+          nestedNames.length > 0 ? `${m.name} (${nestedNames.join(', ')})` : m.name
+        );
+      } else {
+        names.push(m.name);
+      }
     }
   }
   return names.join(', ');

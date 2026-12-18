@@ -164,6 +164,7 @@ export const TAQUERIA_IDS = {
   prodBoneless: '40000000-0000-4000-8000-000000000015',
   prodFrijoles: '40000000-0000-4000-8000-000000000016',
   prodExtraVerdura: '40000000-0000-4000-8000-000000000017',
+  prodComboBurro: '40000000-0000-4000-8000-000000000018',
   // Variants
   varCombo3Tacos: '41000000-0000-4000-8000-000000000001',
   varTaco: '41000000-0000-4000-8000-000000000002',
@@ -186,6 +187,7 @@ export const TAQUERIA_IDS = {
   varBoneless: '41000000-0000-4000-8000-000000000019',
   varFrijoles: '41000000-0000-4000-8000-000000000020',
   varExtraVerdura: '41000000-0000-4000-8000-000000000021',
+  varComboBurro: '41000000-0000-4000-8000-000000000022',
   // Modifier groups
   grpTortilla: '50000000-0000-4000-8000-000000000001',
   grpCarne: '50000000-0000-4000-8000-000000000002',
@@ -199,6 +201,8 @@ export const TAQUERIA_IDS = {
   // Combo slots
   slotTacos: '60000000-0000-4000-8000-000000000001',
   slotAgua: '60000000-0000-4000-8000-000000000002',
+  slotBurro: '60000000-0000-4000-8000-000000000003',
+  slotBebidaBurro: '60000000-0000-4000-8000-000000000004',
 } as const;
 
 export const LEGACY_SEED_PRODUCT_IDS: readonly string[] = [
@@ -333,6 +337,12 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
         imageUrl: 'asset://combo-3-tacos',
       },
       {
+        product: { id: TAQUERIA_IDS.prodComboBurro, organizationId: org, categoryId: TAQUERIA_IDS.catCombos, name: 'Combo Burro + Bebida', productType: 'COMBO', prepMinutes: 7, sellStandalone: true },
+        tileColor: '#F5ECE0',
+        tileForm: 'SQUARE',
+        imageUrl: 'asset://burro-tradicional',
+      },
+      {
         product: { id: TAQUERIA_IDS.prodFrijoles, organizationId: org, categoryId: TAQUERIA_IDS.catExtras, name: 'Frijoles', productType: 'SINGLE', prepMinutes: 2, sellStandalone: true },
         tileColor: '#ECEEF3',
         tileForm: 'SQUARE',
@@ -373,6 +383,7 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
       { id: TAQUERIA_IDS.varHamburguesaSencilla, productId: TAQUERIA_IDS.prodHamburguesa, sku: 'HAM-S', option1Value: 'Sencilla', option2Value: null, pricingType: 'FIXED', defaultPriceCents: 9500, costCents: 3600, isDefault: true },
       { id: TAQUERIA_IDS.varHamburguesaDoble, productId: TAQUERIA_IDS.prodHamburguesa, sku: 'HAM-D', option1Value: 'Doble carne', option2Value: null, pricingType: 'FIXED', defaultPriceCents: 13000, costCents: 5200, isDefault: false },
       { id: TAQUERIA_IDS.varCombo3Tacos, productId: TAQUERIA_IDS.prodCombo3Tacos, sku: 'CMB-3T', option1Value: null, option2Value: null, pricingType: 'FIXED', defaultPriceCents: 12000, costCents: 4400, isDefault: true },
+      { id: TAQUERIA_IDS.varComboBurro, productId: TAQUERIA_IDS.prodComboBurro, sku: 'CMB-BUR', option1Value: null, option2Value: null, pricingType: 'FIXED', defaultPriceCents: 10500, costCents: 3800, isDefault: true },
       { id: TAQUERIA_IDS.varFrijoles, productId: TAQUERIA_IDS.prodFrijoles, sku: 'EXT-FR', option1Value: null, option2Value: null, pricingType: 'FIXED', defaultPriceCents: 3000, costCents: 800, isDefault: true },
       { id: TAQUERIA_IDS.varExtraVerdura, productId: TAQUERIA_IDS.prodExtraVerdura, sku: 'EXT-VR', option1Value: null, option2Value: null, pricingType: 'FIXED', defaultPriceCents: 1500, costCents: 400, isDefault: true },
       { id: TAQUERIA_IDS.varAguaMed, productId: TAQUERIA_IDS.prodAgua, sku: 'AGU-M', option1Value: 'Mediana 500ml', option2Value: null, pricingType: 'FIXED', defaultPriceCents: 3000, costCents: 600, isDefault: true },
@@ -382,6 +393,7 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
     ],
     overrides: [
       { id: '42000000-0000-4000-8000-000000000001', variantId: TAQUERIA_IDS.varCombo3Tacos, storeId: store, diningOptionId: null, stationId: null, priceCents: null, isAvailable: true, remainingQty: null },
+      { id: '42000000-0000-4000-8000-000000000022', variantId: TAQUERIA_IDS.varComboBurro, storeId: store, diningOptionId: null, stationId: null, priceCents: null, isAvailable: true, remainingQty: null },
       { id: '42000000-0000-4000-8000-000000000002', variantId: TAQUERIA_IDS.varTaco, storeId: store, diningOptionId: null, stationId: TAQUERIA_IDS.stationPlancha, priceCents: null, isAvailable: true, remainingQty: null },
       { id: '42000000-0000-4000-8000-000000000003', variantId: TAQUERIA_IDS.varQuesadilla, storeId: store, diningOptionId: null, stationId: TAQUERIA_IDS.stationPlancha, priceCents: null, isAvailable: true, remainingQty: null },
       { id: '42000000-0000-4000-8000-000000000004', variantId: TAQUERIA_IDS.varGringa, storeId: store, diningOptionId: null, stationId: TAQUERIA_IDS.stationPlancha, priceCents: null, isAvailable: true, remainingQty: null },
@@ -473,12 +485,24 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
     ],
     comboSlots: [
       { id: TAQUERIA_IDS.slotTacos, comboProductId: TAQUERIA_IDS.prodCombo3Tacos, name: 'Tacos', requiredQty: 3, allowGroupIdentical: true, sortOrder: 1 },
-      { id: TAQUERIA_IDS.slotAgua, comboProductId: TAQUERIA_IDS.prodCombo3Tacos, name: 'Agua', requiredQty: 1, allowGroupIdentical: true, sortOrder: 2 },
+      { id: TAQUERIA_IDS.slotAgua, comboProductId: TAQUERIA_IDS.prodCombo3Tacos, name: 'Bebida', requiredQty: 1, allowGroupIdentical: true, sortOrder: 2 },
+      { id: TAQUERIA_IDS.slotBurro, comboProductId: TAQUERIA_IDS.prodComboBurro, name: 'Burro', requiredQty: 1, allowGroupIdentical: true, sortOrder: 1 },
+      { id: TAQUERIA_IDS.slotBebidaBurro, comboProductId: TAQUERIA_IDS.prodComboBurro, name: 'Bebida', requiredQty: 1, allowGroupIdentical: true, sortOrder: 2 },
     ],
     comboSlotOptions: [
+      // Combo 3 Tacos + Agua
       { id: '61000000-0000-4000-8000-000000000001', slotId: TAQUERIA_IDS.slotTacos, variantId: TAQUERIA_IDS.varTaco, priceDeltaCents: 0, isDefault: true, sortOrder: 1 },
       { id: '61000000-0000-4000-8000-000000000002', slotId: TAQUERIA_IDS.slotAgua, variantId: TAQUERIA_IDS.varAguaMed, priceDeltaCents: 0, isDefault: true, sortOrder: 1 },
       { id: '61000000-0000-4000-8000-000000000003', slotId: TAQUERIA_IDS.slotAgua, variantId: TAQUERIA_IDS.varAguaLitro, priceDeltaCents: 1500, isDefault: false, sortOrder: 2 },
+      { id: '61000000-0000-4000-8000-000000000004', slotId: TAQUERIA_IDS.slotAgua, variantId: TAQUERIA_IDS.varRefrescoLata, priceDeltaCents: 0, isDefault: false, sortOrder: 3 },
+      { id: '61000000-0000-4000-8000-000000000005', slotId: TAQUERIA_IDS.slotAgua, variantId: TAQUERIA_IDS.varRefresco, priceDeltaCents: 500, isDefault: false, sortOrder: 4 },
+      // Combo Burro + Bebida
+      { id: '61000000-0000-4000-8000-000000000006', slotId: TAQUERIA_IDS.slotBurro, variantId: TAQUERIA_IDS.varBurroTrad, priceDeltaCents: 0, isDefault: true, sortOrder: 1 },
+      { id: '61000000-0000-4000-8000-000000000007', slotId: TAQUERIA_IDS.slotBurro, variantId: TAQUERIA_IDS.varBurroEsp, priceDeltaCents: 3000, isDefault: false, sortOrder: 2 },
+      { id: '61000000-0000-4000-8000-000000000008', slotId: TAQUERIA_IDS.slotBebidaBurro, variantId: TAQUERIA_IDS.varAguaMed, priceDeltaCents: 0, isDefault: true, sortOrder: 1 },
+      { id: '61000000-0000-4000-8000-000000000009', slotId: TAQUERIA_IDS.slotBebidaBurro, variantId: TAQUERIA_IDS.varAguaLitro, priceDeltaCents: 1500, isDefault: false, sortOrder: 2 },
+      { id: '61000000-0000-4000-8000-000000000010', slotId: TAQUERIA_IDS.slotBebidaBurro, variantId: TAQUERIA_IDS.varRefrescoLata, priceDeltaCents: 0, isDefault: false, sortOrder: 3 },
+      { id: '61000000-0000-4000-8000-000000000011', slotId: TAQUERIA_IDS.slotBebidaBurro, variantId: TAQUERIA_IDS.varRefresco, priceDeltaCents: 500, isDefault: false, sortOrder: 4 },
     ],
     defaultPages: [
       {
@@ -529,6 +553,7 @@ export function buildTaqueriaSeedData(): TaqueriaCatalogSnapshot {
         rows: 4,
         slots: {
           0: TAQUERIA_IDS.prodCombo3Tacos,
+          1: TAQUERIA_IDS.prodComboBurro,
         },
       },
     ],
