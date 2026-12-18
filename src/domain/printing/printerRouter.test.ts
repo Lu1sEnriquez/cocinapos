@@ -228,6 +228,56 @@ describe('printerRouter and ESC/POS binary encoding', () => {
     expect(singleItemJobs[1]?.lines.join('\n')).toContain('1x Taco al Pastor');
   });
 
+  it('emits one separate print job per active group when a printer handles 2 groups', () => {
+    const mixedOrder: PersistedOrderRecord = {
+      ...BASE_ORDER,
+      items: [
+        makeOrderItem('i1', 'st-plancha', 'Taco de Asada', 'b1'),
+        makeOrderItem('i2', 'st-barra', 'Agua de Horchata', 'b1'),
+      ],
+    };
+
+    const jobs = buildKitchenPrintJobs({
+      printers: [
+        {
+          id: 'pr-shared',
+          name: 'Tiquetera Única',
+          connectionType: 'TCP_LAN',
+          address: '192.168.1.210',
+          port: 9100,
+          paperWidthMm: 80,
+          printsReceipts: false,
+          printsKitchen: true,
+          opensCashDrawer: false,
+          stationIds: ['st-plancha', 'st-barra'],
+          isEnabled: true,
+        },
+      ],
+      order: mixedOrder,
+      stations: [
+        { id: 'st-plancha', name: 'Plancha' },
+        { id: 'st-barra', name: 'Barra' },
+      ],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b1',
+    });
+
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]?.lines.join('\n')).toContain('COMANDA PLANCHA');
+    expect(jobs[0]?.lines.join('\n')).toContain('Taco de Asada');
+    expect(jobs[0]?.lines.join('\n')).not.toContain('Agua de Horchata');
+    expect(jobs[1]?.lines.join('\n')).toContain('COMANDA BARRA');
+    expect(jobs[1]?.lines.join('\n')).toContain('Agua de Horchata');
+    expect(jobs[1]?.lines.join('\n')).not.toContain('Taco de Asada');
+  });
+
   it('validates printer input and builds test ticket lines', () => {
     expect(() =>
       validatePrinterInput({ name: '  ', address: '192.168.1.200', port: 9100 })

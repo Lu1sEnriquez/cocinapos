@@ -21,6 +21,8 @@ export interface ShiftPaymentEntry {
   tenderedCents: number;
   changeCents: number;
   tipCents: number;
+  /** Snapshot of internal payment method fee (bps) at checkout so edits/deletes never alter past reports. */
+  commissionBpsSnapshot?: number;
   createdAt: string;
 }
 

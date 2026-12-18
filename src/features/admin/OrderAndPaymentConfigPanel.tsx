@@ -23,6 +23,7 @@ import {
   formatBpsPercent,
   parsePercentToBps,
 } from '@/domain/pricing/channelFees';
+import { showAppAlert } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface OrderAndPaymentConfigPanelProps {
@@ -205,13 +206,51 @@ export function OrderAndPaymentConfigPanel({
   };
 
   const handleSafeDeleteChannel = (id: string) => {
-    try {
-      onDeleteDiningOption(id);
-      if (editingChannelId === id) setEditingChannelId(null);
-      onToast('Tipo de pedido eliminado');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo eliminar.');
-    }
+    const target = diningOptions.find((d) => d.id === id);
+    const label = target?.name ?? 'este tipo de pedido';
+    showAppAlert({
+      title: 'Eliminar tipo de pedido',
+      message: `¿Seguro que deseas eliminar "${label}"? Si ya tiene órdenes registradas, te sugeriremos desactivarlo para no perder historial.`,
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => {
+            try {
+              onDeleteDiningOption(id);
+              if (editingChannelId === id) setEditingChannelId(null);
+              onToast('Tipo de pedido eliminado');
+            } catch (err) {
+              const message =
+                err instanceof Error ? err.message : 'No se pudo eliminar.';
+              if (target && target.isActive !== false && /desact/i.test(message)) {
+                showAppAlert({
+                  title: 'No se puede eliminar',
+                  message,
+                  buttons: [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                      text: 'Desactivar',
+                      onPress: () => {
+                        handleSafeUpdateChannel(
+                          id,
+                          { isActive: false },
+                          `"${label}" desactivado`
+                        );
+                        if (editingChannelId === id) setEditingChannelId(null);
+                      },
+                    },
+                  ],
+                });
+              } else {
+                onToast(message);
+              }
+            }
+          },
+        },
+      ],
+    });
   };
 
   const handleSafeUpdatePayment = (
@@ -228,13 +267,51 @@ export function OrderAndPaymentConfigPanel({
   };
 
   const handleSafeDeletePayment = (id: string) => {
-    try {
-      onDeletePaymentMethod(id);
-      if (editingPaymentId === id) setEditingPaymentId(null);
-      onToast('Método de pago eliminado');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'No se pudo eliminar.');
-    }
+    const target = paymentMethods.find((p) => p.id === id);
+    const label = target?.name ?? 'este método de pago';
+    showAppAlert({
+      title: 'Eliminar método de pago',
+      message: `¿Seguro que deseas eliminar "${label}"? Si ya tiene cobros registrados, se conservará el historial y podrás desactivarlo.`,
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: () => {
+            try {
+              onDeletePaymentMethod(id);
+              if (editingPaymentId === id) setEditingPaymentId(null);
+              onToast('Método de pago eliminado');
+            } catch (err) {
+              const message =
+                err instanceof Error ? err.message : 'No se pudo eliminar.';
+              if (target && target.isActive !== false && /desact/i.test(message)) {
+                showAppAlert({
+                  title: 'No se puede eliminar',
+                  message,
+                  buttons: [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                      text: 'Desactivar',
+                      onPress: () => {
+                        handleSafeUpdatePayment(
+                          id,
+                          { isActive: false },
+                          `"${label}" desactivado`
+                        );
+                        if (editingPaymentId === id) setEditingPaymentId(null);
+                      },
+                    },
+                  ],
+                });
+              } else {
+                onToast(message);
+              }
+            }
+          },
+        },
+      ],
+    });
   };
 
   return (
@@ -760,7 +837,7 @@ export function OrderAndPaymentConfigPanel({
             </View>
             <View style={styles.fieldCol}>
               <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-                % comisión interna de terminal (para reportes)
+                Costo interno banco/app (solo reportes, opcional)
               </Text>
               <View
                 style={[
@@ -856,12 +933,7 @@ export function OrderAndPaymentConfigPanel({
                         </Text>
                         {(pm.commissionBps ?? 0) > 0 ? (
                           <Text style={[styles.itemMetaWarn, { color: colors.warning }]}>
-                            · Com. {formatBpsPercent(pm.commissionBps)}
-                          </Text>
-                        ) : null}
-                        {pm.passFeeToCustomer && (pm.surchargeBps ?? 0) > 0 ? (
-                          <Text style={[styles.itemMetaAccent, { color: colors.primary }]}>
-                            · Cargo cliente +{formatBpsPercent(pm.surchargeBps)}
+                            · Costo interno {formatBpsPercent(pm.commissionBps)}
                           </Text>
                         ) : null}
                       </View>
@@ -946,7 +1018,8 @@ export function OrderAndPaymentConfigPanel({
 
                     <View style={styles.fieldCol}>
                       <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-                        % comisión interna de terminal (se descuenta solo en Reportes)
+                        Costo interno banco/app (no se cobra al cliente; para cargos al
+                        cliente usa Impuestos y cargos)
                       </Text>
                       <View
                         style={[

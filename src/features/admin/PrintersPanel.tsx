@@ -68,6 +68,7 @@ interface PrintersPanelProps {
   onTestPrinterDraft?: (
     draft: Omit<PrinterConfig, 'id'>
   ) => Promise<{ ok: boolean; error?: string }>;
+  onOpenPrinterGroups?: () => void;
   onOpenKdsScreens?: () => void;
   onToast: (message: string) => void;
 }
@@ -215,6 +216,7 @@ export function PrintersPanel({
   onListBluetoothPrinters,
   onTestPrinter,
   onTestPrinterDraft,
+  onOpenPrinterGroups,
   onOpenKdsScreens,
   onToast,
 }: PrintersPanelProps) {
@@ -1309,11 +1311,11 @@ export function PrintersPanel({
                       Grupos de impresora
                     </Text>
                   </View>
-                  {onOpenKdsScreens ? (
+                  {onOpenPrinterGroups || onOpenKdsScreens ? (
                     <Pressable
                       onPress={() => {
                         setFormOpen(false);
-                        onOpenKdsScreens();
+                        (onOpenPrinterGroups ?? onOpenKdsScreens)?.();
                       }}>
                       <Text style={[styles.manageLink, { color: colors.primary }]}>
                         Crear / editar
@@ -1323,8 +1325,10 @@ export function PrintersPanel({
                 </View>
                 <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
                   {selectedStationIds.length === 0
-                    ? 'Todos apagados = imprime comandas de todos los grupos.'
-                    : 'Solo imprimirá los artículos de los grupos activados.'}
+                    ? 'Todos apagados = imprime 1 comanda general con todos los artículos.'
+                    : selectedStationIds.length === 1
+                      ? 'Solo imprimirá los artículos de este grupo.'
+                      : 'Imprimirá 1 ticket separado por cada grupo activado que tenga artículos.'}
                 </Text>
 
                 {stations.length === 0 ? (

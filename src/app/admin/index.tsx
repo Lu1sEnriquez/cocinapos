@@ -9,6 +9,7 @@ import {
   CreditCard,
   History,
   ImagePlus,
+  Layers,
   LayoutGrid,
   List,
   Lock,
@@ -95,6 +96,7 @@ type StoreConfigTab =
   | 'TAX_CHARGES'
   | 'TABLES'
   | 'PRINTERS'
+  | 'PRINTER_GROUPS'
   | 'KDS_SCREENS'
   | 'LAN'
   | 'APPEARANCE'
@@ -108,6 +110,7 @@ const VALID_TABS: readonly StoreConfigTab[] = [
   'TAX_CHARGES',
   'TABLES',
   'PRINTERS',
+  'PRINTER_GROUPS',
   'KDS_SCREENS',
   'LAN',
   'APPEARANCE',
@@ -633,9 +636,17 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           badgeTone: 'neutral',
         },
         {
+          id: 'PRINTER_GROUPS',
+          title: 'Grupos de impresora',
+          subtitle: 'Estaciones (Plancha, Barra...) y sus categorías o artículos',
+          icon: Layers,
+          badge: `${catalog.stations.length}`,
+          badgeTone: 'neutral',
+        },
+        {
           id: 'KDS_SCREENS',
           title: 'Pantallas de cocina (KDS)',
-          subtitle: 'Grupos de impresora/estaciones, pantallas KDS, modo 1 toque y tiempos',
+          subtitle: 'Asignación por grupo, modo 1 toque y tiempos T1/T2/T3',
           icon: Monitor,
           badge: `${kdsConfiguredCount} KDS`,
           badgeTone: 'neutral',
@@ -2298,20 +2309,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               </View>
             </View>
 
-            <StationsManagerPanel
-              storeId={catalog.storeId}
-              stations={catalog.stations}
-              categories={catalog.categories}
-              products={catalog.products}
-              variants={catalog.variants}
-              overrides={catalog.overrides}
-              onAddStation={addStation}
-              onUpdateStation={updateStation}
-              onDeleteStation={deleteStation}
-              onAssignProducts={assignProductsToStation}
-              onToast={setToast}
-            />
-
             <KdsScreensPanel
               stations={catalog.stations}
               connectedDevices={connectedDevices}
@@ -2334,6 +2331,22 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           </View>
         ) : null}
 
+        {activeTab === 'PRINTER_GROUPS' ? (
+          <StationsManagerPanel
+            storeId={catalog.storeId}
+            stations={catalog.stations}
+            categories={catalog.categories}
+            products={catalog.products}
+            variants={catalog.variants}
+            overrides={catalog.overrides}
+            onAddStation={addStation}
+            onUpdateStation={updateStation}
+            onDeleteStation={deleteStation}
+            onAssignProducts={assignProductsToStation}
+            onToast={setToast}
+          />
+        ) : null}
+
         {activeTab === 'PRINTERS' ? (
           <PrintersPanel
             printers={printers}
@@ -2354,6 +2367,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             onListBluetoothPrinters={listBluetoothPrinters}
             onTestPrinter={testPrinter}
             onTestPrinterDraft={testPrinterDraft}
+            onOpenPrinterGroups={() => setSelectedSection('PRINTER_GROUPS')}
             onOpenKdsScreens={() => setSelectedSection('KDS_SCREENS')}
             onToast={setToast}
           />

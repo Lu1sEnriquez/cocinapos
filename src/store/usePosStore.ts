@@ -3752,6 +3752,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                 tenderedCents: cashResult.tenderedCents,
                 changeCents: cashResult.changeCents,
                 tipCents: additionalTipCents,
+                commissionBpsSnapshot: methodMeta?.commissionBps ?? 0,
                 createdAt: nowIso,
               };
               return { ...s, payments: [entry, ...s.payments] };
@@ -4669,11 +4670,17 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     deleteDiningOption: (diningOptionId) => {
-      const catalog = get().catalog;
+      const { catalog, orders, taxChargeRules } = get();
       if (!catalog) return;
       const remaining = catalog.diningOptions.filter((d) => d.id !== diningOptionId);
       if (remaining.filter((d) => d.isActive !== false).length === 0) {
         throw new Error('Debe quedar al menos un tipo de pedido activo.');
+      }
+      const usedInOrders = orders.some((o) => o.diningOptionId === diningOptionId);
+      if (usedInOrders) {
+        throw new Error(
+          'Este tipo de pedido ya tiene órdenes registradas. Desactívalo en lugar de eliminarlo para conservar el historial.'
+        );
       }
       const nextDefault =
         remaining.find((d) => d.isActive !== false && d.isDefault)?.id ??
@@ -4684,6 +4691,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set({
         catalog: { ...catalog, diningOptions: remaining },
         draftDiningOptionId: activeDraft === diningOptionId ? nextDefault : activeDraft,
+        taxChargeRules: taxChargeRules.map((rule) => ({
+          ...rule,
+          diningOptionIds: rule.diningOptionIds.filter((id) => id !== diningOptionId),
+        })),
       });
       broadcastSharedCatalogUpdate();
     },
@@ -4765,14 +4776,33 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     deletePaymentMethod: (paymentMethodId) => {
-      const catalog = get().catalog;
+      const { catalog, shifts, paymentInfoByOrderId, taxChargeRules } = get();
       if (!catalog) return;
+      const target = catalog.paymentMethods.find((m) => m.id === paymentMethodId);
       const remaining = catalog.paymentMethods.filter((m) => m.id !== paymentMethodId);
       if (remaining.filter((m) => m.isActive !== false).length === 0) {
         throw new Error('Debe quedar al menos un método de pago activo.');
       }
+      const usedInShifts = shifts.some((s) =>
+        s.payments.some((p) => p.paymentMethodId === paymentMethodId)
+      );
+      const targetNameLower = target?.name.trim().toLowerCase();
+      const usedInReceipts = targetNameLower
+        ? Object.values(paymentInfoByOrderId).some(
+            (info) => info.methodName?.trim().toLowerCase() === targetNameLower
+          )
+        : false;
+      if (usedInShifts || usedInReceipts) {
+        throw new Error(
+          'Este método ya tiene cobros registrados. Desactívalo en lugar de eliminarlo para conservar tus reportes.'
+        );
+      }
       set({
         catalog: { ...catalog, paymentMethods: remaining },
+        taxChargeRules: taxChargeRules.map((rule) => ({
+          ...rule,
+          paymentMethodIds: rule.paymentMethodIds.filter((id) => id !== paymentMethodId),
+        })),
       });
       broadcastSharedCatalogUpdate();
     },

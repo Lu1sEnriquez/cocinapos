@@ -384,7 +384,8 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
       methodOrders[bucket].add(entry.orderId);
       coveredOrderIds.add(entry.orderId);
       const pmMeta = paymentMethodById.get(entry.paymentMethodId);
-      estimatedPaymentFeesCents += calculateCommissionCents(amt, pmMeta?.commissionBps);
+      const effectiveBps = entry.commissionBpsSnapshot ?? pmMeta?.commissionBps;
+      estimatedPaymentFeesCents += calculateCommissionCents(amt, effectiveBps);
     }
   }
 

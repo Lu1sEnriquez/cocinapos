@@ -55,34 +55,37 @@ export function buildKitchenPrintJobs(params: {
       continue;
     }
 
-    const stationLabel =
-      printer.stationIds.length > 0
-        ? printer.stationIds
-            .map((id) => stationNameById.get(id))
-            .filter(Boolean)
-            .join(' / ') || printer.name
-        : null;
+    const uniqueStationIds = Array.from(new Set(printer.stationIds.filter(Boolean)));
+    const groupSlices: { stationIds: string[]; stationName: string | null }[] =
+      uniqueStationIds.length > 0
+        ? uniqueStationIds.map((id) => ({
+            stationIds: [id],
+            stationName: stationNameById.get(id) ?? printer.name,
+          }))
+        : [{ stationIds: [], stationName: null }];
 
-    const tickets = buildStationKitchenTickets({
-      order,
-      store,
-      paperWidth: printer.paperWidthMm,
-      diningOptionName,
-      stationIds: printer.stationIds,
-      stationName: stationLabel,
-      batchId,
-      singleItemPerTicket: printer.printSingleItemPerTicket === true,
-      groupIdenticalItems: printer.groupIdenticalKitchenItems === true,
-    });
-
-    for (const lines of tickets) {
-      if (lines.length === 0) continue;
-      const payload = buildEscPosPayload(lines, {
-        autoCut: printer.autoCut,
-        feedLines: printer.feedLines,
+    for (const slice of groupSlices) {
+      const tickets = buildStationKitchenTickets({
+        order,
+        store,
+        paperWidth: printer.paperWidthMm,
+        diningOptionName,
+        stationIds: slice.stationIds,
+        stationName: slice.stationName,
+        batchId,
+        singleItemPerTicket: printer.printSingleItemPerTicket === true,
+        groupIdenticalItems: printer.groupIdenticalKitchenItems === true,
       });
-      const payloadBase64 = encodeEscPosPayloadBase64(payload);
-      jobs.push({ printer, lines, payloadBase64 });
+
+      for (const lines of tickets) {
+        if (lines.length === 0) continue;
+        const payload = buildEscPosPayload(lines, {
+          autoCut: printer.autoCut,
+          feedLines: printer.feedLines,
+        });
+        const payloadBase64 = encodeEscPosPayloadBase64(payload);
+        jobs.push({ printer, lines, payloadBase64 });
+      }
     }
   }
 
