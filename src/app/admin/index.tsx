@@ -152,6 +152,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     lanConfig,
     lanConnectionState,
     lanLastError,
+    lanPendingCount,
     lastSyncedAt,
     nativeHostSupported,
     nativeHostRunning,
@@ -2218,6 +2219,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             storeName={storeProfile.organizationName}
             connectionState={lanConnectionState}
             lastError={lanLastError}
+            pendingSyncCount={lanPendingCount}
             lastSyncedAt={lastSyncedAt}
             nativeHostSupported={nativeHostSupported}
             nativeHostRunning={nativeHostRunning}

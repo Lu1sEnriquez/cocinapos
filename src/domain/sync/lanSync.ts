@@ -75,6 +75,8 @@ export interface LanSyncEnvelope {
   protocol: 'COCINA_LAN_V1';
   type:
     | 'HELLO'
+    | 'PING'
+    | 'PONG'
     | 'SNAPSHOT'
     | 'UPSERT_ORDER'
     | 'UPSERT_CATALOG'
@@ -203,4 +205,105 @@ export function shouldAcceptCatalogOverlay(
   if (!incoming) return false;
   if (!localUpdatedAt) return true;
   return incoming.updatedAt > localUpdatedAt;
+}
+
+export const LAN_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
+
+/**
+ * Computes exponential backoff delay (1s -> 2s -> 4s -> 8s -> 15s cap) for LAN reconnect attempts.
+ */
+export function computeLanReconnectDelayMs(attempt: number): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  const idx = Math.min(safeAttempt, LAN_RECONNECT_DELAYS_MS.length - 1);
+  return LAN_RECONNECT_DELAYS_MS[idx];
+}
+
+export interface LanOfflineOutbox {
+  ordersById: Record<string, PersistedOrderRecord>;
+  catalogOverlay: SharedCatalogOverlay | null;
+}
+
+export function createEmptyLanOutbox(): LanOfflineOutbox {
+  return { ordersById: {}, catalogOverlay: null };
+}
+
+export function countOutboxEntries(outbox: LanOfflineOutbox): number {
+  return (
+    Object.keys(outbox.ordersById).length + (outbox.catalogOverlay ? 1 : 0)
+  );
+}
+
+/**
+ * Enqueues an order update into the offline outbox, coalescing multiple offline edits
+ * to the same order via `mergeOrderRecord` so no intermediate stale state overwrites newer edits.
+ */
+export function enqueueOfflineOrder(
+  outbox: LanOfflineOutbox,
+  order: PersistedOrderRecord
+): LanOfflineOutbox {
+  const merged = mergeOrderRecord(outbox.ordersById[order.id], order);
+  return {
+    ...outbox,
+    ordersById: {
+      ...outbox.ordersById,
+      [order.id]: merged,
+    },
+  };
+}
+
+/**
+ * Enqueues a catalog overlay update, keeping only the newest timestamped snapshot.
+ */
+export function enqueueOfflineCatalog(
+  outbox: LanOfflineOutbox,
+  overlay: SharedCatalogOverlay
+): LanOfflineOutbox {
+  const existingAt = outbox.catalogOverlay?.updatedAt ?? null;
+  if (!shouldAcceptCatalogOverlay(existingAt, overlay)) {
+    return outbox;
+  }
+  return {
+    ...outbox,
+    catalogOverlay: overlay,
+  };
+}
+
+/**
+ * Removes delivered order/catalog entries from the outbox only if no newer mutation
+ * arrived while delivery was in flight.
+ */
+export function removeDeliveredFromOutbox(
+  outbox: LanOfflineOutbox,
+  delivered: {
+    orderId?: string;
+    orderUpdatedAt?: string;
+    catalogUpdatedAt?: string;
+  }
+): LanOfflineOutbox {
+  let nextOrders = outbox.ordersById;
+  if (delivered.orderId && outbox.ordersById[delivered.orderId]) {
+    const queued = outbox.ordersById[delivered.orderId];
+    if (!delivered.orderUpdatedAt || queued.updatedAt <= delivered.orderUpdatedAt) {
+      const copy = { ...outbox.ordersById };
+      delete copy[delivered.orderId];
+      nextOrders = copy;
+    }
+  }
+
+  let nextCatalog = outbox.catalogOverlay;
+  if (
+    delivered.catalogUpdatedAt &&
+    nextCatalog &&
+    nextCatalog.updatedAt <= delivered.catalogUpdatedAt
+  ) {
+    nextCatalog = null;
+  }
+
+  if (nextOrders === outbox.ordersById && nextCatalog === outbox.catalogOverlay) {
+    return outbox;
+  }
+  return {
+    ordersById: nextOrders,
+    catalogOverlay: nextCatalog,
+  };
 }

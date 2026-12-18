@@ -28,6 +28,7 @@ interface LanSyncPanelProps {
   storeName: string;
   connectionState: LanSyncConnectionState;
   lastError: string | null;
+  pendingSyncCount?: number;
   lastSyncedAt: string | null;
   nativeHostSupported: boolean;
   nativeHostRunning: boolean;
@@ -58,6 +59,7 @@ export function LanSyncPanel({
   storeName,
   connectionState,
   lastError,
+  pendingSyncCount = 0,
   lastSyncedAt,
   nativeHostSupported,
   nativeHostRunning,
@@ -242,6 +244,14 @@ export function LanSyncPanel({
             <Text style={[styles.statusTitle, { color: statusMeta.fg }]}>
               {statusMeta.label}
             </Text>
+            {pendingSyncCount > 0 ? (
+              <Text style={[styles.statusSub, { color: statusMeta.fg, fontWeight: '700' }]}>
+                {pendingSyncCount}{' '}
+                {pendingSyncCount === 1
+                  ? 'cambio en cola esperando red'
+                  : 'cambios en cola esperando red'}
+              </Text>
+            ) : null}
             {lastSyncedAt ? (
               <Text style={[styles.statusSub, { color: colors.inkSecondary }]}>
                 Última actividad:{' '}

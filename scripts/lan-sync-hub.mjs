@@ -470,8 +470,22 @@ server.on('upgrade', (req, socket) => {
         try {
           const envelope = JSON.parse(payload.toString('utf8'));
           if (!envelope || envelope.protocol !== 'COCINA_LAN_V1') continue;
+          if (envelope.type === 'PING') {
+            sendWsJson(socket, {
+              protocol: 'COCINA_LAN_V1',
+              type: 'PONG',
+              senderId: 'hub',
+              deviceName: 'LAN Hub',
+              sentAt: new Date().toISOString(),
+            });
+            continue;
+          }
           if (envelope.type === 'REQUEST_SNAPSHOT') {
             sendWsJson(socket, buildSnapshotEnvelope());
+            continue;
+          }
+          if (envelope.type === 'HELLO') {
+            broadcastEnvelope(envelope, socket);
             continue;
           }
           if (

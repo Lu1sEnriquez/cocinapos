@@ -777,7 +777,15 @@ private class EmbeddedLanHostServer(
               val envelope = JSONObject(text)
               if (envelope.optString("protocol") == "COCINA_LAN_V1") {
                 val type = envelope.optString("type")
-                if (type == "REQUEST_SNAPSHOT") {
+                if (type == "PING") {
+                  val pong = JSONObject()
+                  pong.put("protocol", "COCINA_LAN_V1")
+                  pong.put("type", "PONG")
+                  pong.put("senderId", "mobile-host")
+                  pong.put("deviceName", "Anfitrión Móvil")
+                  pong.put("sentAt", nowIsoUtc())
+                  client.sendText(pong.toString())
+                } else if (type == "REQUEST_SNAPSHOT") {
                   client.sendText(buildSnapshotJson())
                 } else {
                   applyEnvelope(envelope)

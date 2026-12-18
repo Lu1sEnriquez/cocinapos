@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
+  computeLanReconnectDelayMs,
+  countOutboxEntries,
+  createEmptyLanOutbox,
+  enqueueOfflineCatalog,
+  enqueueOfflineOrder,
   hubWsUrlToHttpUrl,
   mergeOrderLists,
   mergeOrderRecord,
   normalizeHubWsUrl,
+  removeDeliveredFromOutbox,
   sanitizeDeviceCode,
   shouldAcceptCatalogOverlay,
   type SharedCatalogOverlay,
@@ -110,5 +116,62 @@ describe('lanSync domain helpers', () => {
     expect(shouldAcceptCatalogOverlay('2026-12-14T10:04:00.000Z', overlay)).toBe(true);
     expect(shouldAcceptCatalogOverlay('2026-12-14T10:05:00.000Z', overlay)).toBe(false);
     expect(shouldAcceptCatalogOverlay('2026-12-14T10:06:00.000Z', overlay)).toBe(false);
+  });
+
+  it('computes capped exponential backoff delays from 1s to 15s', () => {
+    expect(computeLanReconnectDelayMs(-1)).toBe(1000);
+    expect(computeLanReconnectDelayMs(0)).toBe(1000);
+    expect(computeLanReconnectDelayMs(1)).toBe(2000);
+    expect(computeLanReconnectDelayMs(2)).toBe(4000);
+    expect(computeLanReconnectDelayMs(3)).toBe(8000);
+    expect(computeLanReconnectDelayMs(4)).toBe(15000);
+    expect(computeLanReconnectDelayMs(12)).toBe(15000);
+  });
+
+  it('coalesces offline outbox orders/catalog and preserves newer in-flight edits on ack', () => {
+    let outbox = createEmptyLanOutbox();
+    expect(countOutboxEntries(outbox)).toBe(0);
+
+    const v1 = makeOrder({
+      id: 'o1',
+      displayNumber: 'M1-001',
+      totalCents: 6000,
+      updatedAt: '2026-12-18T14:00:00.000Z',
+    });
+    const v2 = makeOrder({
+      id: 'o1',
+      displayNumber: 'M1-001',
+      totalCents: 9000,
+      updatedAt: '2026-12-18T14:01:00.000Z',
+    });
+    outbox = enqueueOfflineOrder(outbox, v1);
+    outbox = enqueueOfflineOrder(outbox, v2);
+    expect(countOutboxEntries(outbox)).toBe(1);
+    expect(outbox.ordersById.o1.totalCents).toBe(9000);
+
+    // If an older version (v1) acks while v2 is queued, v2 stays in the outbox
+    outbox = removeDeliveredFromOutbox(outbox, {
+      orderId: 'o1',
+      orderUpdatedAt: v1.updatedAt,
+    });
+    expect(countOutboxEntries(outbox)).toBe(1);
+
+    // When v2 acks, the order clears cleanly
+    outbox = removeDeliveredFromOutbox(outbox, {
+      orderId: 'o1',
+      orderUpdatedAt: v2.updatedAt,
+    });
+    expect(countOutboxEntries(outbox)).toBe(0);
+
+    const cat1 = { updatedAt: '2026-12-18T14:00:00.000Z' } as SharedCatalogOverlay;
+    const cat2 = { updatedAt: '2026-12-18T14:02:00.000Z' } as SharedCatalogOverlay;
+    outbox = enqueueOfflineCatalog(outbox, cat2);
+    outbox = enqueueOfflineCatalog(outbox, cat1); // older ignored
+    expect(outbox.catalogOverlay?.updatedAt).toBe(cat2.updatedAt);
+
+    outbox = removeDeliveredFromOutbox(outbox, {
+      catalogUpdatedAt: cat2.updatedAt,
+    });
+    expect(countOutboxEntries(outbox)).toBe(0);
   });
 });

@@ -36,6 +36,7 @@ import {
   sanitizeDeviceCode,
   shouldAcceptCatalogOverlay,
   type LanDeviceConfig,
+  type LanOfflineOutbox,
   type LanSyncConnectionState,
   type LanSyncEnvelope,
   type SharedCatalogOverlay,
@@ -283,6 +284,7 @@ interface PosStoreState {
   lanConfig: LanDeviceConfig;
   lanConnectionState: LanSyncConnectionState;
   lanLastError: string | null;
+  lanPendingCount: number;
   nativeHostSupported: boolean;
   nativeHostRunning: boolean;
   nativeHostIp: string | null;
@@ -652,6 +654,7 @@ interface PosStoreState {
 
 const UI_PREFS_STORAGE_KEY = 'cocina_pos_ui_prefs_v1';
 const LAN_DEVICE_CONFIG_KEY = 'cocina_pos_lan_device_v1';
+const LAN_OUTBOX_STORAGE_KEY = 'cocina_lan_outbox_v1';
 
 function buildDefaultLanConfig(): LanDeviceConfig {
   const host =
@@ -1151,6 +1154,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     lanConfig: buildDefaultLanConfig(),
     lanConnectionState: 'OFF',
     lanLastError: null,
+    lanPendingCount: 0,
     nativeHostSupported: isNativeLanModuleAvailable(),
     nativeHostRunning: false,
     nativeHostIp: null,
@@ -1518,8 +1522,44 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         lanSyncClient.configure({
           config: effectiveLanConfig,
           onEnvelope: applyRemoteSyncEnvelope,
-          onStatus: (lanConnectionState, lanLastError) =>
-            set({ lanConnectionState, lanLastError }),
+          onStatus: (lanConnectionState, lanLastError, lanPendingCount) =>
+            set({ lanConnectionState, lanLastError, lanPendingCount }),
+          outboxPersistence: {
+            load: async () => {
+              try {
+                const raw = await getPosRepository().loadLocalConfig(LAN_OUTBOX_STORAGE_KEY);
+                if (raw) {
+                  return JSON.parse(raw) as LanOfflineOutbox;
+                }
+              } catch {
+                // Fall back to browser storage when SQLite is unavailable.
+              }
+              if (typeof localStorage !== 'undefined') {
+                try {
+                  const raw = localStorage.getItem(LAN_OUTBOX_STORAGE_KEY);
+                  return raw ? (JSON.parse(raw) as LanOfflineOutbox) : null;
+                } catch {
+                  return null;
+                }
+              }
+              return null;
+            },
+            save: (outbox) => {
+              const serialized = JSON.stringify(outbox);
+              if (typeof localStorage !== 'undefined') {
+                try {
+                  localStorage.setItem(LAN_OUTBOX_STORAGE_KEY, serialized);
+                } catch {
+                  // Ignore browser storage quota failures.
+                }
+              }
+              void getPosRepository()
+                .saveLocalConfig(LAN_OUTBOX_STORAGE_KEY, serialized)
+                .catch(() => {
+                  // In-memory outbox remains active if persistence fails.
+                });
+            },
+          },
           snapshotProvider: {
             getOrders: () => get().orders,
             getCatalogOverlay: () => buildCatalogOverlaySnapshot(get()),
