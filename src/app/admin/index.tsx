@@ -19,6 +19,7 @@ import {
   Percent,
   Plus,
   Printer,
+  Receipt,
   RotateCcw,
   SlidersHorizontal,
   Smartphone,
@@ -46,11 +47,17 @@ import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PosViewMode } from '@/data/device-config/schemas';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
+import { DEFAULT_THERMAL_LOGO_OPTIONS } from '@/domain/printing/thermalLogo';
 import type { KdsMode } from '@/domain/types';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
+import {
+  buildReceiptDraftFromProfile,
+  ReceiptConfigPanel,
+  type ReceiptDraft,
+} from '@/features/admin/ReceiptConfigPanel';
 import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
@@ -83,6 +90,7 @@ const TABLE_COLORS = [
 
 type StoreConfigTab =
   | 'STORE'
+  | 'RECEIPT'
   | 'CHANNELS'
   | 'TAX_CHARGES'
   | 'TABLES'
@@ -95,6 +103,7 @@ type StoreConfigTab =
 
 const VALID_TABS: readonly StoreConfigTab[] = [
   'STORE',
+  'RECEIPT',
   'CHANNELS',
   'TAX_CHARGES',
   'TABLES',
@@ -202,7 +211,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const [storeInput, setStoreInput] = useState(storeProfile.storeName);
   const [phoneInput, setPhoneInput] = useState(storeProfile.phone);
   const [addressInput, setAddressInput] = useState(storeProfile.address);
-  const [footerInput, setFooterInput] = useState(storeProfile.receiptFooter);
+
+  // RECEIPT draft state
+  const [draftReceipt, setDraftReceipt] = useState<ReceiptDraft>(() =>
+    buildReceiptDraftFromProfile(storeProfile)
+  );
 
   // APPEARANCE, GENERAL & KDS draft state (prevents accidental live edits & LAN broadcasts)
   const [draftBrandTheme, setDraftBrandTheme] = useState<BrandThemeId>(brandThemeId);
@@ -247,8 +260,24 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     orgInput.trim() !== storeProfile.organizationName.trim() ||
     storeInput.trim() !== storeProfile.storeName.trim() ||
     phoneInput.trim() !== storeProfile.phone.trim() ||
-    addressInput.trim() !== storeProfile.address.trim() ||
-    footerInput.trim() !== storeProfile.receiptFooter.trim();
+    addressInput.trim() !== storeProfile.address.trim();
+
+  const savedReceipt = buildReceiptDraftFromProfile(storeProfile);
+  const isReceiptDirty =
+    draftReceipt.receiptHeader.trim() !== savedReceipt.receiptHeader.trim() ||
+    draftReceipt.receiptFooter.trim() !== savedReceipt.receiptFooter.trim() ||
+    draftReceipt.receiptShowLogo !== savedReceipt.receiptShowLogo ||
+    draftReceipt.receiptShowStoreName !== savedReceipt.receiptShowStoreName ||
+    draftReceipt.receiptShowAddress !== savedReceipt.receiptShowAddress ||
+    draftReceipt.receiptShowPhone !== savedReceipt.receiptShowPhone ||
+    draftReceipt.receiptShowOrderNotes !== savedReceipt.receiptShowOrderNotes ||
+    draftReceipt.thermalLogoSourceUrl !== savedReceipt.thermalLogoSourceUrl ||
+    draftReceipt.thermalLogoMode !== savedReceipt.thermalLogoMode ||
+    draftReceipt.thermalLogoThreshold !== savedReceipt.thermalLogoThreshold ||
+    draftReceipt.thermalLogoInvert !== savedReceipt.thermalLogoInvert ||
+    draftReceipt.thermalLogoSize !== savedReceipt.thermalLogoSize ||
+    (draftReceipt.thermalLogoRaster?.dataBase64 ?? null) !==
+      (savedReceipt.thermalLogoRaster?.dataBase64 ?? null);
 
   const isAppearanceDirty =
     draftBrandTheme !== brandThemeId ||
@@ -278,12 +307,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
   const isDraftableTab =
     activeTab === 'STORE' ||
+    activeTab === 'RECEIPT' ||
     activeTab === 'APPEARANCE' ||
     activeTab === 'GENERAL' ||
     activeTab === 'KDS_SCREENS';
 
   const hasUnsavedChanges =
     (activeTab === 'STORE' && isStoreDirty) ||
+    (activeTab === 'RECEIPT' && isReceiptDirty) ||
     (activeTab === 'APPEARANCE' && isAppearanceDirty) ||
     (activeTab === 'GENERAL' && isGeneralDirty) ||
     (activeTab === 'KDS_SCREENS' && isKdsDirty);
@@ -292,13 +323,17 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     setDraftLayout((prev) => ({ ...prev, ...patch }));
   };
 
+  const patchDraftReceipt = (patch: Partial<ReceiptDraft>) => {
+    setDraftReceipt((prev) => ({ ...prev, ...patch }));
+  };
+
   const resetAllDraftsToSaved = () => {
     setLogoUrlDraft(storeProfile.logoUrl);
     setOrgInput(storeProfile.organizationName);
     setStoreInput(storeProfile.storeName);
     setPhoneInput(storeProfile.phone);
     setAddressInput(storeProfile.address);
-    setFooterInput(storeProfile.receiptFooter);
+    setDraftReceipt(buildReceiptDraftFromProfile(storeProfile));
     setDraftBrandTheme(brandThemeId);
     setDraftColorScheme(colorSchemeMode);
     setDraftShowImages(showProductImages);
@@ -311,17 +346,45 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     if (activeTab === 'STORE') {
       const nextOrg = orgInput.trim() || storeProfile.organizationName;
       const nextStore = storeInput.trim() || storeProfile.storeName;
+      const mainLogoChanged = logoUrlDraft !== storeProfile.logoUrl;
+      const clearCachedThermalLogo =
+        mainLogoChanged && !storeProfile.thermalLogoSourceUrl;
       updateStoreProfile({
         logoUrl: logoUrlDraft,
         organizationName: nextOrg,
         storeName: nextStore,
         phone: phoneInput.trim(),
         address: addressInput.trim(),
-        receiptFooter: footerInput.trim(),
+        ...(clearCachedThermalLogo
+          ? { thermalLogoPreviewUri: null, thermalLogoRaster: null }
+          : {}),
       });
+      if (clearCachedThermalLogo) {
+        patchDraftReceipt({ thermalLogoPreviewUri: null, thermalLogoRaster: null });
+      }
       setOrgInput(nextOrg);
       setStoreInput(nextStore);
       setToast('Información de tienda guardada');
+      return;
+    }
+    if (activeTab === 'RECEIPT') {
+      updateStoreProfile({
+        receiptHeader: draftReceipt.receiptHeader.trim(),
+        receiptFooter: draftReceipt.receiptFooter.trim(),
+        receiptShowLogo: draftReceipt.receiptShowLogo,
+        receiptShowStoreName: draftReceipt.receiptShowStoreName,
+        receiptShowAddress: draftReceipt.receiptShowAddress,
+        receiptShowPhone: draftReceipt.receiptShowPhone,
+        receiptShowOrderNotes: draftReceipt.receiptShowOrderNotes,
+        thermalLogoSourceUrl: draftReceipt.thermalLogoSourceUrl,
+        thermalLogoMode: draftReceipt.thermalLogoMode,
+        thermalLogoThreshold: draftReceipt.thermalLogoThreshold,
+        thermalLogoInvert: draftReceipt.thermalLogoInvert,
+        thermalLogoSize: draftReceipt.thermalLogoSize,
+        thermalLogoPreviewUri: draftReceipt.thermalLogoPreviewUri,
+        thermalLogoRaster: draftReceipt.thermalLogoRaster,
+      });
+      setToast('Configuración de recibo guardada');
       return;
     }
     if (activeTab === 'APPEARANCE') {
@@ -423,6 +486,33 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     );
   };
 
+  const handleResetReceipt = () => {
+    confirmAction(
+      'Restablecer recibo por defecto',
+      'Se restaurarán el encabezado, pie, visibilidad y ajustes del logo térmico. Toca "Guardar cambios" para aplicarlos.',
+      'Restablecer',
+      () => {
+        setDraftReceipt({
+          receiptHeader: '',
+          receiptFooter: '¡Gracias por su preferencia!',
+          receiptShowLogo: true,
+          receiptShowStoreName: true,
+          receiptShowAddress: true,
+          receiptShowPhone: true,
+          receiptShowOrderNotes: false,
+          thermalLogoSourceUrl: null,
+          thermalLogoMode: DEFAULT_THERMAL_LOGO_OPTIONS.mode,
+          thermalLogoThreshold: DEFAULT_THERMAL_LOGO_OPTIONS.threshold,
+          thermalLogoInvert: DEFAULT_THERMAL_LOGO_OPTIONS.invert,
+          thermalLogoSize: DEFAULT_THERMAL_LOGO_OPTIONS.size,
+          thermalLogoPreviewUri: null,
+          thermalLogoRaster: null,
+        });
+        setToast('Valores predeterminados cargados (sin guardar)');
+      }
+    );
+  };
+
   const guardUnsavedNavigation = (proceed: () => void) => {
     if (!hasUnsavedChanges) {
       proceed();
@@ -481,10 +571,22 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {
           id: 'STORE',
           title: 'Tienda y logotipo',
-          subtitle: 'Nombre, sucursal, dirección, teléfono y pie del ticket',
+          subtitle: 'Nombre, sucursal, dirección, teléfono y logo principal',
           icon: Store,
           badge: storeProfile.logoUrl ? 'Con logo' : undefined,
           badgeTone: 'success',
+        },
+        {
+          id: 'RECEIPT',
+          title: 'Recibo y ticket',
+          subtitle: 'Encabezado, pie, datos visibles y logo térmico B/N',
+          icon: Receipt,
+          badge: storeProfile.thermalLogoRaster
+            ? 'Logo B/N'
+            : storeProfile.receiptHeader?.trim()
+              ? 'Personalizado'
+              : undefined,
+          badgeTone: storeProfile.thermalLogoRaster ? 'success' : 'neutral',
         },
         {
           id: 'CHANNELS',
@@ -995,24 +1097,20 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   ]}
                 />
               </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Mensaje al pie del ticket
-                </Text>
-                <TextInput
-                  value={footerInput}
-                  onChangeText={setFooterInput}
-                  placeholder="Ej. ¡Gracias por su preferencia!"
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.input,
-                    { borderColor: colors.borderStrong, color: colors.ink },
-                  ]}
-                />
-              </View>
             </View>
           </View>
+        ) : null}
+
+        {activeTab === 'RECEIPT' ? (
+          <ReceiptConfigPanel
+            storeProfile={storeProfile}
+            storeId={catalog.storeId}
+            defaultPaperWidthMm={posLayoutPrefs.thermalPaperWidth}
+            draft={draftReceipt}
+            onChangeDraft={patchDraftReceipt}
+            onResetDefault={handleResetReceipt}
+            onToast={setToast}
+          />
         ) : null}
 
         {activeTab === 'APPEARANCE' ? (

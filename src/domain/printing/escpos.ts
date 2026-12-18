@@ -1,6 +1,7 @@
 import type { PersistedOrderRecord } from '../../data/repository';
 import type { StoreProfile } from '../../store/usePosStore';
 import { formatCurrencyCents } from '../../utils/format';
+import { decodeBase64ToBytes, type ThermalLogoRaster } from './thermalLogo';
 
 export type ThermalPaperWidth = 58 | 80;
 export type ThermalTicketKind = 'RECEIPT' | 'PREBILL' | 'KITCHEN';
@@ -35,6 +36,29 @@ function centerText(text: string, width: number): string {
   if (clean.length >= width) return clean.slice(0, width);
   const pad = Math.floor((width - clean.length) / 2);
   return ' '.repeat(pad) + clean;
+}
+
+function wrapCenteredBlock(text: string, width: number): string[] {
+  const result: string[] = [];
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  for (const rawLine of paragraphs) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const words = line.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      if (!current) {
+        current = word.length > width ? word.slice(0, width) : word;
+      } else if (current.length + 1 + word.length <= width) {
+        current = `${current} ${word}`;
+      } else {
+        result.push(centerText(current, width));
+        current = word.length > width ? word.slice(0, width) : word;
+      }
+    }
+    if (current) result.push(centerText(current, width));
+  }
+  return result;
 }
 
 function leftRight(left: string, right: string, width: number): string {
@@ -224,9 +248,18 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
 
   // Customer Receipt or Pre-bill
   lines.push(centerText(store.organizationName.toUpperCase(), w));
-  if (store.storeName) lines.push(centerText(store.storeName, w));
-  if (store.address) lines.push(centerText(store.address, w));
-  if (store.phone) lines.push(centerText(`Tel: ${store.phone}`, w));
+  if (store.receiptShowStoreName !== false && store.storeName.trim()) {
+    lines.push(centerText(store.storeName, w));
+  }
+  if (store.receiptShowAddress !== false && store.address.trim()) {
+    lines.push(...wrapCenteredBlock(store.address, w));
+  }
+  if (store.receiptShowPhone !== false && store.phone.trim()) {
+    lines.push(centerText(`Tel: ${store.phone.trim()}`, w));
+  }
+  if (store.receiptHeader && store.receiptHeader.trim()) {
+    lines.push(...wrapCenteredBlock(store.receiptHeader, w));
+  }
   lines.push(divider(w));
 
   lines.push(
@@ -316,9 +349,14 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
     }
   }
 
+  if (store.receiptShowOrderNotes === true && order.notes && order.notes.trim()) {
+    lines.push(divider(w));
+    lines.push(...wrapCenteredBlock(`Nota: ${order.notes.trim()}`, w));
+  }
+
   lines.push(divider(w));
   if (store.receiptFooter.trim()) {
-    lines.push(centerText(store.receiptFooter, w));
+    lines.push(...wrapCenteredBlock(store.receiptFooter, w));
   }
   return lines;
 }
@@ -361,8 +399,36 @@ function sanitizeEscPosLine(line: string): string {
 }
 
 /**
- * Generates standard ESC/POS command payload (ESC @ init + optional drawer kick + lines + GS V partial cut)
- * ready for Bluetooth / LAN 58mm & 80mm thermal printers.
+ * Encodes a 1-bit packed monochrome raster into centered ESC/POS `GS v 0` normal-mode bytes.
+ */
+export function buildEscPosRasterImageCommand(raster: ThermalLogoRaster): string {
+  const widthBytes = Math.ceil(raster.width / 8);
+  const height = Math.max(0, Math.trunc(raster.height));
+  if (widthBytes <= 0 || height <= 0 || !raster.dataBase64) return '';
+
+  const bytes = decodeBase64ToBytes(raster.dataBase64);
+  const expected = widthBytes * height;
+  if (bytes.length < expected) return '';
+
+  const xL = widthBytes & 0xff;
+  const xH = (widthBytes >> 8) & 0xff;
+  const yL = height & 0xff;
+  const yH = (height >> 8) & 0xff;
+
+  let binary = '';
+  for (let i = 0; i < expected; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+
+  const ESC_ALIGN_CENTER = '\x1B\x61\x01';
+  const ESC_ALIGN_LEFT = '\x1B\x61\x00';
+  const GS_V_0_HEADER = `\x1D\x76\x30\x00${String.fromCharCode(xL, xH, yL, yH)}`;
+  return `${ESC_ALIGN_CENTER}${GS_V_0_HEADER}${binary}\n${ESC_ALIGN_LEFT}`;
+}
+
+/**
+ * Generates standard ESC/POS command payload (ESC @ init + optional drawer kick +
+ * optional centered raster logo + lines + GS V partial cut) ready for Bluetooth / LAN printers.
  */
 export function buildEscPosPayload(
   lines: readonly string[],
@@ -370,15 +436,19 @@ export function buildEscPosPayload(
     openCashDrawer?: boolean;
     autoCut?: boolean;
     feedLines?: number;
+    logoRaster?: ThermalLogoRaster | null;
   }
 ): string {
   const ESC_INIT = '\x1B\x40';
   const drawerKick = options?.openCashDrawer ? ESC_POS_CASH_DRAWER_KICK : '';
+  const logoCmd = options?.logoRaster
+    ? buildEscPosRasterImageCommand(options.logoRaster)
+    : '';
   const feedCount = Math.max(0, Math.min(8, Math.trunc(options?.feedLines ?? 3)));
   const feed = '\n'.repeat(feedCount);
   const cut = options?.autoCut === false ? '' : '\x1D\x56\x41\x03';
   const cleanLines = lines.map(sanitizeEscPosLine).join('\n');
-  return `${ESC_INIT}${drawerKick}${cleanLines}${feed}${cut}`;
+  return `${ESC_INIT}${drawerKick}${logoCmd}${cleanLines}${feed}${cut}`;
 }
 
 const BASE64_ALPHABET =

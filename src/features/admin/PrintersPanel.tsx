@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import {
   Bluetooth,
   Check,
@@ -439,6 +440,13 @@ export function PrintersPanel({
     }
   };
 
+  const previewLogoUri =
+    previewKind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
+      ? (storeProfile.thermalLogoPreviewUri ??
+          storeProfile.thermalLogoSourceUrl ??
+          storeProfile.logoUrl)
+      : null;
+
   const renderTicketPaper = (widthMm: 58 | 80) => (
     <View style={styles.previewStage}>
       <View
@@ -446,6 +454,31 @@ export function PrintersPanel({
           styles.paperStrip,
           widthMm === 58 ? styles.paperStrip58 : styles.paperStrip80,
         ]}>
+        {previewLogoUri ? (
+          <View style={styles.paperLogoWrap}>
+            <Image
+              source={{ uri: previewLogoUri }}
+              style={[
+                styles.paperLogo,
+                storeProfile.thermalLogoRaster &&
+                storeProfile.thermalLogoRaster.width > 0 &&
+                storeProfile.thermalLogoRaster.height > 0
+                  ? {
+                      width: Math.min(
+                        widthMm === 58 ? 190 : 250,
+                        Math.round(storeProfile.thermalLogoRaster.width * 0.58)
+                      ),
+                      aspectRatio:
+                        storeProfile.thermalLogoRaster.width /
+                        storeProfile.thermalLogoRaster.height,
+                      height: undefined,
+                    }
+                  : null,
+              ]}
+              contentFit="contain"
+            />
+          </View>
+        ) : null}
         <Text style={[styles.paperMono, widthMm === 58 && styles.paperMono58]}>
           {previewLines.join('\n')}
         </Text>
@@ -1773,5 +1806,14 @@ const styles = StyleSheet.create({
   modelHint: {
     fontSize: 11,
     marginTop: 1,
+  },
+  paperLogoWrap: {
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  paperLogo: {
+    width: 110,
+    height: 60,
+    maxHeight: 120,
   },
 });

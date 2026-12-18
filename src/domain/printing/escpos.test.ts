@@ -161,4 +161,37 @@ describe('Thermal ticket & ESC/POS formatter', () => {
     expect(payload).toContain('LINEA 1\nLINEA 2');
     expect(payload.endsWith('\x1D\x56\x41\x03')).toBe(true);
   });
+
+  it('respects receiptHeader, visibility toggles, and order notes', () => {
+    const lines = buildThermalTicketLines({
+      kind: 'RECEIPT',
+      paperWidth: 58,
+      order: { ...sampleOrder, notes: 'Sin cubiertos' },
+      store: {
+        ...sampleStore,
+        receiptHeader: 'RFC: TEA010101ABC\nHorario: 8am a 11pm',
+        receiptShowStoreName: false,
+        receiptShowAddress: false,
+        receiptShowPhone: false,
+        receiptShowOrderNotes: true,
+      },
+      diningOptionName: 'Aquí',
+    });
+    const text = lines.join('\n');
+    expect(text).toContain('TAQUERIA EL ASADOR');
+    expect(text).not.toContain('Sucursal Centro');
+    expect(text).not.toContain('Blvd. Kino');
+    expect(text).not.toContain('662-123-4567');
+    expect(text).toContain('RFC: TEA010101ABC');
+    expect(text).toContain('Horario: 8am a 11pm');
+    expect(text).toContain('Nota: Sin cubiertos');
+  });
+
+  it('embeds centered GS v 0 raster command when logoRaster is provided', () => {
+    // 8x2 raster => 2 bytes (0xFF, 0x81) => base64 "/4E="
+    const payload = buildEscPosPayload(['OK'], {
+      logoRaster: { width: 8, height: 2, dataBase64: '/4E=' },
+    });
+    expect(payload).toContain('\x1B\x61\x01\x1D\x76\x30\x00\x01\x00\x02\x00\xFF\x81\n\x1B\x61\x00');
+  });
 });

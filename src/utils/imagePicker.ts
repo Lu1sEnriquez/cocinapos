@@ -3,8 +3,11 @@ import { Alert, Platform } from 'react-native';
 
 async function launchSelectedImageSource(
   source: 'CAMERA' | 'LIBRARY',
-  aspect: [number, number]
+  aspect: [number, number],
+  options?: { allowsEditing?: boolean; quality?: number }
 ): Promise<string | null> {
+  const allowsEditing = options?.allowsEditing ?? true;
+  const quality = options?.quality ?? 0.65;
   if (source === 'CAMERA') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
@@ -12,9 +15,9 @@ async function launchSelectedImageSource(
     }
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
+      allowsEditing,
       aspect,
-      quality: 0.65,
+      quality,
       base64: true,
     });
     if (result.canceled || !result.assets || result.assets.length === 0) {
@@ -40,9 +43,9 @@ async function launchSelectedImageSource(
 
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
-    allowsEditing: true,
+    allowsEditing,
     aspect,
-    quality: 0.65,
+    quality,
     base64: true,
   });
 
@@ -66,10 +69,11 @@ async function launchSelectedImageSource(
  * or opens the browser file picker on Web, returning a ready-to-render data URI.
  */
 export async function pickImageAsDataUri(
-  aspect: [number, number] = [1, 1]
+  aspect: [number, number] = [1, 1],
+  options?: { allowsEditing?: boolean; quality?: number }
 ): Promise<string | null> {
   if (Platform.OS === 'web') {
-    return launchSelectedImageSource('LIBRARY', aspect);
+    return launchSelectedImageSource('LIBRARY', aspect, options);
   }
 
   const choice = await new Promise<'CAMERA' | 'LIBRARY' | null>((resolve) => {
@@ -93,5 +97,5 @@ export async function pickImageAsDataUri(
   });
 
   if (!choice) return null;
-  return launchSelectedImageSource(choice, aspect);
+  return launchSelectedImageSource(choice, aspect, options);
 }

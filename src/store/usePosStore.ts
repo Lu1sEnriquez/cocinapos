@@ -102,6 +102,11 @@ import {
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import type {
+  ThermalLogoMode,
+  ThermalLogoRaster,
+  ThermalLogoSize,
+} from '@/domain/printing/thermalLogo';
 import {
   buildPrintContentFingerprint,
   buildPrintJobKey,
@@ -149,7 +154,20 @@ export interface StoreProfile {
   logoUrl: string | null;
   phone: string;
   address: string;
+  receiptHeader?: string;
   receiptFooter: string;
+  receiptShowLogo?: boolean;
+  receiptShowStoreName?: boolean;
+  receiptShowAddress?: boolean;
+  receiptShowPhone?: boolean;
+  receiptShowOrderNotes?: boolean;
+  thermalLogoSourceUrl?: string | null;
+  thermalLogoMode?: ThermalLogoMode;
+  thermalLogoThreshold?: number;
+  thermalLogoInvert?: boolean;
+  thermalLogoSize?: ThermalLogoSize;
+  thermalLogoPreviewUri?: string | null;
+  thermalLogoRaster?: ThermalLogoRaster | null;
 }
 
 export interface RefundRecord {
@@ -1064,7 +1082,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       logoUrl: null,
       phone: '',
       address: '',
+      receiptHeader: '',
       receiptFooter: '¡Gracias por su preferencia!',
+      receiptShowLogo: true,
+      receiptShowStoreName: true,
+      receiptShowAddress: true,
+      receiptShowPhone: true,
+      receiptShowOrderNotes: false,
+      thermalLogoSourceUrl: null,
+      thermalLogoMode: 'THRESHOLD',
+      thermalLogoThreshold: 145,
+      thermalLogoInvert: false,
+      thermalLogoSize: 'MD',
+      thermalLogoPreviewUri: null,
+      thermalLogoRaster: null,
     },
     posLayoutPrefs: DEFAULT_POS_LAYOUT_PREFS,
     posPages: [],
@@ -1280,8 +1311,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           logoUrl: prefs.storeProfile?.logoUrl ?? null,
           phone: prefs.storeProfile?.phone ?? '',
           address: prefs.storeProfile?.address ?? '',
+          receiptHeader: prefs.storeProfile?.receiptHeader ?? '',
           receiptFooter:
             prefs.storeProfile?.receiptFooter ?? '¡Gracias por su preferencia!',
+          receiptShowLogo: prefs.storeProfile?.receiptShowLogo ?? true,
+          receiptShowStoreName: prefs.storeProfile?.receiptShowStoreName ?? true,
+          receiptShowAddress: prefs.storeProfile?.receiptShowAddress ?? true,
+          receiptShowPhone: prefs.storeProfile?.receiptShowPhone ?? true,
+          receiptShowOrderNotes: prefs.storeProfile?.receiptShowOrderNotes ?? false,
+          thermalLogoSourceUrl: prefs.storeProfile?.thermalLogoSourceUrl ?? null,
+          thermalLogoMode: prefs.storeProfile?.thermalLogoMode ?? 'THRESHOLD',
+          thermalLogoThreshold: prefs.storeProfile?.thermalLogoThreshold ?? 145,
+          thermalLogoInvert: prefs.storeProfile?.thermalLogoInvert ?? false,
+          thermalLogoSize: prefs.storeProfile?.thermalLogoSize ?? 'MD',
+          thermalLogoPreviewUri: prefs.storeProfile?.thermalLogoPreviewUri ?? null,
+          thermalLogoRaster: prefs.storeProfile?.thermalLogoRaster ?? null,
         };
 
         const posLayoutPrefs: PosLayoutPrefs = {
@@ -1863,6 +1907,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
           autoCut: target.autoCut,
           feedLines: target.feedLines,
+          logoRaster:
+            kind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
+              ? (storeProfile.thermalLogoRaster ?? null)
+              : null,
         });
         const payloadBase64 = encodeEscPosPayloadBase64(payload);
         const res =

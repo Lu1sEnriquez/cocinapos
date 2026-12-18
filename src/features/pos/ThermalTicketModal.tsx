@@ -66,11 +66,10 @@ function printThermalHtmlOnWeb(
     }
     .logo {
       display: block;
-      max-width: 48px;
-      max-height: 48px;
+      max-width: ${paperWidth === 58 ? '42mm' : '54mm'};
+      max-height: 28mm;
       margin: 0 auto 6px auto;
-      border-radius: 6px;
-      object-fit: cover;
+      object-fit: contain;
     }
     pre {
       margin: 0;
@@ -135,7 +134,21 @@ export function ThermalTicketModal({
     });
   }, [kind, paperWidth, order, store, diningOptionName, payment]);
 
-  const escPosBytes = useMemo(() => buildEscPosPayload(lines).length, [lines]);
+  const effectiveLogoUri =
+    kind !== 'KITCHEN' && store.receiptShowLogo !== false
+      ? (store.thermalLogoPreviewUri ?? store.thermalLogoSourceUrl ?? store.logoUrl)
+      : null;
+
+  const escPosBytes = useMemo(
+    () =>
+      buildEscPosPayload(lines, {
+        logoRaster:
+          kind !== 'KITCHEN' && store.receiptShowLogo !== false
+            ? (store.thermalLogoRaster ?? null)
+            : null,
+      }).length,
+    [lines, kind, store.receiptShowLogo, store.thermalLogoRaster]
+  );
 
   const matchingLanPrinters = useMemo(() => {
     const enabled = printers.filter((p) => p.isEnabled);
@@ -220,8 +233,8 @@ export function ThermalTicketModal({
       const ok = printThermalHtmlOnWeb(
         lines,
         paperWidth,
-        store.logoUrl,
-        kind !== 'KITCHEN'
+        effectiveLogoUri,
+        Boolean(effectiveLogoUri)
       );
       if (ok) {
         recordManualPrint(order, kind, 'Impresión navegador / PDF');
@@ -413,12 +426,28 @@ export function ThermalTicketModal({
                 styles.paperRoll,
                 { width: paperWidth === 58 ? 258 : 346 },
               ]}>
-              {kind !== 'KITCHEN' && store.logoUrl ? (
+              {effectiveLogoUri ? (
                 <View style={styles.paperLogoWrap}>
                   <Image
-                    source={{ uri: store.logoUrl }}
-                    style={styles.paperLogo}
-                    contentFit="cover"
+                    source={{ uri: effectiveLogoUri }}
+                    style={[
+                      styles.paperLogo,
+                      store.thermalLogoRaster &&
+                      store.thermalLogoRaster.width > 0 &&
+                      store.thermalLogoRaster.height > 0
+                        ? {
+                            width: Math.min(
+                              paperWidth === 58 ? 200 : 260,
+                              Math.round(store.thermalLogoRaster.width * 0.6)
+                            ),
+                            aspectRatio:
+                              store.thermalLogoRaster.width /
+                              store.thermalLogoRaster.height,
+                            height: undefined,
+                          }
+                        : null,
+                    ]}
+                    contentFit="contain"
                   />
                 </View>
               ) : null}
@@ -678,9 +707,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   paperLogo: {
-    width: 52,
-    height: 52,
-    borderRadius: 8,
+    width: 112,
+    height: 64,
+    maxHeight: 130,
   },
   paperMonoText: {
     fontFamily: Platform.select({
