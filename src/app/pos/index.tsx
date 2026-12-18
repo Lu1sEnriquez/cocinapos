@@ -2790,6 +2790,7 @@ export default function PosScreen() {
         openOrders={openOrders}
         activeTableId={activeTableId}
         enableFloorMap={posLayoutPrefs.enableFloorMap}
+        showChairs={posLayoutPrefs.showFloorChairs}
         gridCols={posLayoutPrefs.floorMapCols}
         gridRows={posLayoutPrefs.floorMapRows}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}

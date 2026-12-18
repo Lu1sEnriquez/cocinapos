@@ -213,6 +213,7 @@ export interface PosLayoutPrefs {
   enableCardTips: boolean;
   enableSounds: boolean;
   enableFloorMap: boolean;
+  showFloorChairs: boolean;
   floorMapCols: number;
   floorMapRows: number;
   thermalPaperWidth: ThermalPaperWidth;
@@ -235,6 +236,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   enableCardTips: true,
   enableSounds: true,
   enableFloorMap: true,
+  showFloorChairs: false,
   floorMapCols: DEFAULT_FLOOR_COLS,
   floorMapRows: DEFAULT_FLOOR_ROWS,
   thermalPaperWidth: 80,

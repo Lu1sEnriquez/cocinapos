@@ -48,6 +48,7 @@ interface TableEditorModalProps {
   existingZones: readonly string[];
   maxCols: number;
   maxRows: number;
+  showChairs?: boolean;
   onClose: () => void;
   onSave: (input: {
     tableId?: string;
@@ -68,6 +69,7 @@ function TableEditorForm({
   existingZones,
   maxCols,
   maxRows,
+  showChairs = false,
   onClose,
   onSave,
   onDelete,
@@ -173,9 +175,12 @@ function TableEditorForm({
               capacity,
               color,
               shape,
+              spanW,
+              spanH,
             }}
             width={previewW}
             height={previewH}
+            showChairs={showChairs}
             showZoneAndCapacity
           />
           <Text style={[styles.previewHint, { color: colors.inkMuted }]}>
@@ -476,6 +481,7 @@ export function TableEditorModal({
   existingZones,
   maxCols,
   maxRows,
+  showChairs = false,
   onClose,
   onSave,
   onDelete,
@@ -498,6 +504,7 @@ export function TableEditorModal({
         existingZones={existingZones}
         maxCols={maxCols}
         maxRows={maxRows}
+        showChairs={showChairs}
         onClose={onClose}
         onSave={onSave}
         onDelete={onDelete}

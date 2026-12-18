@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Rect } from 'react-native-svg';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
@@ -19,10 +19,14 @@ export interface FloorTableVisualStatus {
 }
 
 interface TableShapeSvgProps {
-  table: Pick<SeedDiningTable, 'name' | 'capacity' | 'color' | 'shape' | 'zone'>;
+  table: Pick<
+    SeedDiningTable,
+    'name' | 'capacity' | 'color' | 'shape' | 'zone' | 'spanW' | 'spanH'
+  >;
   width: number;
   height: number;
   status?: FloorTableVisualStatus;
+  showChairs?: boolean;
   showZoneAndCapacity?: boolean;
   isSelected?: boolean;
   isDragging?: boolean;
@@ -34,6 +38,7 @@ export function TableShapeSvg({
   width,
   height,
   status,
+  showChairs = false,
   showZoneAndCapacity = true,
   isSelected = false,
   isDragging = false,
@@ -47,30 +52,39 @@ export function TableShapeSvg({
   const hasReady = status?.hasReady ?? false;
   const hasHeld = status?.hasHeld ?? false;
 
-  const insetPad = Math.max(12, Math.min(20, Math.min(width, height) * 0.17));
-  const rawTableW = Math.max(36, width - insetPad * 2);
-  const rawTableH = Math.max(36, height - insetPad * 2);
-  const side = Math.min(rawTableW, rawTableH);
+  // Give the tabletop maximum breathing space when external chairs are hidden
+  const insetPad = showChairs
+    ? Math.max(11, Math.min(18, Math.min(width, height) * 0.15))
+    : 4;
+  const rawTableW = Math.max(44, width - insetPad * 2);
+  const rawTableH = Math.max(44, height - insetPad * 2);
+  const squareSide = Math.min(rawTableW, rawTableH);
 
-  // Keep SQUARE/ROUND geometrically proportional even if the parent cell stretches slightly
-  const tableWidth =
-    shape === 'SQUARE' || shape === 'ROUND' ? side : rawTableW;
-  const tableHeight =
-    shape === 'SQUARE' || shape === 'ROUND' ? side : rawTableH;
+  let tableWidth = rawTableW;
+  let tableHeight = rawTableH;
+  if (shape === 'SQUARE' || shape === 'ROUND') {
+    tableWidth = squareSide;
+    tableHeight = squareSide;
+  } else if (Math.abs(rawTableW - rawTableH) < 10) {
+    // Distinguish RECTANGLE / OVAL even when placed in a 1x1 cell
+    tableHeight = Math.max(44, Math.round(rawTableH * 0.72));
+  }
 
   const cx = width / 2;
   const cy = height / 2;
   const left = cx - tableWidth / 2;
   const top = cy - tableHeight / 2;
 
-  const chairs = computeChairPositions({
-    shape,
-    capacity: table.capacity,
-    viewWidth: width,
-    viewHeight: height,
-    tableWidth,
-    tableHeight,
-  });
+  const chairs = showChairs
+    ? computeChairPositions({
+        shape,
+        capacity: table.capacity,
+        viewWidth: width,
+        viewHeight: height,
+        tableWidth,
+        tableHeight,
+      })
+    : [];
 
   const strokeColor = isSelected
     ? colors.primary
@@ -80,23 +94,29 @@ export function TableShapeSvg({
         ? colors.warning
         : isOccupied
           ? accentColor
-          : colors.borderStrong;
+          : isDark
+            ? '#475569'
+            : '#CBD5E1';
 
   const tableFill = hasReady
-    ? colors.successSoft
-    : isOccupied
+    ? isDark
+      ? '#064E3B'
+      : '#ECFDF5'
+    : hasHeld && isOccupied
       ? isDark
+        ? '#451A03'
+        : '#FFFBEB'
+      : isDark
         ? '#1E293B'
-        : '#FFFFFF'
-      : colors.surface;
+        : '#FFFFFF';
 
   const chairFill = hasReady
     ? colors.success
     : isOccupied
       ? accentColor
       : isDark
-        ? '#475569'
-        : '#CBD5E1';
+        ? '#64748B'
+        : '#94A3B8';
 
   const badgeText = hasReady
     ? 'LISTO'
@@ -110,16 +130,19 @@ export function TableShapeSvg({
       ? colors.warning
       : accentColor;
 
+  const seatPillBg = isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9';
+  const seatPillFg = isDark ? '#CBD5E1' : '#475569';
+
   return (
     <View
       style={[
         styles.container,
         { width, height },
+        !isDark && styles.lightShadow,
         dimmed && styles.dimmed,
         isDragging && styles.draggingShadow,
       ]}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        {/* Chairs rendered behind tabletop */}
         {chairs.map((chair, idx) => (
           <G
             key={idx}
@@ -138,7 +161,6 @@ export function TableShapeSvg({
           </G>
         ))}
 
-        {/* Tabletop */}
         {shape === 'ROUND' ? (
           <Circle
             cx={cx}
@@ -146,7 +168,7 @@ export function TableShapeSvg({
             r={Math.min(tableWidth, tableHeight) / 2}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isOccupied || isSelected || hasReady ? 2.6 : 1.8}
+            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
           />
         ) : shape === 'OVAL' ? (
           <Ellipse
@@ -156,7 +178,7 @@ export function TableShapeSvg({
             ry={tableHeight / 2}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isOccupied || isSelected || hasReady ? 2.6 : 1.8}
+            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
           />
         ) : (
           <Rect
@@ -164,33 +186,27 @@ export function TableShapeSvg({
             y={top}
             width={tableWidth}
             height={tableHeight}
-            rx={shape === 'SQUARE' ? 12 : 14}
-            ry={shape === 'SQUARE' ? 12 : 14}
+            rx={16}
+            ry={16}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isOccupied || isSelected || hasReady ? 2.6 : 1.8}
+            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
           />
         )}
 
-        {/* Inner accent stripe when occupied or free color cue */}
+        {/* Small color cue dot when free */}
         {!isOccupied && !hasReady ? (
-          <Circle
-            cx={cx}
-            cy={top + 9}
-            r={3.2}
-            fill={accentColor}
-          />
+          <Circle cx={cx} cy={top + 10} r={3.5} fill={accentColor} />
         ) : null}
       </Svg>
 
-      {/* Crisp native text overlay centered inside tabletop */}
       <View
         pointerEvents="none"
         style={[
           styles.labelOverlay,
           {
-            width: Math.max(32, tableWidth - 10),
-            maxHeight: Math.max(28, tableHeight - 8),
+            width: Math.max(40, tableWidth - 14),
+            maxHeight: Math.max(36, tableHeight - 12),
           },
         ]}>
         {badgeText ? (
@@ -202,10 +218,14 @@ export function TableShapeSvg({
         ) : null}
 
         <Text
-          style={[styles.tableName, { color: colors.ink }]}
+          style={[
+            styles.tableName,
+            { color: isDark ? '#F8FAFC' : '#0F172A' },
+            tableWidth >= 140 && styles.tableNameLarge,
+          ]}
           numberOfLines={1}
           adjustsFontSizeToFit
-          minimumFontScale={0.72}>
+          minimumFontScale={0.75}>
           {table.name}
         </Text>
 
@@ -217,15 +237,15 @@ export function TableShapeSvg({
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.72}>
+            minimumFontScale={0.75}>
             {formatCurrencyCents(status.totalCents)}
           </Text>
         ) : showZoneAndCapacity ? (
-          <Text
-            style={[styles.capacityText, { color: colors.inkMuted }]}
-            numberOfLines={1}>
-            {table.capacity} pers.
-          </Text>
+          <View style={[styles.seatChip, { backgroundColor: seatPillBg }]}>
+            <Text style={[styles.seatChipText, { color: seatPillFg }]} numberOfLines={1}>
+              {table.capacity}p
+            </Text>
+          </View>
         ) : null}
       </View>
     </View>
@@ -237,43 +257,67 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  lightShadow:
+    Platform.OS === 'web'
+      ? {
+          shadowColor: '#0F172A',
+          shadowOpacity: 0.08,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 2 },
+        }
+      : {
+          shadowColor: '#0F172A',
+          shadowOpacity: 0.1,
+          shadowRadius: 5,
+          shadowOffset: { width: 0, height: 2 },
+          elevation: 2,
+        },
   dimmed: {
-    opacity: 0.28,
+    opacity: 0.24,
   },
   draggingShadow: {
-    opacity: 0.94,
-    elevation: 8,
+    opacity: 0.96,
+    elevation: 10,
   },
   labelOverlay: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 1,
+    gap: 2,
+    paddingTop: 2,
   },
   statusPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 999,
     marginBottom: 1,
   },
   statusPillText: {
     color: '#FFFFFF',
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '900',
-    letterSpacing: 0.2,
+    letterSpacing: 0.3,
   },
   tableName: {
-    fontSize: 12,
+    fontSize: 13.5,
     fontWeight: '800',
     textAlign: 'center',
   },
+  tableNameLarge: {
+    fontSize: 15,
+  },
   totalText: {
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '900',
     textAlign: 'center',
   },
-  capacityText: {
-    fontSize: 10,
-    fontWeight: '600',
-    textAlign: 'center',
+  seatChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    marginTop: 1,
+  },
+  seatChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
   },
 });

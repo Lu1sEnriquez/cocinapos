@@ -13,7 +13,7 @@ import {
   LayoutGrid,
   List,
   Lock,
-  Minus,
+  Map as MapIcon,
   Monitor,
   Moon,
   Package,
@@ -47,7 +47,6 @@ import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PosViewMode } from '@/data/device-config/schemas';
 import { DEFAULT_THERMAL_LOGO_OPTIONS } from '@/domain/printing/thermalLogo';
-import { clampFloorGridConfig } from '@/domain/tables/floorMap';
 import type { KdsMode } from '@/domain/types';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
@@ -61,7 +60,7 @@ import {
 import { StationsManagerPanel } from '@/features/admin/StationsManagerPanel';
 import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
-import { FloorMapView } from '@/features/tables/FloorMapView';
+import { FloorMapEditorModal } from '@/features/tables/FloorMapEditorModal';
 import { TableEditorModal } from '@/features/tables/TableEditorModal';
 import {
   DEFAULT_POS_LAYOUT_PREFS,
@@ -231,6 +230,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const [draftLayout, setDraftLayout] = useState<PosLayoutPrefs>(posLayoutPrefs);
 
   // Tables & floor-map modal state
+  const [floorMapEditorOpen, setFloorMapEditorOpen] = useState(false);
+  const [returnToFloorEditor, setReturnToFloorEditor] = useState(false);
   const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
 
@@ -1885,20 +1886,48 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                     Croquis visual del salón
                   </Text>
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    Activa o desactiva la vista de plano en Meseros y TPV, o arrastra
-                    cada mesa para acomodarla en la cuadrícula.
+                    Escala actual: {posLayoutPrefs.floorMapCols} ×{' '}
+                    {posLayoutPrefs.floorMapRows} celdas. Abre el editor en pantalla
+                    completa para acomodar mesas o ajustar su tamaño (1×1, 2×1, 2×2).
                   </Text>
                 </View>
+              </View>
+
+              <View style={styles.floorActionButtons}>
+                <Pressable
+                  onPress={() => setFloorMapEditorOpen(true)}
+                  style={[
+                    styles.primaryBtn,
+                    styles.flexBtn,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <MapIcon size={16} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>
+                    Abrir editor en pantalla completa
+                  </Text>
+                </Pressable>
+
                 <Pressable
                   onPress={() => {
+                    setReturnToFloorEditor(false);
                     setEditingTableId(null);
                     setTableEditorOpen(true);
                   }}
-                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
-                  <Plus size={16} color="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>Nueva mesa</Text>
+                  style={[
+                    styles.outlineActionBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Plus size={16} color={colors.ink} />
+                  <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
+                    Nueva mesa
+                  </Text>
                 </Pressable>
               </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
               <View style={styles.switchRow}>
                 <View style={styles.switchInfo}>
@@ -1906,7 +1935,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                     Usar Croquis en Meseros y TPV
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Si lo apagas, Meseros y TPV usan tarjetas simples.
+                    Si lo apagas, Meseros y TPV muestran tarjetas simples.
                   </Text>
                 </View>
                 <Switch
@@ -1921,134 +1950,25 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
-              <View style={styles.gridScaleRow}>
-                <View style={styles.gridScaleBox}>
-                  <Text style={[styles.gridScaleLabel, { color: colors.inkSecondary }]}>
-                    Columnas (X)
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Dibujar sillas alrededor (opcional)
                   </Text>
-                  <View style={styles.gridStepControls}>
-                    <Pressable
-                      onPress={() => {
-                        const next = clampFloorGridConfig(
-                          posLayoutPrefs.floorMapCols - 1,
-                          posLayoutPrefs.floorMapRows
-                        );
-                        setFloorMapDimensions(next.cols, next.rows);
-                        patchDraftLayout({
-                          floorMapCols: next.cols,
-                          floorMapRows: next.rows,
-                        });
-                      }}
-                      style={[
-                        styles.stepBtnSmall,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Minus size={14} color={colors.ink} />
-                    </Pressable>
-                    <Text style={[styles.stepValSmall, { color: colors.ink }]}>
-                      {posLayoutPrefs.floorMapCols}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        const next = clampFloorGridConfig(
-                          posLayoutPrefs.floorMapCols + 1,
-                          posLayoutPrefs.floorMapRows
-                        );
-                        setFloorMapDimensions(next.cols, next.rows);
-                        patchDraftLayout({
-                          floorMapCols: next.cols,
-                          floorMapRows: next.rows,
-                        });
-                      }}
-                      style={[
-                        styles.stepBtnSmall,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Plus size={14} color={colors.ink} />
-                    </Pressable>
-                  </View>
-                </View>
-
-                <View style={styles.gridScaleBox}>
-                  <Text style={[styles.gridScaleLabel, { color: colors.inkSecondary }]}>
-                    Filas (Y)
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Apagado por defecto para que las mesas sean más amplias y fáciles de
+                    leer en celular.
                   </Text>
-                  <View style={styles.gridStepControls}>
-                    <Pressable
-                      onPress={() => {
-                        const next = clampFloorGridConfig(
-                          posLayoutPrefs.floorMapCols,
-                          posLayoutPrefs.floorMapRows - 1
-                        );
-                        setFloorMapDimensions(next.cols, next.rows);
-                        patchDraftLayout({
-                          floorMapCols: next.cols,
-                          floorMapRows: next.rows,
-                        });
-                      }}
-                      style={[
-                        styles.stepBtnSmall,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Minus size={14} color={colors.ink} />
-                    </Pressable>
-                    <Text style={[styles.stepValSmall, { color: colors.ink }]}>
-                      {posLayoutPrefs.floorMapRows}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        const next = clampFloorGridConfig(
-                          posLayoutPrefs.floorMapCols,
-                          posLayoutPrefs.floorMapRows + 1
-                        );
-                        setFloorMapDimensions(next.cols, next.rows);
-                        patchDraftLayout({
-                          floorMapCols: next.cols,
-                          floorMapRows: next.rows,
-                        });
-                      }}
-                      style={[
-                        styles.stepBtnSmall,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Plus size={14} color={colors.ink} />
-                    </Pressable>
-                  </View>
                 </View>
+                <Switch
+                  value={posLayoutPrefs.showFloorChairs}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ showFloorChairs: v });
+                    patchDraftLayout({ showFloorChairs: v });
+                  }}
+                  color={colors.primary}
+                />
               </View>
-
-              <FloorMapView
-                tables={catalog.tables}
-                gridCols={posLayoutPrefs.floorMapCols}
-                gridRows={posLayoutPrefs.floorMapRows}
-                editable
-                showZoneAndCapacity
-                onMoveTable={(tableId, gridX, gridY) => {
-                  moveTableOnFloor(tableId, gridX, gridY);
-                  setToast('Posición actualizada en el croquis');
-                }}
-                onPressTable={(tableId) => {
-                  setEditingTableId(tableId);
-                  setTableEditorOpen(true);
-                }}
-              />
-
-              <Text style={[styles.panelSub, { color: colors.inkMuted }]}>
-                Arrastra cualquier mesa a otra celda para acomodar o intercambiar;
-                tócala para cambiar forma, comensales, escala X×Y o color.
-              </Text>
             </View>
 
             <View
@@ -2368,6 +2288,43 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         </View>
       )}
 
+      <FloorMapEditorModal
+        visible={floorMapEditorOpen}
+        tables={catalog.tables}
+        gridCols={posLayoutPrefs.floorMapCols}
+        gridRows={posLayoutPrefs.floorMapRows}
+        showChairs={posLayoutPrefs.showFloorChairs}
+        onClose={() => setFloorMapEditorOpen(false)}
+        onChangeGridSize={(cols, rows) => {
+          setFloorMapDimensions(cols, rows);
+          patchDraftLayout({ floorMapCols: cols, floorMapRows: rows });
+        }}
+        onToggleChairs={(next) => {
+          updatePosLayoutPrefs({ showFloorChairs: next });
+          patchDraftLayout({ showFloorChairs: next });
+        }}
+        onMoveTable={(tableId, gridX, gridY) => {
+          moveTableOnFloor(tableId, gridX, gridY);
+          setToast('Posición actualizada en el croquis');
+        }}
+        onUpdateTableQuick={(tableId, patch) => {
+          updateTable(tableId, patch);
+          setToast('Tamaño o forma actualizada');
+        }}
+        onOpenNewTable={() => {
+          setEditingTableId(null);
+          setReturnToFloorEditor(true);
+          setFloorMapEditorOpen(false);
+          setTableEditorOpen(true);
+        }}
+        onOpenEditTable={(tableId) => {
+          setEditingTableId(tableId);
+          setReturnToFloorEditor(true);
+          setFloorMapEditorOpen(false);
+          setTableEditorOpen(true);
+        }}
+      />
+
       <TableEditorModal
         visible={tableEditorOpen}
         table={
@@ -2384,9 +2341,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         )}
         maxCols={posLayoutPrefs.floorMapCols}
         maxRows={posLayoutPrefs.floorMapRows}
+        showChairs={posLayoutPrefs.showFloorChairs}
         onClose={() => {
           setTableEditorOpen(false);
           setEditingTableId(null);
+          if (returnToFloorEditor) {
+            setReturnToFloorEditor(false);
+            setFloorMapEditorOpen(true);
+          }
         }}
         onSave={(input) => {
           if (input.tableId) {
@@ -2418,6 +2380,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             deleteTable(tableId);
             setTableEditorOpen(false);
             setEditingTableId(null);
+            if (returnToFloorEditor) {
+              setReturnToFloorEditor(false);
+              setFloorMapEditorOpen(true);
+            }
             setToast('Mesa eliminada');
           } catch (err) {
             setToast(
@@ -3021,40 +2987,23 @@ const styles = StyleSheet.create({
     gap: 12,
     flexWrap: 'wrap',
   },
-  gridScaleRow: {
+  floorActionButtons: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 10,
   },
-  gridScaleBox: {
+  flexBtn: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 210,
+  },
+  outlineActionBtn: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  gridScaleLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  gridStepControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepBtnSmall: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  stepValSmall: {
-    fontSize: 14,
-    fontWeight: '800',
-    minWidth: 22,
-    textAlign: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
   },
 });

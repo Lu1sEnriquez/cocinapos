@@ -636,8 +636,13 @@ export default function WaiterScreen() {
         : []),
     ];
 
-    return (
-      <ScrollView contentContainerStyle={styles.mapContainer}>
+    const useFloorMap =
+      posLayoutPrefs.enableFloorMap &&
+      selectedZone !== ZONE_TAKEOUT &&
+      catalog.tables.length > 0;
+
+    const topSection = (
+      <>
         {/* Compact 1-row KPI Strip */}
         <View style={styles.kpiRow}>
           {kpiItems.map((kpi) => (
@@ -773,50 +778,82 @@ export default function WaiterScreen() {
             <Text style={styles.takeoutBtnText}>Para llevar</Text>
           </Pressable>
         </View>
+      </>
+    );
 
-        {/* Dining Tables: Visual Floor Map OR Classic Card Grid */}
-        {posLayoutPrefs.enableFloorMap &&
-        selectedZone !== ZONE_TAKEOUT &&
-        catalog.tables.length > 0 ? (
-          <FloorMapView
-            tables={catalog.tables}
-            gridCols={posLayoutPrefs.floorMapCols}
-            gridRows={posLayoutPrefs.floorMapRows}
-            editable={false}
-            dimmedTableIds={
-              selectedZone === 'ALL'
-                ? undefined
-                : new Set(
-                    catalog.tables
-                      .filter((t) => (t.zone.trim() || 'Salón') !== selectedZone)
-                      .map((t) => t.id)
-                  )
-            }
-            statusByTableId={
-              new Map<string, FloorTableVisualStatus>(
-                tableModels.map((model) => {
-                  const elapsed = model.sinceIso
-                    ? formatElapsedMinutes(model.sinceIso, nowMs)
-                    : null;
-                  return [
-                    model.table.id,
-                    {
-                      isOccupied: Boolean(model.openOrder),
-                      hasReady: (model.summary?.readyCount ?? 0) > 0,
-                      hasHeld: model.heldCourses.length > 0,
-                      folio: model.openOrder?.displayNumber,
-                      totalCents: model.openOrder?.totalCents,
-                      roundCount: model.roundCount,
-                      elapsedLabel: elapsed?.label,
-                    },
-                  ];
-                })
-              )
-            }
-            showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
-            onPressTable={(tableId) => handleOpenTable(tableId)}
-          />
-        ) : filteredTableModels.length > 0 ? (
+    if (useFloorMap) {
+      return (
+        <View style={styles.floorFullWrap}>
+          <View style={styles.floorTopPad}>{topSection}</View>
+          <View style={styles.floorCanvasFlex}>
+            <FloorMapView
+              tables={catalog.tables}
+              gridCols={posLayoutPrefs.floorMapCols}
+              gridRows={posLayoutPrefs.floorMapRows}
+              editable={false}
+              fillHeight
+              showChairs={posLayoutPrefs.showFloorChairs}
+              dimmedTableIds={
+                selectedZone === 'ALL'
+                  ? undefined
+                  : new Set(
+                      catalog.tables
+                        .filter((t) => (t.zone.trim() || 'Salón') !== selectedZone)
+                        .map((t) => t.id)
+                    )
+              }
+              statusByTableId={
+                new Map<string, FloorTableVisualStatus>(
+                  tableModels.map((model) => {
+                    const elapsed = model.sinceIso
+                      ? formatElapsedMinutes(model.sinceIso, nowMs)
+                      : null;
+                    return [
+                      model.table.id,
+                      {
+                        isOccupied: Boolean(model.openOrder),
+                        hasReady: (model.summary?.readyCount ?? 0) > 0,
+                        hasHeld: model.heldCourses.length > 0,
+                        folio: model.openOrder?.displayNumber,
+                        totalCents: model.openOrder?.totalCents,
+                        roundCount: model.roundCount,
+                        elapsedLabel: elapsed?.label,
+                      },
+                    ];
+                  })
+                )
+              }
+              showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+              onPressTable={(tableId) => handleOpenTable(tableId)}
+            />
+          </View>
+          {showTakeoutSection ? (
+            <Pressable
+              onPress={() => setSelectedZone(ZONE_TAKEOUT)}
+              style={[
+                styles.takeoutBottomStrip,
+                {
+                  backgroundColor: colors.surface,
+                  borderTopColor: colors.border,
+                },
+              ]}>
+              <ShoppingBag size={15} color={colors.primary} />
+              <Text style={[styles.takeoutStripText, { color: colors.ink }]}>
+                {noTableOpenOrders.length} pedido(s) sin mesa / para llevar · Toca para
+                ver
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
+
+    return (
+      <ScrollView contentContainerStyle={styles.mapContainer}>
+        {topSection}
+
+        {/* Classic Card Grid */}
+        {filteredTableModels.length > 0 ? (
           <View style={styles.tableGrid}>
             {filteredTableModels.map((model) => {
               const { table, openOrder, roundCount, sinceIso } = model;
@@ -3074,5 +3111,30 @@ const styles = StyleSheet.create({
   viewModeToggleText: {
     fontSize: 12,
     fontWeight: '800',
+  },
+  floorFullWrap: {
+    flex: 1,
+  },
+  floorTopPad: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 6,
+    gap: 8,
+  },
+  floorCanvasFlex: {
+    flex: 1,
+  },
+  takeoutBottomStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderTopWidth: 1,
+  },
+  takeoutStripText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

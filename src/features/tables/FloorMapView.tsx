@@ -3,7 +3,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
@@ -26,14 +25,16 @@ import {
   type FloorTableVisualStatus,
 } from './TableShapeSvg';
 
-const CELL_GAP = 6;
-const BOARD_PADDING = 10;
+const CELL_GAP = 8;
+const BOARD_PADDING = 14;
 
 interface FloorMapViewProps {
   tables: readonly SeedDiningTable[];
   gridCols: number;
   gridRows: number;
   editable?: boolean;
+  showChairs?: boolean;
+  fillHeight?: boolean;
   zoomScale?: number;
   selectedTableId?: string | null;
   dimmedTableIds?: ReadonlySet<string>;
@@ -51,6 +52,7 @@ interface DraggableFloorTableItemProps {
   cellSize: number;
   step: number;
   editable: boolean;
+  showChairs: boolean;
   isSelected: boolean;
   dimmed: boolean;
   status?: FloorTableVisualStatus;
@@ -68,6 +70,7 @@ function DraggableFloorTableItem({
   cellSize,
   step,
   editable,
+  showChairs,
   isSelected,
   dimmed,
   status,
@@ -128,7 +131,7 @@ function DraggableFloorTableItem({
     .minDistance(8)
     .onStart(() => {
       isDraggingSv.value = 1;
-      scale.value = withSpring(1.06, { damping: 16 });
+      scale.value = withSpring(1.05, { damping: 16 });
       lastPreviewKey.value = '';
       runOnJS(setDragging)(true);
     })
@@ -195,13 +198,14 @@ function DraggableFloorTableItem({
           onPress={onPress}
           style={({ pressed }) => [
             styles.tableHitbox,
-            pressed && !dragging && { opacity: 0.84 },
+            pressed && !dragging && { opacity: 0.85 },
           ]}>
           <TableShapeSvg
             table={table}
             width={itemW}
             height={itemH}
             status={status}
+            showChairs={showChairs}
             showZoneAndCapacity={showZoneAndCapacity}
             isSelected={isSelected}
             isDragging={dragging}
@@ -218,6 +222,8 @@ export function FloorMapView({
   gridCols,
   gridRows,
   editable = false,
+  showChairs = false,
+  fillHeight = false,
   zoomScale = 1,
   selectedTableId = null,
   dimmedTableIds,
@@ -240,7 +246,6 @@ export function FloorMapView({
     [tables, clamped]
   );
 
-  // If extra tables overflow rows automatically, grow vertical canvas cleanly
   const effectiveRows = useMemo(() => {
     let maxBottom = clamped.rows;
     for (const r of rects) {
@@ -256,14 +261,14 @@ export function FloorMapView({
     }
   };
 
-  const baseAvailable = Math.max(300, containerWidth || 360);
+  const baseAvailable = Math.max(320, containerWidth || 380);
   const fitCellSize = Math.floor(
     (baseAvailable - BOARD_PADDING * 2 - (clamped.cols - 1) * CELL_GAP) /
       clamped.cols
   );
-  const minReadableCell = editable ? 64 : 74;
+  const minReadableCell = editable ? 86 : 92;
   const cellSize = Math.round(
-    Math.max(minReadableCell, Math.min(138, fitCellSize)) * zoomScale
+    Math.max(minReadableCell, Math.min(152, fitCellSize)) * zoomScale
   );
   const step = cellSize + CELL_GAP;
   const boardWidth =
@@ -276,110 +281,109 @@ export function FloorMapView({
     [rects]
   );
 
-  const gridLineColor = isDark
-    ? 'rgba(148, 163, 184, 0.16)'
-    : 'rgba(100, 116, 139, 0.18)';
+  // Subtle matte floor canvas makes crisp white tables stand out clearly
+  const floorBg = isDark ? '#0B1220' : '#EAEFF5';
+  const subtleCellBorder = isDark
+    ? 'rgba(148, 163, 184, 0.11)'
+    : 'rgba(15, 23, 42, 0.065)';
 
   return (
     <View
       onLayout={handleLayout}
       style={[
         styles.outerFrame,
+        fillHeight && styles.outerFill,
         {
-          backgroundColor: isDark ? '#0B1220' : '#F8FAFC',
+          backgroundColor: floorBg,
           borderColor: colors.border,
         },
       ]}>
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator
-        contentContainerStyle={styles.hScrollContent}>
-        <View
-          style={[
-            styles.boardCanvas,
-            {
-              width: boardWidth,
-              height: boardHeight,
-            },
-          ]}>
-          {/* Blueprint grid cells */}
-          {Array.from({ length: effectiveRows }).map((_, rowIdx) =>
-            Array.from({ length: clamped.cols }).map((__, colIdx) => (
+        style={fillHeight ? styles.outerFill : undefined}
+        contentContainerStyle={styles.vScrollContent}
+        showsVerticalScrollIndicator={fillHeight}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator
+          contentContainerStyle={styles.hScrollContent}>
+          <View
+            style={[
+              styles.boardCanvas,
+              {
+                width: boardWidth,
+                height: boardHeight,
+              },
+            ]}>
+            {/* Ultra-subtle alignment guides shown ONLY while editing */}
+            {editable
+              ? Array.from({ length: effectiveRows }).map((_, rowIdx) =>
+                  Array.from({ length: clamped.cols }).map((__, colIdx) => (
+                    <View
+                      key={`cell-${colIdx}-${rowIdx}`}
+                      pointerEvents="none"
+                      style={[
+                        styles.gridCell,
+                        {
+                          left: BOARD_PADDING + colIdx * step,
+                          top: BOARD_PADDING + rowIdx * step,
+                          width: cellSize,
+                          height: cellSize,
+                          borderColor: subtleCellBorder,
+                        },
+                      ]}
+                    />
+                  ))
+                )
+              : null}
+
+            {/* Snap highlight only while actively dragging a table */}
+            {editable && dragPreview ? (
               <View
-                key={`cell-${colIdx}-${rowIdx}`}
                 pointerEvents="none"
                 style={[
-                  styles.gridCell,
+                  styles.snapPreviewBox,
                   {
-                    left: BOARD_PADDING + colIdx * step,
-                    top: BOARD_PADDING + rowIdx * step,
-                    width: cellSize,
-                    height: cellSize,
-                    borderColor: gridLineColor,
-                    borderStyle: editable ? 'dashed' : 'solid',
-                    backgroundColor: editable
-                      ? isDark
-                        ? 'rgba(30, 41, 59, 0.35)'
-                        : 'rgba(255, 255, 255, 0.55)'
-                      : 'transparent',
+                    left: BOARD_PADDING + dragPreview.x * step,
+                    top: BOARD_PADDING + dragPreview.y * step,
+                    width:
+                      dragPreview.spanW * cellSize +
+                      (dragPreview.spanW - 1) * CELL_GAP,
+                    height:
+                      dragPreview.spanH * cellSize +
+                      (dragPreview.spanH - 1) * CELL_GAP,
+                    borderColor: colors.primary,
+                    backgroundColor: colors.primarySoft,
                   },
-                ]}>
-                {editable ? (
-                  <Text
-                    style={[styles.coordLabel, { color: colors.inkMuted }]}
-                    numberOfLines={1}>
-                    {colIdx + 1},{rowIdx + 1}
-                  </Text>
-                ) : null}
-              </View>
-            ))
-          )}
-
-          {/* Snap target preview while dragging */}
-          {editable && dragPreview ? (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.snapPreviewBox,
-                {
-                  left: BOARD_PADDING + dragPreview.x * step,
-                  top: BOARD_PADDING + dragPreview.y * step,
-                  width:
-                    dragPreview.spanW * cellSize + (dragPreview.spanW - 1) * CELL_GAP,
-                  height:
-                    dragPreview.spanH * cellSize + (dragPreview.spanH - 1) * CELL_GAP,
-                  borderColor: colors.primary,
-                  backgroundColor: colors.primarySoft,
-                },
-              ]}
-            />
-          ) : null}
-
-          {/* Tables */}
-          {tables.map((tbl) => {
-            const rect = rectByTableId.get(tbl.id);
-            if (!rect) return null;
-            return (
-              <DraggableFloorTableItem
-                key={tbl.id}
-                table={tbl}
-                rect={rect}
-                cols={clamped.cols}
-                rows={effectiveRows}
-                cellSize={cellSize}
-                step={step}
-                editable={editable}
-                isSelected={selectedTableId === tbl.id}
-                dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
-                status={statusByTableId?.get(tbl.id)}
-                showZoneAndCapacity={showZoneAndCapacity}
-                onPress={() => onPressTable?.(tbl.id)}
-                onDragPreview={setDragPreview}
-                onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
+                ]}
               />
-            );
-          })}
-        </View>
+            ) : null}
+
+            {tables.map((tbl) => {
+              const rect = rectByTableId.get(tbl.id);
+              if (!rect) return null;
+              return (
+                <DraggableFloorTableItem
+                  key={tbl.id}
+                  table={tbl}
+                  rect={rect}
+                  cols={clamped.cols}
+                  rows={effectiveRows}
+                  cellSize={cellSize}
+                  step={step}
+                  editable={editable}
+                  showChairs={showChairs}
+                  isSelected={selectedTableId === tbl.id}
+                  dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
+                  status={statusByTableId?.get(tbl.id)}
+                  showZoneAndCapacity={showZoneAndCapacity}
+                  onPress={() => onPressTable?.(tbl.id)}
+                  onDragPreview={setDragPreview}
+                  onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
+                />
+              );
+            })}
+          </View>
+        </ScrollView>
       </ScrollView>
     </View>
   );
@@ -391,9 +395,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+  outerFill: {
+    flex: 1,
+    borderRadius: 0,
+    borderWidth: 0,
+  },
+  vScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
   hScrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
+    alignItems: 'center',
   },
   boardCanvas: {
     position: 'relative',
@@ -401,19 +415,13 @@ const styles = StyleSheet.create({
   gridCell: {
     position: 'absolute',
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 4,
-  },
-  coordLabel: {
-    fontSize: 9,
-    fontWeight: '600',
-    opacity: 0.65,
+    borderRadius: 14,
   },
   snapPreviewBox: {
     position: 'absolute',
     borderWidth: 2,
     borderStyle: 'dashed',
-    borderRadius: 12,
+    borderRadius: 16,
     zIndex: 5,
   },
   tableSlotAbs: {

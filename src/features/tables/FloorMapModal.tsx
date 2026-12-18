@@ -6,13 +6,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { buildWaiterTableModels } from '@/domain/kitchen/waiterRound';
-import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
 import { FloorMapView } from './FloorMapView';
@@ -24,6 +23,7 @@ interface FloorMapModalProps {
   openOrders: readonly PersistedOrderRecord[];
   activeTableId: string | null;
   enableFloorMap: boolean;
+  showChairs?: boolean;
   gridCols: number;
   gridRows: number;
   showTableZoneAndCapacity: boolean;
@@ -38,6 +38,7 @@ export function FloorMapModal({
   openOrders,
   activeTableId,
   enableFloorMap,
+  showChairs = false,
   gridCols,
   gridRows,
   showTableZoneAndCapacity,
@@ -46,8 +47,6 @@ export function FloorMapModal({
   onClose,
 }: FloorMapModalProps) {
   const { colors } = useAppTheme();
-  const { width } = useWindowDimensions();
-  const isFullScreen = width < 820;
   const [selectedZone, setSelectedZone] = useState<string>('ALL');
   const [nowMs] = useState(() => Date.now());
 
@@ -100,220 +99,207 @@ export function FloorMapModal({
 
   if (!visible) return null;
 
-  const content = (
-    <View
-      style={[
-        styles.sheet,
-        isFullScreen
-          ? [styles.sheetFull, { backgroundColor: colors.canvas }]
-          : [
-              styles.sheetCard,
-              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
-            ],
-      ]}>
-      <View
-        style={[
-          styles.header,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
-        ]}>
-        <View style={styles.headerLeft}>
-          <Utensils size={18} color={colors.primary} />
-          <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-            Mesas del salón
-          </Text>
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={onClose}>
+      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.canvas }]}>
+        <View
+          style={[
+            styles.header,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}>
+          <View style={styles.headerLeft}>
+            <Utensils size={18} color={colors.primary} />
+            <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
+              Croquis del salón
+            </Text>
+          </View>
+
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={() => onToggleFloorMap(!enableFloorMap)}
+              style={[
+                styles.modePill,
+                {
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.primarySoft,
+                },
+              ]}>
+              {enableFloorMap ? (
+                <LayoutGrid size={14} color={colors.primary} />
+              ) : (
+                <MapIcon size={14} color={colors.primary} />
+              )}
+              <Text style={[styles.modePillText, { color: colors.primary }]}>
+                {enableFloorMap ? 'Tarjetas' : 'Croquis'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+              <X size={18} color={colors.ink} />
+            </Pressable>
+          </View>
         </View>
 
-        <View style={styles.headerActions}>
-          <Pressable
-            onPress={() => onToggleFloorMap(!enableFloorMap)}
-            style={[
-              styles.modePill,
-              {
-                borderColor: colors.primaryBorder,
-                backgroundColor: colors.primarySoft,
-              },
-            ]}>
-            {enableFloorMap ? (
-              <LayoutGrid size={14} color={colors.primary} />
-            ) : (
-              <MapIcon size={14} color={colors.primary} />
-            )}
-            <Text style={[styles.modePillText, { color: colors.primary }]}>
-              {enableFloorMap ? 'Tarjetas' : 'Croquis'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={onClose}
-            hitSlop={8}
-            style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
-            <X size={18} color={colors.ink} />
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.zoneBar}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.zoneScroll}>
-          <Pressable
-            onPress={() => {
-              onSelectTable(null);
-              onClose();
-            }}
-            style={[
-              styles.mostradorChip,
-              {
-                borderColor:
-                  activeTableId === null ? colors.primary : colors.borderStrong,
-                backgroundColor:
-                  activeTableId === null ? colors.primarySoft : colors.surface,
-              },
-            ]}>
-            <ShoppingBag
-              size={13}
-              color={activeTableId === null ? colors.primary : colors.inkSecondary}
-            />
-            <Text
+        <View
+          style={[
+            styles.zoneBar,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.zoneScroll}>
+            <Pressable
+              onPress={() => {
+                onSelectTable(null);
+                onClose();
+              }}
               style={[
-                styles.zoneText,
-                { color: activeTableId === null ? colors.primary : colors.ink },
+                styles.mostradorChip,
+                {
+                  borderColor:
+                    activeTableId === null ? colors.primary : colors.borderStrong,
+                  backgroundColor:
+                    activeTableId === null ? colors.primarySoft : colors.surfaceSubtle,
+                },
               ]}>
-              Mostrador / Sin mesa
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setSelectedZone('ALL')}
-            style={[
-              styles.zoneChip,
-              {
-                borderColor: selectedZone === 'ALL' ? colors.primary : colors.borderStrong,
-                backgroundColor: selectedZone === 'ALL' ? colors.primary : colors.surface,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.zoneText,
-                { color: selectedZone === 'ALL' ? '#FFFFFF' : colors.ink },
-              ]}>
-              Todas
-            </Text>
-          </Pressable>
-
-          {zones.map((z) => {
-            const active = selectedZone === z;
-            return (
-              <Pressable
-                key={z}
-                onPress={() => setSelectedZone(z)}
+              <ShoppingBag
+                size={13}
+                color={activeTableId === null ? colors.primary : colors.inkSecondary}
+              />
+              <Text
                 style={[
-                  styles.zoneChip,
-                  {
-                    borderColor: active ? colors.primary : colors.borderStrong,
-                    backgroundColor: active ? colors.primary : colors.surface,
-                  },
+                  styles.zoneText,
+                  { color: activeTableId === null ? colors.primary : colors.ink },
                 ]}>
-                <Text
-                  style={[
-                    styles.zoneText,
-                    { color: active ? '#FFFFFF' : colors.ink },
-                  ]}>
-                  {z}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+                Mostrador / Sin mesa
+              </Text>
+            </Pressable>
 
-      <ScrollView contentContainerStyle={styles.body}>
-        {enableFloorMap ? (
-          <FloorMapView
-            tables={tables}
-            gridCols={gridCols}
-            gridRows={gridRows}
-            editable={false}
-            selectedTableId={activeTableId}
-            dimmedTableIds={dimmedTableIds}
-            statusByTableId={statusByTableId}
-            showZoneAndCapacity={showTableZoneAndCapacity}
-            onPressTable={(tableId) => {
-              onSelectTable(tableId);
-              onClose();
-            }}
-          />
-        ) : (
-          <View style={styles.cardsGrid}>
-            {filteredModels.map((model) => {
-              const { table, openOrder } = model;
-              const isSelected = activeTableId === table.id;
-              const isOccupied = Boolean(openOrder);
-              const accent = table.color ?? colors.primary;
+            <Pressable
+              onPress={() => setSelectedZone('ALL')}
+              style={[
+                styles.zoneChip,
+                {
+                  borderColor: selectedZone === 'ALL' ? colors.primary : colors.borderStrong,
+                  backgroundColor:
+                    selectedZone === 'ALL' ? colors.primary : colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.zoneText,
+                  { color: selectedZone === 'ALL' ? '#FFFFFF' : colors.ink },
+                ]}>
+                Todas
+              </Text>
+            </Pressable>
+
+            {zones.map((z) => {
+              const active = selectedZone === z;
               return (
                 <Pressable
-                  key={table.id}
-                  onPress={() => {
-                    onSelectTable(table.id);
-                    onClose();
-                  }}
+                  key={z}
+                  onPress={() => setSelectedZone(z)}
                   style={[
-                    styles.cardItem,
+                    styles.zoneChip,
                     {
-                      backgroundColor: isSelected
-                        ? colors.primarySoft
-                        : colors.surface,
-                      borderColor: isSelected
-                        ? colors.primary
-                        : isOccupied
-                          ? accent
-                          : colors.border,
-                      borderWidth: isSelected || isOccupied ? 2 : 1,
+                      borderColor: active ? colors.primary : colors.borderStrong,
+                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                     },
                   ]}>
-                  <Text style={[styles.cardTitle, { color: colors.ink }]} numberOfLines={1}>
-                    {table.name}
-                  </Text>
-                  {showTableZoneAndCapacity ? (
-                    <Text style={[styles.cardMeta, { color: colors.inkMuted }]} numberOfLines={1}>
-                      {table.zone || 'Salón'} · {table.capacity} pers.
-                    </Text>
-                  ) : null}
                   <Text
                     style={[
-                      styles.cardStatus,
-                      { color: isOccupied ? accent : colors.inkSecondary },
+                      styles.zoneText,
+                      { color: active ? '#FFFFFF' : colors.ink },
                     ]}>
-                    {openOrder
-                      ? `#${openOrder.displayNumber} · ${formatCurrencyCents(openOrder.totalCents)}`
-                      : 'Libre'}
+                    {z}
                   </Text>
                 </Pressable>
               );
             })}
-          </View>
-        )}
-      </ScrollView>
-    </View>
-  );
+          </ScrollView>
+        </View>
 
-  return (
-    <Modal
-      visible={visible}
-      animationType={isFullScreen ? 'slide' : 'fade'}
-      transparent={!isFullScreen}
-      presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
-      onRequestClose={onClose}>
-      {isFullScreen ? (
-        <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-          {content}
-        </ModalSafeAreaView>
-      ) : (
-        <ModalSafeBackdrop isFullScreen={false} style={styles.backdrop}>
-          {content}
-        </ModalSafeBackdrop>
-      )}
+        {enableFloorMap ? (
+          <View style={styles.mapFill}>
+            <FloorMapView
+              tables={tables}
+              gridCols={gridCols}
+              gridRows={gridRows}
+              editable={false}
+              fillHeight
+              showChairs={showChairs}
+              selectedTableId={activeTableId}
+              dimmedTableIds={dimmedTableIds}
+              statusByTableId={statusByTableId}
+              showZoneAndCapacity={showTableZoneAndCapacity}
+              onPressTable={(tableId) => {
+                onSelectTable(tableId);
+                onClose();
+              }}
+            />
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={styles.cardsBody}>
+            <View style={styles.cardsGrid}>
+              {filteredModels.map((model) => {
+                const { table, openOrder } = model;
+                const isSelected = activeTableId === table.id;
+                const isOccupied = Boolean(openOrder);
+                const accent = table.color ?? colors.primary;
+                return (
+                  <Pressable
+                    key={table.id}
+                    onPress={() => {
+                      onSelectTable(table.id);
+                      onClose();
+                    }}
+                    style={[
+                      styles.cardItem,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.primarySoft
+                          : colors.surface,
+                        borderColor: isSelected
+                          ? colors.primary
+                          : isOccupied
+                            ? accent
+                            : colors.border,
+                        borderWidth: isSelected || isOccupied ? 2 : 1,
+                      },
+                    ]}>
+                    <Text style={[styles.cardTitle, { color: colors.ink }]} numberOfLines={1}>
+                      {table.name}
+                    </Text>
+                    {showTableZoneAndCapacity ? (
+                      <Text style={[styles.cardMeta, { color: colors.inkMuted }]} numberOfLines={1}>
+                        {table.zone || 'Salón'} · {table.capacity} pers.
+                      </Text>
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.cardStatus,
+                        { color: isOccupied ? accent : colors.inkSecondary },
+                      ]}>
+                      {openOrder
+                        ? `#${openOrder.displayNumber} · ${formatCurrencyCents(openOrder.totalCents)}`
+                        : 'Libre'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+        )}
+      </ModalSafeAreaView>
     </Modal>
   );
 }
@@ -322,32 +308,12 @@ const styles = StyleSheet.create({
   fullRoot: {
     flex: 1,
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.56)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  sheet: {
-    overflow: 'hidden',
-  },
-  sheetFull: {
-    flex: 1,
-  },
-  sheetCard: {
-    width: '100%',
-    maxWidth: 860,
-    maxHeight: '90%',
-    borderRadius: 18,
-    borderWidth: 1,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     borderBottomWidth: 1,
     gap: 10,
   },
@@ -387,8 +353,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   zoneBar: {
-    paddingVertical: 10,
+    paddingVertical: 9,
     paddingHorizontal: 14,
+    borderBottomWidth: 1,
   },
   zoneScroll: {
     gap: 8,
@@ -413,9 +380,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  body: {
-    paddingHorizontal: 14,
-    paddingBottom: 16,
+  mapFill: {
+    flex: 1,
+  },
+  cardsBody: {
+    padding: 14,
   },
   cardsGrid: {
     flexDirection: 'row',
@@ -423,10 +392,10 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   cardItem: {
-    flexBasis: 140,
+    flexBasis: 148,
     flexGrow: 1,
     borderRadius: 12,
-    padding: 12,
+    padding: 14,
     gap: 4,
   },
   cardTitle: {
