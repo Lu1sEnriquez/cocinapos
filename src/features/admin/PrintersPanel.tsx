@@ -1,4 +1,4 @@
-import { Bluetooth, Check, Monitor, Plus, Printer, Search, Trash2 } from 'lucide-react-native';
+import { Bluetooth, Check, Plus, Printer, Search, Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,16 +19,12 @@ import type {
   LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
 import type { SeedStation } from '@/data/seed/taqueriaSeed';
-import type { ConnectedLanDevice } from '@/domain/sync/localHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface PrintersPanelProps {
   printers: readonly PrinterConfig[];
   stations: readonly SeedStation[];
   autoPrintKitchenOnSend: boolean;
-  connectedDevices?: readonly ConnectedLanDevice[];
-  kdsStationAssignments?: Readonly<Record<string, string[]>>;
-  onSetKdsStationAssignment?: (deviceCode: string, stationIds: string[]) => void;
   onToggleAutoPrintKitchen: (enabled: boolean) => void;
   onAddPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   onUpdatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
@@ -43,9 +39,6 @@ export function PrintersPanel({
   printers,
   stations,
   autoPrintKitchenOnSend,
-  connectedDevices = [],
-  kdsStationAssignments = {},
-  onSetKdsStationAssignment,
   onToggleAutoPrintKitchen,
   onAddPrinter,
   onUpdatePrinter,
@@ -80,7 +73,6 @@ export function PrintersPanel({
   const [btDevices, setBtDevices] = useState<PairedBluetoothPrinter[]>([]);
   const [btError, setBtError] = useState<string | null>(null);
   const [btScannedOnce, setBtScannedOnce] = useState(false);
-  const [newKdsCodeInput, setNewKdsCodeInput] = useState('');
 
   const handleDiscoverBluetooth = async () => {
     if (!onListBluetoothPrinters || btScanning) return;
@@ -741,165 +733,6 @@ export function PrintersPanel({
           })
         )}
       </View>
-
-      {/* Kitchen Display (KDS) Screens & Station Routing */}
-      {onSetKdsStationAssignment ? (
-        <View
-          style={[
-            styles.panel,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <View style={styles.titleRow}>
-            <Monitor size={18} color={colors.primary} />
-            <Text style={[styles.panelTitle, { color: colors.ink }]}>
-              Pantallas de Cocina (KDS) por estación
-            </Text>
-          </View>
-          <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-            Asigna qué estaciones ve cada tablet de cocina (ej. K1 → Plancha, K2 → Barra).
-            En cuanto se conecten por QR recibirán esta configuración automáticamente.
-          </Text>
-
-          {(() => {
-            const kdsCodes = Array.from(
-              new Set([
-                'K1',
-                ...Object.keys(kdsStationAssignments),
-                ...connectedDevices
-                  .filter((d) => d.role === 'KDS')
-                  .map((d) => d.deviceCode),
-              ])
-            ).sort();
-
-            return (
-              <View style={styles.discoverList}>
-                {kdsCodes.map((code) => {
-                  const liveDev = connectedDevices.find((d) => d.deviceCode === code);
-                  const assigned = kdsStationAssignments[code] ?? [];
-                  return (
-                    <View
-                      key={code}
-                      style={[
-                        styles.printerCard,
-                        {
-                          backgroundColor: colors.surfaceSubtle,
-                          borderColor: colors.border,
-                        },
-                      ]}>
-                      <View style={styles.printerTop}>
-                        <View style={styles.printerInfo}>
-                          <Text style={[styles.printerName, { color: colors.ink }]}>
-                            {code} · {liveDev?.deviceName ?? 'Pantalla Cocina'}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.printerMeta,
-                              {
-                                color: liveDev ? colors.success : colors.inkMuted,
-                              },
-                            ]}>
-                            {liveDev ? 'Conectada en vivo' : 'Preconfigurada por código'}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.pillRow}>
-                        <Pressable
-                          onPress={() => {
-                            onSetKdsStationAssignment(code, []);
-                            onToast(`${code}: todas las estaciones`);
-                          }}
-                          style={[
-                            styles.pill,
-                            {
-                              borderColor:
-                                assigned.length === 0
-                                  ? colors.primary
-                                  : colors.borderStrong,
-                              backgroundColor:
-                                assigned.length === 0 ? colors.primary : colors.surface,
-                            },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.pillText,
-                              { color: assigned.length === 0 ? '#FFFFFF' : colors.ink },
-                            ]}>
-                            Todas
-                          </Text>
-                        </Pressable>
-
-                        {stations.map((st) => {
-                          const active = assigned.includes(st.id);
-                          return (
-                            <Pressable
-                              key={st.id}
-                              onPress={() => {
-                                const next = active
-                                  ? assigned.filter((id) => id !== st.id)
-                                  : [...assigned, st.id];
-                                onSetKdsStationAssignment(code, next);
-                                onToast(`Estaciones actualizadas para ${code}`);
-                              }}
-                              style={[
-                                styles.pill,
-                                {
-                                  borderColor: active
-                                    ? colors.primary
-                                    : colors.borderStrong,
-                                  backgroundColor: active
-                                    ? colors.primary
-                                    : colors.surface,
-                                },
-                              ]}>
-                              <Text
-                                style={[
-                                  styles.pillText,
-                                  { color: active ? '#FFFFFF' : colors.ink },
-                                ]}>
-                                {st.name}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  );
-                })}
-
-                <View style={styles.rowGap}>
-                  <TextInput
-                    value={newKdsCodeInput}
-                    onChangeText={(txt) =>
-                      setNewKdsCodeInput(
-                        txt.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
-                      )
-                    }
-                    placeholder="Agregar código KDS (ej. K2)"
-                    placeholderTextColor={colors.inkMuted}
-                    style={[
-                      styles.input,
-                      styles.flexInput,
-                      { borderColor: colors.borderStrong, color: colors.ink },
-                    ]}
-                  />
-                  <Pressable
-                    onPress={() => {
-                      const clean = newKdsCodeInput.trim();
-                      if (!clean) return;
-                      onSetKdsStationAssignment(clean, []);
-                      setNewKdsCodeInput('');
-                      onToast(`Pantalla ${clean} agregada`);
-                    }}
-                    style={[styles.useIpBtn, { backgroundColor: colors.primary }]}>
-                    <Text style={styles.useIpBtnText}>Agregar</Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          })()}
-        </View>
-      ) : null}
     </View>
   );
 }

@@ -4,9 +4,9 @@ import {
   History,
   Layers,
   Package,
-  Palette,
   ReceiptText,
   RefreshCw,
+  Settings,
   ShoppingBag,
   Ticket,
   Users,
@@ -124,14 +124,14 @@ export function PosSidebar({
   const configItems: {
     id: SidebarDestination;
     label: string;
-    icon: typeof Palette;
+    icon: typeof Settings;
     subtitle?: string;
   }[] = [
     {
       id: 'APPEARANCE',
-      label: 'Configuración de tienda',
-      icon: Palette,
-      subtitle: `Logo, apariencia (${theme.brand.name}), bordes y mesas`,
+      label: 'Configuración',
+      icon: Settings,
+      subtitle: 'Tienda, impresoras, red local y apariencia',
     },
     {
       id: 'SWITCH_MODE',

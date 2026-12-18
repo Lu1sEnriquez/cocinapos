@@ -1,9 +1,10 @@
 import { Image } from 'expo-image';
-import { router, type Href } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   CreditCard,
   History,
@@ -11,45 +12,60 @@ import {
   LayoutGrid,
   List,
   Lock,
+  Monitor,
   Moon,
   Package,
   Palette,
   Plus,
   Printer,
-  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
   Smartphone,
   Store,
   Sun,
   Trash2,
   Utensils,
+  Wifi,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import type { PosViewMode } from '@/data/device-config/schemas';
 import type { TableShape } from '@/data/seed/taqueriaSeed';
+import type { KdsMode } from '@/domain/types';
+import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
+  DEFAULT_POS_LAYOUT_PREFS,
   usePosStore,
   type ModifierControlStyle,
+  type PosLayoutPrefs,
   type PosOperationMode,
   type TileBorderRadiusPreset,
   type TileVisualStyle,
 } from '@/store/usePosStore';
-
-import { BRAND_PALETTE_LIST, type ColorSchemeMode } from '@/ui/theme';
+import {
+  BRAND_PALETTE_LIST,
+  createAppTheme,
+  type BrandThemeId,
+  type ColorSchemeMode,
+} from '@/ui/theme';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { playPosSound } from '@/utils/posSounds';
@@ -66,18 +82,49 @@ const TABLE_COLORS = [
 type StoreConfigTab =
   | 'STORE'
   | 'CHANNELS'
-  | 'APPEARANCE'
   | 'TABLES'
-  | 'TEAM'
+  | 'PRINTERS'
+  | 'KDS_SCREENS'
   | 'LAN'
-  | 'PRINTERS';
+  | 'APPEARANCE'
+  | 'GENERAL'
+  | 'TEAM';
 
-export default function StoreSettingsScreen() {
-  const { colors } = useAppTheme();
+const VALID_TABS: readonly StoreConfigTab[] = [
+  'STORE',
+  'CHANNELS',
+  'TABLES',
+  'PRINTERS',
+  'KDS_SCREENS',
+  'LAN',
+  'APPEARANCE',
+  'GENERAL',
+  'TEAM',
+];
+
+function confirmAction(
+  title: string,
+  message: string,
+  confirmLabel: string,
+  onConfirm: () => void
+): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.confirm(`${title}\n\n${message}`)) {
+      onConfirm();
+    }
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancelar', style: 'cancel' },
+    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | null }) {
+  const systemScheme = useColorScheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 860;
   const {
-    isReady,
     catalog,
     brandThemeId,
     colorSchemeMode,
@@ -101,7 +148,6 @@ export default function StoreSettingsScreen() {
     kdsStationAssignments,
     printers,
     autoPrintKitchenOnSend,
-    bootstrap,
     setBrandTheme,
     setColorSchemeMode,
     setShowProductImages,
@@ -109,7 +155,6 @@ export default function StoreSettingsScreen() {
     setKdsMode,
     updateStoreProfile,
     updatePosLayoutPrefs,
-    applyOperationMode,
     updatePinSecurity,
     updateLanConfig,
     setNetworkRole,
@@ -137,16 +182,28 @@ export default function StoreSettingsScreen() {
     deletePaymentMethod,
   } = usePosStore();
 
-  const [selectedSection, setSelectedSection] = useState<StoreConfigTab | null>(null);
+  const [selectedSection, setSelectedSection] = useState<StoreConfigTab | null>(
+    initialTab
+  );
   const [toast, setToast] = useState<string | null>(null);
   const activeTab: StoreConfigTab = selectedSection ?? 'STORE';
 
-  // Store profile local edits
+  // STORE draft state
+  const [logoUrlDraft, setLogoUrlDraft] = useState<string | null>(storeProfile.logoUrl);
   const [orgInput, setOrgInput] = useState(storeProfile.organizationName);
   const [storeInput, setStoreInput] = useState(storeProfile.storeName);
   const [phoneInput, setPhoneInput] = useState(storeProfile.phone);
   const [addressInput, setAddressInput] = useState(storeProfile.address);
   const [footerInput, setFooterInput] = useState(storeProfile.receiptFooter);
+
+  // APPEARANCE, GENERAL & KDS draft state (prevents accidental live edits & LAN broadcasts)
+  const [draftBrandTheme, setDraftBrandTheme] = useState<BrandThemeId>(brandThemeId);
+  const [draftColorScheme, setDraftColorScheme] =
+    useState<ColorSchemeMode>(colorSchemeMode);
+  const [draftShowImages, setDraftShowImages] = useState<boolean>(showProductImages);
+  const [draftPosViewMode, setDraftPosViewMode] = useState<PosViewMode>(posViewMode);
+  const [draftKdsMode, setDraftKdsMode] = useState<KdsMode>(kdsMode);
+  const [draftLayout, setDraftLayout] = useState<PosLayoutPrefs>(posLayoutPrefs);
 
   // Predefined tables state
   const [newTableName, setNewTableName] = useState('');
@@ -160,22 +217,222 @@ export default function StoreSettingsScreen() {
   const [editTableShape, setEditTableShape] = useState<TableShape>('SQUARE');
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
-
-  useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2300);
     return () => clearTimeout(t);
   }, [toast]);
 
-  if (!isReady || !catalog) {
-    return (
-      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </SafeAreaView>
+  // Live theme preview strictly inside this Config screen while testing Appearance changes
+  const previewIsDark =
+    draftColorScheme === 'DARK' ||
+    (draftColorScheme === 'SYSTEM' && systemScheme === 'dark');
+  const previewTheme = useMemo(
+    () => createAppTheme(draftBrandTheme, previewIsDark),
+    [draftBrandTheme, previewIsDark]
+  );
+  const colors = previewTheme.colors;
+
+  if (!catalog) return null;
+
+  const isStoreDirty =
+    logoUrlDraft !== storeProfile.logoUrl ||
+    orgInput.trim() !== storeProfile.organizationName.trim() ||
+    storeInput.trim() !== storeProfile.storeName.trim() ||
+    phoneInput.trim() !== storeProfile.phone.trim() ||
+    addressInput.trim() !== storeProfile.address.trim() ||
+    footerInput.trim() !== storeProfile.receiptFooter.trim();
+
+  const isAppearanceDirty =
+    draftBrandTheme !== brandThemeId ||
+    draftColorScheme !== colorSchemeMode ||
+    draftShowImages !== showProductImages ||
+    draftPosViewMode !== posViewMode ||
+    draftLayout.tileStyle !== posLayoutPrefs.tileStyle ||
+    draftLayout.tileRadius !== posLayoutPrefs.tileRadius ||
+    draftLayout.tileBorderWidth !== posLayoutPrefs.tileBorderWidth ||
+    draftLayout.modifierStyle !== posLayoutPrefs.modifierStyle ||
+    draftLayout.mobileColumns !== posLayoutPrefs.mobileColumns ||
+    draftLayout.tabletColumns !== posLayoutPrefs.tabletColumns ||
+    draftLayout.showPriceOnGrid !== posLayoutPrefs.showPriceOnGrid ||
+    draftLayout.showTableZoneAndCapacity !== posLayoutPrefs.showTableZoneAndCapacity;
+
+  const isGeneralDirty =
+    draftLayout.operationMode !== posLayoutPrefs.operationMode ||
+    draftLayout.enableWaiterMode !== posLayoutPrefs.enableWaiterMode ||
+    draftLayout.enableDeliveryBoard !== posLayoutPrefs.enableDeliveryBoard ||
+    draftLayout.enableSeatSelection !== posLayoutPrefs.enableSeatSelection ||
+    draftLayout.enableCardTips !== posLayoutPrefs.enableCardTips ||
+    draftLayout.enableSounds !== posLayoutPrefs.enableSounds ||
+    draftLayout.thermalPaperWidth !== posLayoutPrefs.thermalPaperWidth;
+
+  const isKdsDirty =
+    draftKdsMode !== kdsMode ||
+    draftLayout.enableCourses !== posLayoutPrefs.enableCourses;
+
+  const isDraftableTab =
+    activeTab === 'STORE' ||
+    activeTab === 'APPEARANCE' ||
+    activeTab === 'GENERAL' ||
+    activeTab === 'KDS_SCREENS';
+
+  const hasUnsavedChanges =
+    (activeTab === 'STORE' && isStoreDirty) ||
+    (activeTab === 'APPEARANCE' && isAppearanceDirty) ||
+    (activeTab === 'GENERAL' && isGeneralDirty) ||
+    (activeTab === 'KDS_SCREENS' && isKdsDirty);
+
+  const patchDraftLayout = (patch: Partial<PosLayoutPrefs>) => {
+    setDraftLayout((prev) => ({ ...prev, ...patch }));
+  };
+
+  const resetAllDraftsToSaved = () => {
+    setLogoUrlDraft(storeProfile.logoUrl);
+    setOrgInput(storeProfile.organizationName);
+    setStoreInput(storeProfile.storeName);
+    setPhoneInput(storeProfile.phone);
+    setAddressInput(storeProfile.address);
+    setFooterInput(storeProfile.receiptFooter);
+    setDraftBrandTheme(brandThemeId);
+    setDraftColorScheme(colorSchemeMode);
+    setDraftShowImages(showProductImages);
+    setDraftPosViewMode(posViewMode);
+    setDraftKdsMode(kdsMode);
+    setDraftLayout(posLayoutPrefs);
+  };
+
+  const handleSaveActiveTab = () => {
+    if (activeTab === 'STORE') {
+      const nextOrg = orgInput.trim() || storeProfile.organizationName;
+      const nextStore = storeInput.trim() || storeProfile.storeName;
+      updateStoreProfile({
+        logoUrl: logoUrlDraft,
+        organizationName: nextOrg,
+        storeName: nextStore,
+        phone: phoneInput.trim(),
+        address: addressInput.trim(),
+        receiptFooter: footerInput.trim(),
+      });
+      setOrgInput(nextOrg);
+      setStoreInput(nextStore);
+      setToast('Información de tienda guardada');
+      return;
+    }
+    if (activeTab === 'APPEARANCE') {
+      setBrandTheme(draftBrandTheme);
+      setColorSchemeMode(draftColorScheme);
+      setShowProductImages(draftShowImages);
+      setPosViewMode(draftPosViewMode);
+      updatePosLayoutPrefs({
+        tileStyle: draftLayout.tileStyle,
+        tileRadius: draftLayout.tileRadius,
+        tileBorderWidth: draftLayout.tileBorderWidth,
+        modifierStyle: draftLayout.modifierStyle,
+        mobileColumns: draftLayout.mobileColumns,
+        tabletColumns: draftLayout.tabletColumns,
+        showPriceOnGrid: draftLayout.showPriceOnGrid,
+        showTableZoneAndCapacity: draftLayout.showTableZoneAndCapacity,
+      });
+      setToast('Apariencia guardada');
+      return;
+    }
+    if (activeTab === 'GENERAL') {
+      updatePosLayoutPrefs({
+        operationMode: draftLayout.operationMode,
+        enableWaiterMode: draftLayout.enableWaiterMode,
+        enableDeliveryBoard: draftLayout.enableDeliveryBoard,
+        enableSeatSelection: draftLayout.enableSeatSelection,
+        enableCardTips: draftLayout.enableCardTips,
+        enableSounds: draftLayout.enableSounds,
+        thermalPaperWidth: draftLayout.thermalPaperWidth,
+      });
+      setToast('Configuración general guardada');
+      return;
+    }
+    if (activeTab === 'KDS_SCREENS') {
+      setKdsMode(draftKdsMode);
+      updatePosLayoutPrefs({ enableCourses: draftLayout.enableCourses });
+      setToast('Configuración de cocina (KDS) guardada');
+    }
+  };
+
+  const handleDiscardActiveTab = () => {
+    resetAllDraftsToSaved();
+    setToast('Cambios descartados');
+  };
+
+  const handleResetAppearance = () => {
+    confirmAction(
+      'Restablecer apariencia',
+      'Se cargarán los colores, tema, bordes y columnas predeterminados. Toca "Guardar cambios" para aplicarlos.',
+      'Restablecer',
+      () => {
+        setDraftBrandTheme('PETROL');
+        setDraftColorScheme('SYSTEM');
+        setDraftShowImages(true);
+        setDraftPosViewMode('GRID');
+        patchDraftLayout({
+          tileStyle: DEFAULT_POS_LAYOUT_PREFS.tileStyle,
+          tileRadius: DEFAULT_POS_LAYOUT_PREFS.tileRadius,
+          tileBorderWidth: DEFAULT_POS_LAYOUT_PREFS.tileBorderWidth,
+          modifierStyle: DEFAULT_POS_LAYOUT_PREFS.modifierStyle,
+          mobileColumns: DEFAULT_POS_LAYOUT_PREFS.mobileColumns,
+          tabletColumns: DEFAULT_POS_LAYOUT_PREFS.tabletColumns,
+          showPriceOnGrid: DEFAULT_POS_LAYOUT_PREFS.showPriceOnGrid,
+          showTableZoneAndCapacity: DEFAULT_POS_LAYOUT_PREFS.showTableZoneAndCapacity,
+        });
+        setToast('Valores predeterminados cargados (sin guardar)');
+      }
     );
-  }
+  };
+
+  const handleResetGeneral = () => {
+    confirmAction(
+      'Restablecer configuración general',
+      'Se restaurarán el modo de operación, vistas visibles, propinas, sonidos y ancho de papel predeterminados. Toca "Guardar cambios" para aplicarlos.',
+      'Restablecer',
+      () => {
+        patchDraftLayout({
+          operationMode: DEFAULT_POS_LAYOUT_PREFS.operationMode,
+          enableWaiterMode: DEFAULT_POS_LAYOUT_PREFS.enableWaiterMode,
+          enableDeliveryBoard: DEFAULT_POS_LAYOUT_PREFS.enableDeliveryBoard,
+          enableSeatSelection: DEFAULT_POS_LAYOUT_PREFS.enableSeatSelection,
+          enableCardTips: DEFAULT_POS_LAYOUT_PREFS.enableCardTips,
+          enableSounds: DEFAULT_POS_LAYOUT_PREFS.enableSounds,
+          thermalPaperWidth: DEFAULT_POS_LAYOUT_PREFS.thermalPaperWidth,
+        });
+        setToast('Valores predeterminados cargados (sin guardar)');
+      }
+    );
+  };
+
+  const handleResetKds = () => {
+    confirmAction(
+      'Restablecer cocina (KDS)',
+      'Se restaurará el modo 1 toque y se ocultarán los tiempos T1/T2/T3. Toca "Guardar cambios" para aplicarlos.',
+      'Restablecer',
+      () => {
+        setDraftKdsMode('ONE_TAP');
+        patchDraftLayout({ enableCourses: DEFAULT_POS_LAYOUT_PREFS.enableCourses });
+        setToast('Valores predeterminados cargados (sin guardar)');
+      }
+    );
+  };
+
+  const guardUnsavedNavigation = (proceed: () => void) => {
+    if (!hasUnsavedChanges) {
+      proceed();
+      return;
+    }
+    confirmAction(
+      'Cambios sin guardar',
+      'Tienes cambios pendientes en esta sección. ¿Deseas descartarlos y salir?',
+      'Descartar',
+      () => {
+        resetAllDraftsToSaved();
+        proceed();
+      }
+    );
+  };
 
   const handleGoBack = () => {
     router.replace('/pos');
@@ -185,8 +442,8 @@ export default function StoreSettingsScreen() {
     try {
       const uri = await pickImageAsDataUri([1, 1]);
       if (uri) {
-        updateStoreProfile({ logoUrl: uri });
-        setToast('Logo de tienda actualizado');
+        setLogoUrlDraft(uri);
+        setToast('Logotipo cargado — toca Guardar cambios');
       }
     } catch (err) {
       setToast(
@@ -195,82 +452,134 @@ export default function StoreSettingsScreen() {
     }
   };
 
-  const sectionList: {
+  const kdsConfiguredCount = Array.from(
+    new Set([
+      'K1',
+      ...Object.keys(kdsStationAssignments),
+      ...connectedDevices.filter((d) => d.role === 'KDS').map((d) => d.deviceCode),
+    ])
+  ).length;
+
+  interface SectionItem {
     id: StoreConfigTab;
     title: string;
     subtitle: string;
     icon: typeof Store;
     badge?: string;
     badgeTone?: 'success' | 'neutral';
-  }[] = [
+  }
+
+  const sectionGroups: { label: string; items: SectionItem[] }[] = [
     {
-      id: 'STORE',
-      title: 'Tienda y logotipo',
-      subtitle: 'Nombre, sucursal, dirección, teléfono y pie del ticket',
-      icon: Store,
-      badge: storeProfile.logoUrl ? 'Con logo' : undefined,
-      badgeTone: 'success',
+      label: 'NEGOCIO Y VENTAS',
+      items: [
+        {
+          id: 'STORE',
+          title: 'Tienda y logotipo',
+          subtitle: 'Nombre, sucursal, dirección, teléfono y pie del ticket',
+          icon: Store,
+          badge: storeProfile.logoUrl ? 'Con logo' : undefined,
+          badgeTone: 'success',
+        },
+        {
+          id: 'CHANNELS',
+          title: 'Tipos de pedido y pagos',
+          subtitle: 'Canales (DiDi, Uber, En línea), % extra y comisiones',
+          icon: CreditCard,
+          badge: `${catalog.diningOptions.filter((d) => d.isActive !== false).length} canales`,
+          badgeTone: 'neutral',
+        },
+        {
+          id: 'TABLES',
+          title: 'Mesas',
+          subtitle: 'Agregar, editar, colorear y ordenar tus mesas',
+          icon: Utensils,
+          badge: `${catalog.tables.length} mesas`,
+          badgeTone: 'neutral',
+        },
+      ],
     },
     {
-      id: 'CHANNELS',
-      title: 'Tipos de pedido y pagos',
-      subtitle: 'Activa canales (DiDi, Uber, En línea), % extra y comisiones',
-      icon: CreditCard,
-      badge: `${catalog.diningOptions.filter((d) => d.isActive !== false).length} canales`,
-      badgeTone: 'neutral',
+      label: 'HARDWARE Y CONEXIÓN',
+      items: [
+        {
+          id: 'PRINTERS',
+          title: 'Impresoras',
+          subtitle: 'Tiqueteras térmicas Wi-Fi / Bluetooth y cajón de dinero',
+          icon: Printer,
+          badge: printers.length > 0 ? `${printers.length}` : undefined,
+          badgeTone: 'neutral',
+        },
+        {
+          id: 'KDS_SCREENS',
+          title: 'Pantallas de cocina (KDS)',
+          subtitle: 'Asignación por estación, modo 1 toque y tiempos T1/T2/T3',
+          icon: Monitor,
+          badge: `${kdsConfiguredCount} KDS`,
+          badgeTone: 'neutral',
+        },
+        {
+          id: 'LAN',
+          title: 'Dispositivos y red local',
+          subtitle: 'Anfitrión por QR, unir meseros/cocina y equipos en línea',
+          icon: Wifi,
+          badge: nativeHostRunning
+            ? 'Anfitrión'
+            : lanConnectionState === 'CONNECTED'
+              ? 'Conectada'
+              : 'Solo local',
+          badgeTone:
+            nativeHostRunning || lanConnectionState === 'CONNECTED'
+              ? 'success'
+              : 'neutral',
+        },
+      ],
     },
     {
-      id: 'APPEARANCE',
-      title: 'Apariencia del TPV',
-      subtitle: 'Modo rápido/restaurante, tema, columnas, platos y propinas',
-      icon: Palette,
-      badge:
-        posLayoutPrefs.operationMode === 'BASIC_POS' ? 'Básico' : 'Restaurante',
-      badgeTone: 'neutral',
+      label: 'PERSONALIZACIÓN',
+      items: [
+        {
+          id: 'APPEARANCE',
+          title: 'Apariencia',
+          subtitle: 'Tema claro/oscuro, color de marca, tarjetas y columnas',
+          icon: Palette,
+          badge:
+            colorSchemeMode === 'SYSTEM'
+              ? 'Auto'
+              : colorSchemeMode === 'DARK'
+                ? 'Oscuro'
+                : 'Claro',
+          badgeTone: 'neutral',
+        },
+        {
+          id: 'GENERAL',
+          title: 'General del TPV',
+          subtitle: 'Modo rápido/restaurante, vistas, platos, propinas y sonidos',
+          icon: SlidersHorizontal,
+          badge:
+            posLayoutPrefs.operationMode === 'BASIC_POS' ? 'Básico' : 'Restaurante',
+          badgeTone: 'neutral',
+        },
+      ],
     },
     {
-      id: 'TABLES',
-      title: 'Mesas y Cocina (KDS)',
-      subtitle: 'Modo 1 toque, tiempos T1/T2/T3 y mesas predefinidas',
-      icon: Utensils,
-      badge: `${catalog.tables.length} mesas`,
-      badgeTone: 'neutral',
-    },
-    {
-      id: 'TEAM',
-      title: 'Equipo y PIN',
-      subtitle: 'Usuarios, roles y protección por PIN',
-      icon: Lock,
-      badge: pinSecurity.pinLockEnabled ? 'PIN activo' : 'Libre',
-      badgeTone: pinSecurity.pinLockEnabled ? 'success' : 'neutral',
-    },
-    {
-      id: 'LAN',
-      title: 'Red Local y QR',
-      subtitle: 'Modo individual, Anfitrión por QR o unir meseros y cocina',
-      icon: RefreshCw,
-      badge: nativeHostRunning
-        ? 'Anfitrión'
-        : lanConnectionState === 'CONNECTED'
-          ? 'Conectada'
-          : 'Solo local',
-      badgeTone:
-        nativeHostRunning || lanConnectionState === 'CONNECTED'
-          ? 'success'
-          : 'neutral',
-    },
-    {
-      id: 'PRINTERS',
-      title: 'Impresoras y Pantallas',
-      subtitle: 'Tiqueteras Wi-Fi/Bluetooth, pantallas KDS por estación y cajón',
-      icon: Printer,
-      badge: printers.length > 0 ? `${printers.length} config.` : undefined,
-      badgeTone: 'neutral',
+      label: 'SEGURIDAD',
+      items: [
+        {
+          id: 'TEAM',
+          title: 'Equipo y PIN',
+          subtitle: 'Usuarios, roles y candado por PIN',
+          icon: Lock,
+          badge: pinSecurity.pinLockEnabled ? 'PIN activo' : 'Libre',
+          badgeTone: pinSecurity.pinLockEnabled ? 'success' : 'neutral',
+        },
+      ],
     },
   ];
 
+  const allSections = sectionGroups.flatMap((g) => g.items);
   const activeSectionMeta =
-    sectionList.find((s) => s.id === activeTab) ?? sectionList[0];
+    allSections.find((s) => s.id === activeTab) ?? allSections[0];
   const showingMobileMenu = !isWide && selectedSection === null;
 
   return (
@@ -279,10 +588,10 @@ export default function StoreSettingsScreen() {
         <Pressable
           onPress={() => {
             if (!isWide && selectedSection !== null) {
-              setSelectedSection(null);
+              guardUnsavedNavigation(() => setSelectedSection(null));
               return;
             }
-            handleGoBack();
+            guardUnsavedNavigation(handleGoBack);
           }}
           style={styles.backBtn}
           hitSlop={8}>
@@ -296,14 +605,24 @@ export default function StoreSettingsScreen() {
           {showingMobileMenu
             ? 'Configuración'
             : isWide
-              ? 'Configuración de tienda'
+              ? 'Configuración'
               : activeSectionMeta.title}
         </Text>
 
-        {!showingMobileMenu ? (
+        {!showingMobileMenu && hasUnsavedChanges ? (
+          <View
+            style={[
+              styles.savedStatusChip,
+              { backgroundColor: 'rgba(251, 191, 36, 0.28)' },
+            ]}>
+            <Text style={[styles.savedStatusText, { color: '#FEF3C7' }]}>
+              Sin guardar
+            </Text>
+          </View>
+        ) : !showingMobileMenu && isDraftableTab ? (
           <View style={styles.savedStatusChip}>
             <Check size={13} color="#4ADE80" />
-            <Text style={styles.savedStatusText}>Auto</Text>
+            <Text style={styles.savedStatusText}>Guardado</Text>
           </View>
         ) : (
           <View style={styles.headerSpacer} />
@@ -312,75 +631,80 @@ export default function StoreSettingsScreen() {
 
       {showingMobileMenu ? (
         <ScrollView contentContainerStyle={styles.menuHubContent}>
-          <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
-            CONFIGURACIÓN DE TIENDA
-          </Text>
+          {sectionGroups.map((group) => (
+            <View key={group.label} style={styles.menuGroupBlock}>
+              <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
+                {group.label}
+              </Text>
 
-          <View
-            style={[
-              styles.menuCardGroup,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            {sectionList.map((sec, idx) => {
-              const Icon = sec.icon;
-              return (
-                <Pressable
-                  key={sec.id}
-                  onPress={() => setSelectedSection(sec.id)}
-                  style={({ pressed }) => [
-                    styles.menuHubRow,
-                    idx > 0 && {
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: colors.border,
-                    },
-                    pressed && { backgroundColor: colors.surfaceSubtle },
-                  ]}>
-                  <View
-                    style={[
-                      styles.menuIconWrap,
-                      { backgroundColor: colors.primarySoft },
-                    ]}>
-                    <Icon size={19} color={colors.primary} />
-                  </View>
-                  <View style={styles.menuRowTextCol}>
-                    <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-                      {sec.title}
-                    </Text>
-                    <Text
-                      style={[styles.menuRowSub, { color: colors.inkSecondary }]}
-                      numberOfLines={2}>
-                      {sec.subtitle}
-                    </Text>
-                  </View>
-                  {sec.badge ? (
-                    <View
-                      style={[
-                        styles.menuBadge,
-                        {
-                          backgroundColor:
-                            sec.badgeTone === 'success'
-                              ? colors.successSoft
-                              : colors.surfaceMuted,
+              <View
+                style={[
+                  styles.menuCardGroup,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}>
+                {group.items.map((sec, idx) => {
+                  const Icon = sec.icon;
+                  return (
+                    <Pressable
+                      key={sec.id}
+                      onPress={() => setSelectedSection(sec.id)}
+                      style={({ pressed }) => [
+                        styles.menuHubRow,
+                        idx > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: colors.border,
                         },
+                        pressed && { backgroundColor: colors.surfaceSubtle },
                       ]}>
-                      <Text
+                      <View
                         style={[
-                          styles.menuBadgeText,
-                          {
-                            color:
-                              sec.badgeTone === 'success'
-                                ? colors.success
-                                : colors.inkSecondary,
-                          },
+                          styles.menuIconWrap,
+                          { backgroundColor: colors.primarySoft },
                         ]}>
-                        {sec.badge}
-                      </Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </View>
+                        <Icon size={19} color={colors.primary} />
+                      </View>
+                      <View style={styles.menuRowTextCol}>
+                        <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+                          {sec.title}
+                        </Text>
+                        <Text
+                          style={[styles.menuRowSub, { color: colors.inkSecondary }]}
+                          numberOfLines={2}>
+                          {sec.subtitle}
+                        </Text>
+                      </View>
+                      {sec.badge ? (
+                        <View
+                          style={[
+                            styles.menuBadge,
+                            {
+                              backgroundColor:
+                                sec.badgeTone === 'success'
+                                  ? colors.successSoft
+                                  : colors.surfaceMuted,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.menuBadgeText,
+                              {
+                                color:
+                                  sec.badgeTone === 'success'
+                                    ? colors.success
+                                    : colors.inkSecondary,
+                              },
+                            ]}>
+                            {sec.badge}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <ChevronRight size={16} color={colors.inkMuted} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
 
           <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
             ACCESOS DIRECTOS
@@ -454,42 +778,48 @@ export default function StoreSettingsScreen() {
                 },
               ]}
               contentContainerStyle={styles.desktopRailContent}>
-              <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
-                SECCIONES
-              </Text>
-              {sectionList.map((sec) => {
-                const Icon = sec.icon;
-                const active = activeTab === sec.id;
-                return (
-                  <Pressable
-                    key={sec.id}
-                    onPress={() => setSelectedSection(sec.id)}
-                    style={[
-                      styles.railItem,
-                      active && { backgroundColor: colors.primarySoft },
-                    ]}>
-                    <Icon
-                      size={17}
-                      color={active ? colors.primary : colors.inkSecondary}
-                    />
-                    <Text
-                      style={[
-                        styles.railItemText,
-                        { color: active ? colors.primary : colors.ink },
-                      ]}
-                      numberOfLines={1}>
-                      {sec.title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {sectionGroups.map((group, gIdx) => (
+                <View key={group.label} style={gIdx > 0 && styles.railGroupSpacer}>
+                  <Text style={[styles.menuGroupLabel, { color: colors.inkMuted }]}>
+                    {group.label}
+                  </Text>
+                  {group.items.map((sec) => {
+                    const Icon = sec.icon;
+                    const active = activeTab === sec.id;
+                    return (
+                      <Pressable
+                        key={sec.id}
+                        onPress={() =>
+                          guardUnsavedNavigation(() => setSelectedSection(sec.id))
+                        }
+                        style={[
+                          styles.railItem,
+                          active && { backgroundColor: colors.primarySoft },
+                        ]}>
+                        <Icon
+                          size={17}
+                          color={active ? colors.primary : colors.inkSecondary}
+                        />
+                        <Text
+                          style={[
+                            styles.railItemText,
+                            { color: active ? colors.primary : colors.ink },
+                          ]}
+                          numberOfLines={1}>
+                          {sec.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
 
               <View
                 style={[styles.railDivider, { backgroundColor: colors.border }]}
               />
 
               <Pressable
-                onPress={() => router.push('/items')}
+                onPress={() => guardUnsavedNavigation(() => router.push('/items'))}
                 style={styles.railItem}>
                 <Package size={17} color={colors.inkSecondary} />
                 <Text style={[styles.railItemText, { color: colors.ink }]}>
@@ -498,7 +828,9 @@ export default function StoreSettingsScreen() {
               </Pressable>
 
               <Pressable
-                onPress={() => router.push('/reports' as Href)}
+                onPress={() =>
+                  guardUnsavedNavigation(() => router.push('/reports' as Href))
+                }
                 style={styles.railItem}>
                 <History size={17} color={colors.inkSecondary} />
                 <Text style={[styles.railItemText, { color: colors.ink }]}>
@@ -508,7 +840,13 @@ export default function StoreSettingsScreen() {
             </ScrollView>
           ) : null}
 
-          <ScrollView style={styles.detailScroll} contentContainerStyle={styles.content}>
+          <View style={styles.detailCol}>
+          <ScrollView
+            style={styles.detailScroll}
+            contentContainerStyle={[
+              styles.content,
+              hasUnsavedChanges && styles.contentWithSaveBar,
+            ]}>
         {activeTab === 'STORE' ? (
           <View style={styles.sectionStack}>
             <View
@@ -532,9 +870,9 @@ export default function StoreSettingsScreen() {
                       borderColor: colors.primaryBorder,
                     },
                   ]}>
-                  {storeProfile.logoUrl ? (
+                  {logoUrlDraft ? (
                     <Image
-                      source={{ uri: storeProfile.logoUrl }}
+                      source={{ uri: logoUrlDraft }}
                       style={styles.fillImg}
                       contentFit="cover"
                     />
@@ -559,11 +897,11 @@ export default function StoreSettingsScreen() {
                     </Text>
                   </Pressable>
 
-                  {storeProfile.logoUrl ? (
+                  {logoUrlDraft ? (
                     <Pressable
                       onPress={() => {
-                        updateStoreProfile({ logoUrl: null });
-                        setToast('Logotipo quitado');
+                        setLogoUrlDraft(null);
+                        setToast('Logotipo quitado — toca Guardar cambios');
                       }}
                       style={[
                         styles.outlineBtn,
@@ -657,153 +995,12 @@ export default function StoreSettingsScreen() {
                   ]}
                 />
               </View>
-
-              <Pressable
-                onPress={() => {
-                  updateStoreProfile({
-                    organizationName: orgInput.trim() || storeProfile.organizationName,
-                    storeName: storeInput.trim() || storeProfile.storeName,
-                    phone: phoneInput.trim(),
-                    address: addressInput.trim(),
-                    receiptFooter: footerInput.trim(),
-                  });
-                  setToast('Información de tienda guardada');
-                }}
-                style={[
-                  styles.primaryBtn,
-                  styles.selfStartBtn,
-                  { backgroundColor: colors.primary },
-                ]}>
-                <Check size={16} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>Guardar información</Text>
-              </Pressable>
             </View>
           </View>
         ) : null}
 
         {activeTab === 'APPEARANCE' ? (
           <View style={styles.sectionStack}>
-            {/* Operation Mode Preset (Basic POS vs Restaurant) */}
-            <View
-              style={[
-                styles.panel,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Modo de operación del punto de venta
-              </Text>
-              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                Cambia entre un TPV rápido minimalista o el flujo completo de restaurante
-                con platos y cocina.
-              </Text>
-
-              <View style={styles.choiceRow}>
-                {(
-                  [
-                    {
-                      id: 'RESTAURANT',
-                      label: 'Modo Restaurante / Taquería',
-                      desc: 'Mesas, platos P1/P2/Centro, tickets abiertos y cocina KDS',
-                    },
-                    {
-                      id: 'BASIC_POS',
-                      label: 'TPV Básico / Mostrador',
-                      desc: 'Venta directa rápida sin platos ni botón de cocina en barra',
-                    },
-                  ] as { id: PosOperationMode; label: string; desc: string }[]
-                ).map((opt) => {
-                  const active = posLayoutPrefs.operationMode === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => {
-                        applyOperationMode(opt.id);
-                        setToast(`Modo activado: ${opt.label}`);
-                      }}
-                      style={[
-                        styles.choiceCard,
-                        {
-                          borderColor: active ? colors.primary : colors.borderStrong,
-                          backgroundColor: active
-                            ? colors.primarySoft
-                            : colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.choiceTitle,
-                          { color: active ? colors.primary : colors.ink },
-                        ]}>
-                        {opt.label}
-                      </Text>
-                      <Text style={[styles.choiceDesc, { color: colors.inkSecondary }]}>
-                        {opt.desc}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Configurable Station Views */}
-            <View
-              style={[
-                styles.panel,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Pantallas visibles en este dispositivo
-              </Text>
-              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                Activa o desactiva las estaciones que aparecen en la pantalla inicial según
-                lo que ocupe tu negocio.
-              </Text>
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Modo Mesero
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Mapa de mesas, toma de rondas y avisos de platillos listos.
-                  </Text>
-                </View>
-                <Switch
-                  value={posLayoutPrefs.enableWaiterMode}
-                  onValueChange={(v) => {
-                    updatePosLayoutPrefs({ enableWaiterMode: v });
-                    setToast(
-                      v ? 'Modo Mesero visible en inicio' : 'Modo Mesero ocultado'
-                    );
-                  }}
-                  color={colors.primary}
-                />
-              </View>
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Tablero público de Entrega (TV / Barra)
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Pantalla para clientes con columnas En preparación y Listos para recoger.
-                  </Text>
-                </View>
-                <Switch
-                  value={posLayoutPrefs.enableDeliveryBoard}
-                  onValueChange={(v) => {
-                    updatePosLayoutPrefs({ enableDeliveryBoard: v });
-                    setToast(
-                      v
-                        ? 'Tablero de Entrega activado en inicio'
-                        : 'Tablero de Entrega ocultado'
-                    );
-                  }}
-                  color={colors.primary}
-                />
-              </View>
-            </View>
-
             {/* Light / Dark / System Theme Mode */}
             <View
               style={[
@@ -814,8 +1011,8 @@ export default function StoreSettingsScreen() {
                 Tema claro / oscuro
               </Text>
               <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                Elige si CocinaPOS (incluyendo la pantalla de PIN y KDS) sigue el modo del
-                dispositivo o se mantiene en claro u oscuro.
+                Puedes probar los cambios en vivo aquí y confirmar con &quot;Guardar
+                cambios&quot; abajo (o descartar sin afectar el resto de la app).
               </Text>
 
               <View style={styles.choiceRow}>
@@ -846,15 +1043,12 @@ export default function StoreSettingsScreen() {
                     icon: typeof Sun;
                   }[]
                 ).map((opt) => {
-                  const active = colorSchemeMode === opt.id;
+                  const active = draftColorScheme === opt.id;
                   const ModeIcon = opt.icon;
                   return (
                     <Pressable
                       key={opt.id}
-                      onPress={() => {
-                        setColorSchemeMode(opt.id);
-                        setToast(`Tema: ${opt.label}`);
-                      }}
+                      onPress={() => setDraftColorScheme(opt.id)}
                       style={[
                         styles.choiceCard,
                         {
@@ -900,14 +1094,11 @@ export default function StoreSettingsScreen() {
 
               <View style={styles.paletteGrid}>
                 {BRAND_PALETTE_LIST.map((preset) => {
-                  const active = preset.id === brandThemeId;
+                  const active = preset.id === draftBrandTheme;
                   return (
                     <Pressable
                       key={preset.id}
-                      onPress={() => {
-                        setBrandTheme(preset.id);
-                        setToast(`Paleta cambiada a ${preset.name}`);
-                      }}
+                      onPress={() => setDraftBrandTheme(preset.id)}
                       style={[
                         styles.paletteCard,
                         {
@@ -945,7 +1136,7 @@ export default function StoreSettingsScreen() {
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Estilo de tarjetas y bordes (transición desde Loyverse)
+                Estilo de tarjetas y bordes
               </Text>
               <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
                 Adapta el aspecto visual de los productos para que tu equipo reconozca la
@@ -970,14 +1161,11 @@ export default function StoreSettingsScreen() {
                     },
                   ] as { id: TileVisualStyle; label: string; desc: string }[]
                 ).map((opt) => {
-                  const active = posLayoutPrefs.tileStyle === opt.id;
+                  const active = draftLayout.tileStyle === opt.id;
                   return (
                     <Pressable
                       key={opt.id}
-                      onPress={() => {
-                        updatePosLayoutPrefs({ tileStyle: opt.id });
-                        setToast(`Estilo: ${opt.label}`);
-                      }}
+                      onPress={() => patchDraftLayout({ tileStyle: opt.id })}
                       style={[
                         styles.choiceCard,
                         {
@@ -1013,11 +1201,11 @@ export default function StoreSettingsScreen() {
                     { id: 'ROUNDED', label: 'Redondeado' },
                   ] as { id: TileBorderRadiusPreset; label: string }[]
                 ).map((opt) => {
-                  const active = posLayoutPrefs.tileRadius === opt.id;
+                  const active = draftLayout.tileRadius === opt.id;
                   return (
                     <Pressable
                       key={opt.id}
-                      onPress={() => updatePosLayoutPrefs({ tileRadius: opt.id })}
+                      onPress={() => patchDraftLayout({ tileRadius: opt.id })}
                       style={[
                         styles.segPill,
                         {
@@ -1048,13 +1236,11 @@ export default function StoreSettingsScreen() {
                     { val: 2, label: 'Marcado (2px)' },
                   ] as const
                 ).map((opt) => {
-                  const active = posLayoutPrefs.tileBorderWidth === opt.val;
+                  const active = draftLayout.tileBorderWidth === opt.val;
                   return (
                     <Pressable
                       key={opt.val}
-                      onPress={() =>
-                        updatePosLayoutPrefs({ tileBorderWidth: opt.val })
-                      }
+                      onPress={() => patchDraftLayout({ tileBorderWidth: opt.val })}
                       style={[
                         styles.segPill,
                         {
@@ -1092,14 +1278,11 @@ export default function StoreSettingsScreen() {
                     },
                   ] as { id: ModifierControlStyle; label: string; desc: string }[]
                 ).map((opt) => {
-                  const active = posLayoutPrefs.modifierStyle === opt.id;
+                  const active = draftLayout.modifierStyle === opt.id;
                   return (
                     <Pressable
                       key={opt.id}
-                      onPress={() => {
-                        updatePosLayoutPrefs({ modifierStyle: opt.id });
-                        setToast(`Modificadores: ${opt.label}`);
-                      }}
+                      onPress={() => patchDraftLayout({ modifierStyle: opt.id })}
                       style={[
                         styles.choiceCard,
                         {
@@ -1125,14 +1308,14 @@ export default function StoreSettingsScreen() {
               </View>
             </View>
 
-            {/* Grid columns & view mode */}
+            {/* Grid columns & visual toggles */}
             <View
               style={[
                 styles.panel,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Cuadrícula por dispositivo
+                Cuadrícula y visualización
               </Text>
               <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
                 Personaliza cuántas columnas se muestran en celular y en tablet/PC.
@@ -1143,47 +1326,55 @@ export default function StoreSettingsScreen() {
               </Text>
               <View style={styles.pillRow}>
                 <Pressable
-                  onPress={() => setPosViewMode('GRID')}
+                  onPress={() => setDraftPosViewMode('GRID')}
                   style={[
                     styles.segPill,
                     {
                       borderColor:
-                        posViewMode === 'GRID' ? colors.primary : colors.borderStrong,
+                        draftPosViewMode === 'GRID'
+                          ? colors.primary
+                          : colors.borderStrong,
                       backgroundColor:
-                        posViewMode === 'GRID' ? colors.primary : colors.surfaceSubtle,
+                        draftPosViewMode === 'GRID'
+                          ? colors.primary
+                          : colors.surfaceSubtle,
                     },
                   ]}>
                   <LayoutGrid
                     size={14}
-                    color={posViewMode === 'GRID' ? '#FFFFFF' : colors.ink}
+                    color={draftPosViewMode === 'GRID' ? '#FFFFFF' : colors.ink}
                   />
                   <Text
                     style={[
                       styles.segPillText,
-                      { color: posViewMode === 'GRID' ? '#FFFFFF' : colors.ink },
+                      { color: draftPosViewMode === 'GRID' ? '#FFFFFF' : colors.ink },
                     ]}>
                     Cuadrícula
                   </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => setPosViewMode('LIST')}
+                  onPress={() => setDraftPosViewMode('LIST')}
                   style={[
                     styles.segPill,
                     {
                       borderColor:
-                        posViewMode === 'LIST' ? colors.primary : colors.borderStrong,
+                        draftPosViewMode === 'LIST'
+                          ? colors.primary
+                          : colors.borderStrong,
                       backgroundColor:
-                        posViewMode === 'LIST' ? colors.primary : colors.surfaceSubtle,
+                        draftPosViewMode === 'LIST'
+                          ? colors.primary
+                          : colors.surfaceSubtle,
                     },
                   ]}>
                   <List
                     size={14}
-                    color={posViewMode === 'LIST' ? '#FFFFFF' : colors.ink}
+                    color={draftPosViewMode === 'LIST' ? '#FFFFFF' : colors.ink}
                   />
                   <Text
                     style={[
                       styles.segPillText,
-                      { color: posViewMode === 'LIST' ? '#FFFFFF' : colors.ink },
+                      { color: draftPosViewMode === 'LIST' ? '#FFFFFF' : colors.ink },
                     ]}>
                     Lista
                   </Text>
@@ -1195,11 +1386,11 @@ export default function StoreSettingsScreen() {
               </Text>
               <View style={styles.pillRow}>
                 {([2, 3] as const).map((cols) => {
-                  const active = posLayoutPrefs.mobileColumns === cols;
+                  const active = draftLayout.mobileColumns === cols;
                   return (
                     <Pressable
                       key={cols}
-                      onPress={() => updatePosLayoutPrefs({ mobileColumns: cols })}
+                      onPress={() => patchDraftLayout({ mobileColumns: cols })}
                       style={[
                         styles.segPill,
                         {
@@ -1224,11 +1415,11 @@ export default function StoreSettingsScreen() {
               </Text>
               <View style={styles.pillRow}>
                 {([3, 4, 5] as const).map((cols) => {
-                  const active = posLayoutPrefs.tabletColumns === cols;
+                  const active = draftLayout.tabletColumns === cols;
                   return (
                     <Pressable
                       key={cols}
-                      onPress={() => updatePosLayoutPrefs({ tabletColumns: cols })}
+                      onPress={() => patchDraftLayout({ tabletColumns: cols })}
                       style={[
                         styles.segPill,
                         {
@@ -1256,12 +1447,13 @@ export default function StoreSettingsScreen() {
                     Mostrar fotografías en cuadrícula de Ventas
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Si lo desactivas, se muestran tarjetas de color sólido con texto centrado
+                    Si lo desactivas, se muestran tarjetas de color sólido con texto
+                    centrado
                   </Text>
                 </View>
                 <Switch
-                  value={showProductImages}
-                  onValueChange={setShowProductImages}
+                  value={draftShowImages}
+                  onValueChange={setDraftShowImages}
                   color={colors.primary}
                 />
               </View>
@@ -1279,8 +1471,8 @@ export default function StoreSettingsScreen() {
                   </Text>
                 </View>
                 <Switch
-                  value={posLayoutPrefs.showPriceOnGrid}
-                  onValueChange={(v) => updatePosLayoutPrefs({ showPriceOnGrid: v })}
+                  value={draftLayout.showPriceOnGrid}
+                  onValueChange={(v) => patchDraftLayout({ showPriceOnGrid: v })}
                   color={colors.primary}
                 />
               </View>
@@ -1293,19 +1485,159 @@ export default function StoreSettingsScreen() {
                     Mostrar zona y capacidad en botones de mesas
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Oculto por defecto para distinguir mesas solo por nombre, color y forma
+                    Oculto por defecto para distinguir mesas solo por nombre, color y
+                    forma
                   </Text>
                 </View>
                 <Switch
-                  value={posLayoutPrefs.showTableZoneAndCapacity}
+                  value={draftLayout.showTableZoneAndCapacity}
                   onValueChange={(v) =>
-                    updatePosLayoutPrefs({ showTableZoneAndCapacity: v })
+                    patchDraftLayout({ showTableZoneAndCapacity: v })
                   }
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+
+            <Pressable
+              onPress={handleResetAppearance}
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+              ]}>
+              <RotateCcw size={15} color={colors.inkSecondary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.inkSecondary }]}>
+                Restablecer apariencia por defecto
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {activeTab === 'GENERAL' ? (
+          <View style={styles.sectionStack}>
+            {/* Operation Mode Preset (Basic POS vs Restaurant) */}
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Modo de operación del punto de venta
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Cambia entre un TPV rápido minimalista o el flujo completo de restaurante
+                con platos y cocina.
+              </Text>
+
+              <View style={styles.choiceRow}>
+                {(
+                  [
+                    {
+                      id: 'RESTAURANT',
+                      label: 'Modo Restaurante / Taquería',
+                      desc: 'Mesas, platos P1/P2/Centro, tickets abiertos y cocina KDS',
+                    },
+                    {
+                      id: 'BASIC_POS',
+                      label: 'TPV Básico / Mostrador',
+                      desc: 'Venta directa rápida sin platos ni botón de cocina en barra',
+                    },
+                  ] as { id: PosOperationMode; label: string; desc: string }[]
+                ).map((opt) => {
+                  const active = draftLayout.operationMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() =>
+                        patchDraftLayout({
+                          operationMode: opt.id,
+                          enableSeatSelection: opt.id === 'RESTAURANT',
+                        })
+                      }
+                      style={[
+                        styles.choiceCard,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.choiceTitle,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                      <Text style={[styles.choiceDesc, { color: colors.inkSecondary }]}>
+                        {opt.desc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Configurable Station Views */}
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Pantallas visibles en este dispositivo
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Activa o desactiva las estaciones que aparecen en la pantalla inicial
+                según lo que ocupe tu negocio.
+              </Text>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Modo Mesero
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Mapa de mesas, toma de rondas y avisos de platillos listos.
+                  </Text>
+                </View>
+                <Switch
+                  value={draftLayout.enableWaiterMode}
+                  onValueChange={(v) => patchDraftLayout({ enableWaiterMode: v })}
                   color={colors.primary}
                 />
               </View>
 
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Tablero público de Entrega (TV / Barra)
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Pantalla para clientes con columnas En preparación y Listos para
+                    recoger.
+                  </Text>
+                </View>
+                <Switch
+                  value={draftLayout.enableDeliveryBoard}
+                  onValueChange={(v) => patchDraftLayout({ enableDeliveryBoard: v })}
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+
+            {/* Operational preferences */}
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Flujo de cobro y servicio
+              </Text>
 
               <View style={styles.switchRow}>
                 <View style={styles.switchInfo}>
@@ -1318,10 +1650,8 @@ export default function StoreSettingsScreen() {
                   </Text>
                 </View>
                 <Switch
-                  value={posLayoutPrefs.enableSeatSelection}
-                  onValueChange={(v) =>
-                    updatePosLayoutPrefs({ enableSeatSelection: v })
-                  }
+                  value={draftLayout.enableSeatSelection}
+                  onValueChange={(v) => patchDraftLayout({ enableSeatSelection: v })}
                   color={colors.primary}
                 />
               </View>
@@ -1339,10 +1669,8 @@ export default function StoreSettingsScreen() {
                   </Text>
                 </View>
                 <Switch
-                  value={posLayoutPrefs.enableCardTips}
-                  onValueChange={(v) =>
-                    updatePosLayoutPrefs({ enableCardTips: v })
-                  }
+                  value={draftLayout.enableCardTips}
+                  onValueChange={(v) => patchDraftLayout({ enableCardTips: v })}
                   color={colors.primary}
                 />
               </View>
@@ -1352,18 +1680,18 @@ export default function StoreSettingsScreen() {
               <View style={styles.switchRow}>
                 <View style={styles.switchInfo}>
                   <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Sonidos de confirmación (cobro, cocina y toques)
+                    Sonidos de confirmación (cobro y cocina)
                   </Text>
                   <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Emite tonos sutiles al agregar productos, enviar comandas y completar
-                    cobros
+                    Emite tonos distintos al enviar comandas, recibir en KDS, marcar listo
+                    y cobrar
                   </Text>
                 </View>
                 <Switch
-                  value={posLayoutPrefs.enableSounds}
+                  value={draftLayout.enableSounds}
                   onValueChange={(v) => {
-                    updatePosLayoutPrefs({ enableSounds: v });
-                    if (v) playPosSound('TAP', true);
+                    patchDraftLayout({ enableSounds: v });
+                    if (v) playPosSound('SENT', true);
                   }}
                   color={colors.primary}
                 />
@@ -1372,7 +1700,7 @@ export default function StoreSettingsScreen() {
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
               <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                Ancho de papel térmico (simulador y ticketera)
+                Ancho de papel térmico (vista previa y tiquetera)
               </Text>
               <View style={styles.pillRow}>
                 {(
@@ -1381,14 +1709,11 @@ export default function StoreSettingsScreen() {
                     { val: 80, label: '80 mm (48 cols)' },
                   ] as const
                 ).map((opt) => {
-                  const active = posLayoutPrefs.thermalPaperWidth === opt.val;
+                  const active = draftLayout.thermalPaperWidth === opt.val;
                   return (
                     <Pressable
                       key={opt.val}
-                      onPress={() => {
-                        updatePosLayoutPrefs({ thermalPaperWidth: opt.val });
-                        setToast(`Papel térmico: ${opt.val} mm`);
-                      }}
+                      onPress={() => patchDraftLayout({ thermalPaperWidth: opt.val })}
                       style={[
                         styles.segPill,
                         {
@@ -1408,59 +1733,23 @@ export default function StoreSettingsScreen() {
                 })}
               </View>
             </View>
+
+            <Pressable
+              onPress={handleResetGeneral}
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+              ]}>
+              <RotateCcw size={15} color={colors.inkSecondary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.inkSecondary }]}>
+                Restablecer configuración general por defecto
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
         {activeTab === 'TABLES' ? (
           <View style={styles.sectionStack}>
-            <View
-              style={[
-                styles.panel,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Cocina (KDS) en modo rápido de 1 toque
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Activado: entra directo a cocina y se marca Listo en 1 toque.
-                    Desactivado: flujo en 2 pasos (Preparar → Listo).
-                  </Text>
-                </View>
-                <Switch
-                  value={kdsMode === 'ONE_TAP'}
-                  onValueChange={(v) => setKdsMode(v ? 'ONE_TAP' : 'TWO_STEP')}
-                  color={colors.primary}
-                />
-              </View>
-
-              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Tiempos de cocina (T1 / T2 / T3) en Modo Mesero
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Útil en restaurantes formales (entradas, plato fuerte, postre). En
-                    taquerías y servicio rápido déjalo apagado para menos botones.
-                  </Text>
-                </View>
-                <Switch
-                  value={posLayoutPrefs.enableCourses}
-                  onValueChange={(v) => {
-                    updatePosLayoutPrefs({ enableCourses: v });
-                    setToast(
-                      v
-                        ? 'Tiempos de cocina activados en Mesero'
-                        : 'Tiempos de cocina ocultos (modo rápido)'
-                    );
-                  }}
-                  color={colors.primary}
-                />
-              </View>
-            </View>
 
             <View
               style={[
@@ -1843,14 +2132,80 @@ export default function StoreSettingsScreen() {
           />
         ) : null}
 
+        {activeTab === 'KDS_SCREENS' ? (
+          <View style={styles.sectionStack}>
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Comportamiento de cocina (KDS)
+              </Text>
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Cocina (KDS) en modo rápido de 1 toque
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Activado: entra directo a cocina y se marca Listo en 1 toque.
+                    Desactivado: flujo en 2 pasos (Preparar → Listo).
+                  </Text>
+                </View>
+                <Switch
+                  value={draftKdsMode === 'ONE_TAP'}
+                  onValueChange={(v) => setDraftKdsMode(v ? 'ONE_TAP' : 'TWO_STEP')}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Tiempos de cocina (T1 / T2 / T3) en Modo Mesero
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Útil en restaurantes formales (entradas, plato fuerte, postre). En
+                    taquerías y servicio rápido déjalo apagado para menos botones.
+                  </Text>
+                </View>
+                <Switch
+                  value={draftLayout.enableCourses}
+                  onValueChange={(v) => patchDraftLayout({ enableCourses: v })}
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+
+            <KdsScreensPanel
+              stations={catalog.stations}
+              connectedDevices={connectedDevices}
+              kdsStationAssignments={kdsStationAssignments}
+              onSetKdsStationAssignment={setKdsStationAssignment}
+              onToast={setToast}
+            />
+
+            <Pressable
+              onPress={handleResetKds}
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+              ]}>
+              <RotateCcw size={15} color={colors.inkSecondary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.inkSecondary }]}>
+                Restablecer cocina (KDS) por defecto
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {activeTab === 'PRINTERS' ? (
           <PrintersPanel
             printers={printers}
             stations={catalog.stations}
             autoPrintKitchenOnSend={autoPrintKitchenOnSend}
-            connectedDevices={connectedDevices}
-            kdsStationAssignments={kdsStationAssignments}
-            onSetKdsStationAssignment={setKdsStationAssignment}
             onToggleAutoPrintKitchen={setAutoPrintKitchenOnSend}
             onAddPrinter={addPrinter}
             onUpdatePrinter={updatePrinter}
@@ -1862,6 +2217,38 @@ export default function StoreSettingsScreen() {
           />
         ) : null}
           </ScrollView>
+
+          {hasUnsavedChanges ? (
+            <View
+              style={[
+                styles.saveBar,
+                {
+                  backgroundColor: colors.surface,
+                  borderTopColor: colors.borderStrong,
+                },
+              ]}>
+              <Pressable
+                onPress={handleDiscardActiveTab}
+                style={[
+                  styles.discardBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text style={[styles.discardBtnText, { color: colors.ink }]}>
+                  Descartar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSaveActiveTab}
+                style={[styles.saveBarBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" strokeWidth={2.6} />
+                <Text style={styles.saveBarBtnText}>Guardar cambios</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          </View>
         </View>
       )}
 
@@ -1874,6 +2261,33 @@ export default function StoreSettingsScreen() {
       ) : null}
     </SafeAreaView>
   );
+}
+
+export default function StoreSettingsScreen() {
+  const { colors } = useAppTheme();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const isReady = usePosStore((s) => s.isReady);
+  const catalog = usePosStore((s) => s.catalog);
+  const bootstrap = usePosStore((s) => s.bootstrap);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  const rawTab = typeof params.tab === 'string' ? params.tab.toUpperCase() : '';
+  const initialTab = VALID_TABS.includes(rawTab as StoreConfigTab)
+    ? (rawTab as StoreConfigTab)
+    : null;
+
+  if (!isReady || !catalog) {
+    return (
+      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </SafeAreaView>
+    );
+  }
+
+  return <StoreSettingsContent key={initialTab ?? 'root'} initialTab={initialTab} />;
 }
 
 const styles = StyleSheet.create({
@@ -2342,6 +2756,69 @@ const styles = StyleSheet.create({
   deleteIconBtn: {
     padding: 8,
     borderRadius: 8,
+  },
+  menuGroupBlock: {
+    gap: 6,
+  },
+  railGroupSpacer: {
+    marginTop: 10,
+  },
+  detailCol: {
+    flex: 1,
+  },
+  contentWithSaveBar: {
+    paddingBottom: 92,
+  },
+  resetSectionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  resetSectionBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  saveBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  discardBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  discardBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  saveBarBtn: {
+    flex: 1,
+    maxWidth: 260,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  saveBarBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
   toastAnchor: {
     position: 'absolute',
