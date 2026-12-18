@@ -25,7 +25,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -251,12 +251,25 @@ export default function PosScreen() {
     [shifts]
   );
 
+  const prevReadyCountRef = useRef<number | null>(null);
   const readyAlertsCount = useMemo(
     () =>
       openOrders.filter((o) => deriveOrderKitchenSummary(o.items).shouldNotifyPickup)
         .length,
     [openOrders]
   );
+
+  useEffect(() => {
+    if (!isReady) return;
+    if (prevReadyCountRef.current === null) {
+      prevReadyCountRef.current = readyAlertsCount;
+      return;
+    }
+    if (readyAlertsCount > prevReadyCountRef.current) {
+      playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+    }
+    prevReadyCountRef.current = readyAlertsCount;
+  }, [isReady, readyAlertsCount, posLayoutPrefs.enableSounds]);
 
   if (!isReady || !catalog) {
     return (
@@ -1655,6 +1668,47 @@ export default function PosScreen() {
               </Pressable>
             ) : null}
           </ScrollView>
+        ) : null}
+
+        {activeOrder &&
+        activeOrder.batches.length > 0 &&
+        activeOrderSummary &&
+        !activeOrderSummary.shouldNotifyPickup ? (
+          <View
+            style={[
+              styles.pickupBanner,
+              {
+                backgroundColor:
+                  activeOrderSummary.overallState === 'SERVED'
+                    ? colors.successSoft
+                    : colors.surfaceSubtle,
+                borderColor:
+                  activeOrderSummary.overallState === 'SERVED'
+                    ? colors.successBorder
+                    : colors.border,
+              },
+            ]}>
+            <View style={styles.pickupLeft}>
+              <Text
+                style={[
+                  styles.pickupText,
+                  {
+                    color:
+                      activeOrderSummary.overallState === 'SERVED'
+                        ? colors.success
+                        : colors.inkSecondary,
+                  },
+                ]}>
+                {activeOrderSummary.overallState === 'SERVED'
+                  ? '✓ Pedido entregado completo'
+                  : `En cocina (${activeOrderSummary.cookingCount + activeOrderSummary.queuedCount} pendiente${
+                      activeOrderSummary.cookingCount + activeOrderSummary.queuedCount === 1
+                        ? ''
+                        : 's'
+                    })`}
+              </Text>
+            </View>
+          </View>
         ) : null}
 
         {activeOrderSummary?.shouldNotifyPickup && activeOrder ? (

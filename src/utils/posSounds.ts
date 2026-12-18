@@ -96,7 +96,7 @@ function playNativeSound(kind: PosSoundKind): void {
  * - On Android / iOS (Expo Go & native APK/IPA): plays bundled WAV assets via `expo-audio`.
  */
 export function playPosSound(kind: PosSoundKind, enabled: boolean): void {
-  if (!enabled) return;
+  if (!enabled || kind === 'TAP') return;
   try {
     if (Platform.OS !== 'web') {
       playNativeSound(kind);
@@ -106,28 +106,24 @@ export function playPosSound(kind: PosSoundKind, enabled: boolean): void {
     const ctx = getWebAudioContext();
     if (!ctx) return;
 
-    if (kind === 'TAP') {
-      playTone(ctx, 680, 0, 0.045, 0.05, 'triangle');
-      return;
-    }
     if (kind === 'SENT') {
-      playTone(ctx, 523.25, 0, 0.08, 0.06, 'sine');
-      playTone(ctx, 659.25, 0.07, 0.1, 0.07, 'sine');
+      playTone(ctx, 392, 0, 0.075, 0.06, 'sine');
       return;
     }
     if (kind === 'NEW_KDS_TICKET') {
-      playTone(ctx, 880, 0, 0.12, 0.09, 'sine');
-      playTone(ctx, 1174.66, 0.1, 0.18, 0.09, 'sine');
+      playTone(ctx, 1046.5, 0, 0.12, 0.09, 'triangle');
+      playTone(ctx, 1396.91, 0.12, 0.22, 0.1, 'triangle');
       return;
     }
     if (kind === 'PAYMENT_SUCCESS') {
-      playTone(ctx, 587.33, 0, 0.09, 0.08, 'sine');
-      playTone(ctx, 880, 0.085, 0.18, 0.09, 'sine');
+      playTone(ctx, 523.25, 0, 0.08, 0.07, 'sine');
+      playTone(ctx, 659.25, 0.065, 0.08, 0.07, 'sine');
+      playTone(ctx, 1046.5, 0.13, 0.18, 0.08, 'sine');
       return;
     }
     if (kind === 'KITCHEN_READY') {
-      playTone(ctx, 783.99, 0, 0.11, 0.08, 'sine');
-      playTone(ctx, 1046.5, 0.12, 0.18, 0.08, 'sine');
+      playTone(ctx, 880, 0, 0.14, 0.08, 'sine');
+      playTone(ctx, 659.25, 0.15, 0.24, 0.08, 'sine');
     }
   } catch {
     // Audio feedback is strictly best-effort and must never interrupt checkout or kitchen flow

@@ -106,6 +106,7 @@ export default function DeviceStationLauncherScreen() {
     activeStaffId,
     pinSecurity,
     lockedDeviceMode,
+    posLayoutPrefs,
     bootstrap,
     setActiveStaff,
     setLockedDeviceMode,
@@ -159,6 +160,12 @@ export default function DeviceStationLauncherScreen() {
     pinSecurity.pinLockEnabled &&
     (!activeStaff || !canRolePerformAction(activeStaff.role, ADMIN_OPTION.action));
 
+  const visibleStations = STATION_OPTIONS.filter((st) => {
+    if (st.deviceMode === 'WAITER') return posLayoutPrefs.enableWaiterMode;
+    if (st.deviceMode === 'DELIVERY') return posLayoutPrefs.enableDeliveryBoard;
+    return true;
+  });
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <ScrollView contentContainerStyle={styles.container}>
@@ -201,9 +208,9 @@ export default function DeviceStationLauncherScreen() {
           </Text>
         </View>
 
-        {/* Primary 4 Device Stations */}
+        {/* Primary Device Stations */}
         <View style={styles.grid}>
-          {STATION_OPTIONS.map((station) => {
+          {visibleStations.map((station) => {
             const Icon = station.icon;
             const needsPin =
               pinSecurity.pinLockEnabled &&

@@ -613,6 +613,10 @@ export function OpenOrdersModal({
                             <Bell size={10} color="#FFFFFF" />
                             <Text style={styles.readyPillText}>LISTO</Text>
                           </Pressable>
+                        ) : summary.overallState === 'SERVED' ? (
+                          <Text style={[styles.cookingLabel, { color: colors.success }]}>
+                            Entregado
+                          </Text>
                         ) : isCooking ? (
                           <Text style={[styles.cookingLabel, { color: colors.warning }]}>
                             En cocina

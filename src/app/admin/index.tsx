@@ -717,6 +717,65 @@ export default function StoreSettingsScreen() {
               </View>
             </View>
 
+            {/* Configurable Station Views */}
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Pantallas visibles en este dispositivo
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Activa o desactiva las estaciones que aparecen en la pantalla inicial según
+                lo que ocupe tu negocio.
+              </Text>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Modo Mesero
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Mapa de mesas, toma de rondas y avisos de platillos listos.
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.enableWaiterMode}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ enableWaiterMode: v });
+                    setToast(
+                      v ? 'Modo Mesero visible en inicio' : 'Modo Mesero ocultado'
+                    );
+                  }}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Tablero público de Entrega (TV / Barra)
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Pantalla para clientes con columnas En preparación y Listos para recoger.
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.enableDeliveryBoard}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ enableDeliveryBoard: v });
+                    setToast(
+                      v
+                        ? 'Tablero de Entrega activado en inicio'
+                        : 'Tablero de Entrega ocultado'
+                    );
+                  }}
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+
             {/* Brand palette */}
             <View
               style={[
