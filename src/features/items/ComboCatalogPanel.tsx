@@ -12,9 +12,7 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +27,7 @@ import type {
   ComboSlotDraftInput,
   SaveComboProductInput,
 } from '@/domain/combos/comboCatalog';
-import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -337,15 +335,14 @@ export function ComboCatalogPanel({
         transparent={!isFullScreen}
         presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
         onRequestClose={() => setIsFormOpen(false)}>
-        <ModalSafeAreaView
-          edges={isFullScreen ? ['top', 'bottom', 'left', 'right'] : []}
+        <ModalSafeBackdrop
+          isFullScreen={isFullScreen}
+          avoidKeyboard
+          fullScreenBackgroundColor={colors.surface}
           style={[
             styles.modalRoot,
-            { backgroundColor: isFullScreen ? colors.surface : 'rgba(15, 23, 42, 0.56)' },
+            !isFullScreen && styles.modalBackdropCenter,
           ]}>
-          <KeyboardAvoidingView
-            style={[styles.modalRoot, !isFullScreen && styles.modalBackdropCenter]}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View
             style={[
               styles.modalSheet,
@@ -376,6 +373,7 @@ export function ComboCatalogPanel({
             </View>
 
             <ScrollView
+              style={styles.modalBodyScroll}
               contentContainerStyle={styles.modalBody}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag">
@@ -724,9 +722,8 @@ export function ComboCatalogPanel({
               </Pressable>
             </View>
           </View>
-          </KeyboardAvoidingView>
           <NumericKeyboardAccessory nativeID={COMBO_PRICE_ACCESSORY_ID} />
-        </ModalSafeAreaView>
+        </ModalSafeBackdrop>
       </Modal>
 
       {/* Combo Cards List */}
@@ -1109,9 +1106,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalBackdropCenter: {
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+  },
+  modalBodyScroll: {
+    flex: 1,
   },
   modalSheet: {
     overflow: 'hidden',

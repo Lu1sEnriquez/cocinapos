@@ -2,9 +2,7 @@ import { Image } from 'expo-image';
 import { Check, ImagePlus, Tag, X } from 'lucide-react-native';
 import { useState } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import type { SeedCategory } from '@/data/seed/taqueriaSeed';
-import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
+import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
@@ -106,6 +104,7 @@ function CategoryEditorForm({
       </View>
 
       <ScrollView
+        style={styles.bodyScroll}
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag">
@@ -231,22 +230,18 @@ function CategoryEditorForm({
 
   if (isFullScreen) {
     return (
-      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        <KeyboardAvoidingView
-          style={styles.fullRoot}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {cardBody}
-        </KeyboardAvoidingView>
+      <ModalSafeAreaView
+        avoidKeyboard
+        style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+        {cardBody}
       </ModalSafeAreaView>
     );
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.backdrop}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ModalSafeBackdrop isFullScreen={false} avoidKeyboard style={styles.backdrop}>
       {cardBody}
-    </KeyboardAvoidingView>
+    </ModalSafeBackdrop>
   );
 }
 
@@ -327,6 +322,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bodyScroll: {
+    flex: 1,
   },
   body: {
     padding: 16,

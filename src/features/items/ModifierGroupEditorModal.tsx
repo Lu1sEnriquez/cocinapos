@@ -27,9 +27,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -42,7 +40,7 @@ import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import { wouldCreateModifierCycle } from '@/domain/combos/builder';
 import type { Modifier, ModifierGroup } from '@/domain/types';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
-import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
+import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -585,6 +583,7 @@ function ModifierGroupEditorForm({
       </View>
 
       <ScrollView
+        style={styles.bodyScroll}
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag">
@@ -1620,24 +1619,20 @@ function ModifierGroupEditorForm({
 
   if (isFullScreen) {
     return (
-      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        <KeyboardAvoidingView
-          style={styles.fullRoot}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {content}
-        </KeyboardAvoidingView>
+      <ModalSafeAreaView
+        avoidKeyboard
+        style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+        {content}
         <NumericKeyboardAccessory nativeID={MOD_OPT_PRICE_ACCESSORY_ID} />
       </ModalSafeAreaView>
     );
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.backdrop}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ModalSafeBackdrop isFullScreen={false} avoidKeyboard style={styles.backdrop}>
       {content}
       <NumericKeyboardAccessory nativeID={MOD_OPT_PRICE_ACCESSORY_ID} />
-    </KeyboardAvoidingView>
+    </ModalSafeBackdrop>
   );
 }
 
@@ -1711,6 +1706,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bodyScroll: {
+    flex: 1,
   },
   body: {
     padding: 16,
@@ -1976,6 +1974,7 @@ const styles = StyleSheet.create({
   },
   subSheetList: {
     maxHeight: 360,
+    flexShrink: 1,
   },
   subSheetListContent: {
     paddingHorizontal: 16,

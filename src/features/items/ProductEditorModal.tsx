@@ -26,9 +26,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -52,7 +50,7 @@ import {
 import type { Modifier, ModifierGroup, PricingType } from '@/domain/types';
 import { ProductTile } from '@/features/pos/ProductTile';
 import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
-import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
+import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -593,6 +591,7 @@ function ProductEditorForm({
       </View>
 
       <ScrollView
+        style={styles.bodyScroll}
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag">
@@ -1634,24 +1633,20 @@ function ProductEditorForm({
 
   if (isFullScreen) {
     return (
-      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        <KeyboardAvoidingView
-          style={styles.fullRoot}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {content}
-        </KeyboardAvoidingView>
+      <ModalSafeAreaView
+        avoidKeyboard
+        style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+        {content}
         <NumericKeyboardAccessory nativeID={PRODUCT_PRICE_ACCESSORY_ID} />
       </ModalSafeAreaView>
     );
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.backdrop}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ModalSafeBackdrop isFullScreen={false} avoidKeyboard style={styles.backdrop}>
       {content}
       <NumericKeyboardAccessory nativeID={PRODUCT_PRICE_ACCESSORY_ID} />
-    </KeyboardAvoidingView>
+    </ModalSafeBackdrop>
   );
 }
 
@@ -1726,6 +1721,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bodyScroll: {
+    flex: 1,
   },
   body: {
     padding: 16,
@@ -2079,6 +2077,7 @@ const styles = StyleSheet.create({
   },
   subList: {
     maxHeight: 370,
+    flexShrink: 1,
   },
   subListContent: {
     paddingHorizontal: 16,
