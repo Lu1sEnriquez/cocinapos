@@ -1,16 +1,27 @@
 import { Image } from 'expo-image';
 import {
   AlertTriangle,
+  Beef,
   Check,
   ChevronDown,
   ChevronUp,
+  CupSoda,
+  Droplets,
+  Flame,
   GitBranch,
   ImagePlus,
+  Leaf,
   Minus,
   Pencil,
   Plus,
+  Search,
   SlidersHorizontal,
+  Snowflake,
+  Sparkles,
   Trash2,
+  UtensilsCrossed,
+  Wand2,
+  Wheat,
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -96,6 +107,31 @@ interface ModifierGroupEditorModalProps {
   onToast: (message: string) => void;
 }
 
+function renderModifierIconComponent(iconKey: string | null | undefined) {
+  switch (iconKey) {
+    case 'auto':
+      return Wand2;
+    case 'beef':
+      return Beef;
+    case 'flame':
+      return Flame;
+    case 'wheat':
+      return Wheat;
+    case 'leaf':
+      return Leaf;
+    case 'cup':
+      return CupSoda;
+    case 'snowflake':
+      return Snowflake;
+    case 'droplets':
+      return Droplets;
+    case 'sparkles':
+      return Sparkles;
+    default:
+      return UtensilsCrossed;
+  }
+}
+
 function formatGroupRuleLabel(g: ModifierGroup): string {
   if (g.maxSelect === 1) {
     return g.minSelect >= 1 ? 'Única · Obligatoria' : 'Única · Opcional';
@@ -152,6 +188,9 @@ function ModifierGroupEditorForm({
   const [selectedParentModIds, setSelectedParentModIds] = useState<string[]>(
     () => initialParentModIds
   );
+  const [parentSheetOpen, setParentSheetOpen] = useState(false);
+  const [draftParentModIds, setDraftParentModIds] = useState<string[]>([]);
+  const [parentSearch, setParentSearch] = useState('');
 
   // Draft options used only when creating a brand-new group
   const [draftOptions, setDraftOptions] = useState<DraftOption[]>([]);
@@ -211,11 +250,33 @@ function ModifierGroupEditorForm({
       .map((m) => `${groupsById.get(m.groupId)?.name ?? 'Grupo'} → ${m.name}`);
   }, [catalog.modifierGroups, catalog.modifiers, selectedParentModIds]);
 
-  const toggleParentModifier = (modId: string) => {
-    setSelectedParentModIds((prev) =>
+  const openParentPickerSheet = () => {
+    setDraftParentModIds([...selectedParentModIds]);
+    setParentSearch('');
+    setParentSheetOpen(true);
+  };
+
+  const toggleDraftParentModifier = (modId: string) => {
+    setDraftParentModIds((prev) =>
       prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
     );
   };
+
+  const filteredParentGroups = useMemo(() => {
+    const q = parentSearch.trim().toLowerCase();
+    if (!q) return candidateParentGroups;
+    return candidateParentGroups
+      .map((entry) => {
+        const groupMatches = entry.group.name.toLowerCase().includes(q);
+        const matchingOptions = groupMatches
+          ? entry.options
+          : entry.options.filter((o) =>
+              o.modifier.name.toLowerCase().includes(q)
+            );
+        return { ...entry, options: matchingOptions };
+      })
+      .filter((entry) => entry.options.length > 0);
+  }, [candidateParentGroups, parentSearch]);
 
   const linkedProductNames = useMemo(() => {
     if (!existingGroup) return [];
@@ -764,75 +825,55 @@ function ModifierGroupEditorForm({
                   </Text>
                 ) : (
                   <>
-                    <Text style={[styles.depLine, { color: colors.inkSecondary }]}>
-                      Marca las opciones padre que abrirán este subgrupo (puedes elegir varias):
-                    </Text>
-                    {candidateParentGroups.map(({ group: pg, options }) => (
-                      <View key={pg.id} style={styles.parentGroupBlock}>
-                        <Text
-                          style={[
-                            styles.parentGroupLabel,
-                            { color: colors.inkSecondary },
-                          ]}>
-                          {pg.name}
-                        </Text>
-                        <View style={styles.chipsWrap}>
-                          {options.map(({ modifier: pm, otherTriggeredGroupName }) => {
-                            const checked = selectedParentModIds.includes(pm.id);
-                            return (
-                              <Pressable
-                                key={pm.id}
-                                onPress={() => toggleParentModifier(pm.id)}
-                                style={[
-                                  styles.miniChip,
-                                  styles.iconChip,
-                                  {
-                                    borderColor: checked
-                                      ? colors.primary
-                                      : colors.borderStrong,
-                                    backgroundColor: checked
-                                      ? colors.primarySoft
-                                      : colors.surface,
-                                  },
-                                ]}>
-                                {checked ? (
-                                  <Check size={12} color={colors.primary} strokeWidth={3} />
-                                ) : null}
-                                <Text
-                                  style={[
-                                    styles.miniChipText,
-                                    {
-                                      color: checked
-                                        ? colors.primary
-                                        : colors.ink,
-                                    },
-                                  ]}>
-                                  {pm.name}
-                                  {otherTriggeredGroupName && !checked
-                                    ? ` (hoy: ${otherTriggeredGroupName})`
-                                    : ''}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
+                    {selectedParentSummary.length > 0 ? (
+                      <View style={styles.chipsWrap}>
+                        {selectedParentSummary.map((label) => (
+                          <View
+                            key={label}
+                            style={[
+                              styles.selectedParentPill,
+                              {
+                                backgroundColor: colors.warningSoft,
+                                borderColor: colors.warning,
+                              },
+                            ]}>
+                            <GitBranch size={11} color={colors.warning} />
+                            <Text
+                              style={[
+                                styles.miniChipText,
+                                { color: colors.warning },
+                              ]}>
+                              {label}
+                            </Text>
+                          </View>
+                        ))}
                       </View>
-                    ))}
+                    ) : (
+                      <Text style={[styles.depLine, { color: colors.inkMuted }]}>
+                        Aún no eliges qué opción padre abrirá este subgrupo.
+                      </Text>
+                    )}
 
-                    <Text
+                    <Pressable
+                      onPress={openParentPickerSheet}
                       style={[
-                        styles.depLine,
+                        styles.openPickerBtn,
                         {
-                          color:
-                            selectedParentSummary.length > 0
-                              ? colors.warning
-                              : colors.inkMuted,
+                          borderColor: colors.primaryBorder,
+                          backgroundColor: colors.primarySoft,
                         },
                       ]}>
-                      {selectedParentSummary.length > 0
-                        ? `Se abrirá con: ${selectedParentSummary.join(', ')}`
-                        : 'Aún no marcas ninguna opción padre.'}
-                    </Text>
+                      <GitBranch size={14} color={colors.primary} />
+                      <Text
+                        style={[
+                          styles.openPickerBtnText,
+                          { color: colors.primary },
+                        ]}>
+                        {selectedParentModIds.length > 0
+                          ? `Cambiar opciones padre (${selectedParentModIds.length})`
+                          : 'Elegir opciones padre'}
+                      </Text>
+                    </Pressable>
                   </>
                 )}
                 {linkedProductNames.length > 0 ? (
@@ -895,7 +936,23 @@ function ModifierGroupEditorForm({
                         style={styles.optThumb}
                         contentFit="cover"
                       />
-                    ) : null}
+                    ) : (
+                      (() => {
+                        const OptIcon = renderModifierIconComponent(opt.iconName);
+                        return (
+                          <View
+                            style={[
+                              styles.optIconBadge,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.border,
+                              },
+                            ]}>
+                            <OptIcon size={16} color={colors.primary} />
+                          </View>
+                        );
+                      })()
+                    )}
                     <View style={styles.optInfo}>
                       <View style={styles.optTitleRow}>
                         <Text style={[styles.optName, { color: colors.ink }]}>
@@ -1044,29 +1101,32 @@ function ModifierGroupEditorForm({
 
             <View style={styles.iconGroupBlock}>
               <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
-                Ícono de la opción (opcional):
+                Ícono:{' '}
+                <Text style={{ color: colors.ink, fontWeight: '700' }}>
+                  {MODIFIER_ICON_OPTIONS.find((ic) => ic.id === optIcon)?.label ??
+                    'Automático'}
+                </Text>
               </Text>
-              <View style={styles.chipsWrap}>
+              <View style={styles.iconGridRow}>
                 {MODIFIER_ICON_OPTIONS.map((ic) => {
                   const active = optIcon === ic.id;
+                  const IconComp = renderModifierIconComponent(ic.id);
                   return (
                     <Pressable
                       key={ic.id}
+                      accessibilityLabel={ic.label}
                       onPress={() => setOptIcon(ic.id)}
                       style={[
-                        styles.miniChip,
+                        styles.iconOnlyBtn,
                         {
                           borderColor: active ? colors.primary : colors.borderStrong,
                           backgroundColor: active ? colors.primarySoft : colors.surface,
                         },
                       ]}>
-                      <Text
-                        style={[
-                          styles.miniChipText,
-                          { color: active ? colors.primary : colors.inkSecondary },
-                        ]}>
-                        {ic.label}
-                      </Text>
+                      <IconComp
+                        size={18}
+                        color={active ? colors.primary : colors.inkSecondary}
+                      />
                     </Pressable>
                   );
                 })}
@@ -1256,6 +1316,181 @@ function ModifierGroupEditorForm({
           </Text>
         </Pressable>
       </View>
+
+      {/* Dedicated Parent-Trigger Picker Sub-Sheet (prevents accidental taps while scrolling) */}
+      {parentSheetOpen ? (
+        <View style={styles.subSheetOverlay}>
+          <Pressable
+            style={styles.subSheetDismiss}
+            onPress={() => setParentSheetOpen(false)}
+          />
+          <View
+            style={[
+              styles.subSheetCard,
+              !isFullScreen && styles.subSheetCardWide,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.borderStrong,
+              },
+            ]}>
+            <View
+              style={[
+                styles.subSheetHeader,
+                { borderBottomColor: colors.border },
+              ]}>
+              <View style={styles.headerTitleRow}>
+                <GitBranch size={17} color={colors.primary} />
+                <Text
+                  style={[styles.subSheetTitle, { color: colors.ink }]}
+                  numberOfLines={1}>
+                  Opciones padre que abren este subgrupo
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setParentSheetOpen(false)}
+                hitSlop={8}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+
+            <View style={styles.subSheetSearchWrap}>
+              <View
+                style={[
+                  styles.subSheetSearchBar,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}>
+                <Search size={15} color={colors.inkMuted} />
+                <TextInput
+                  value={parentSearch}
+                  onChangeText={setParentSearch}
+                  placeholder="Buscar grupo u opción (ej. Mixta, Limón...)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[styles.subSheetSearchInput, { color: colors.ink }]}
+                />
+                {parentSearch ? (
+                  <Pressable onPress={() => setParentSearch('')} hitSlop={8}>
+                    <X size={15} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+
+            <ScrollView
+              style={styles.subSheetList}
+              contentContainerStyle={styles.subSheetListContent}
+              keyboardShouldPersistTaps="handled">
+              {filteredParentGroups.length === 0 ? (
+                <Text style={[styles.emptyHint, { color: colors.inkMuted }]}>
+                  No se encontraron opciones con ese filtro.
+                </Text>
+              ) : (
+                filteredParentGroups.map(({ group: pg, options }) => (
+                  <View key={pg.id} style={styles.parentGroupBlock}>
+                    <Text
+                      style={[
+                        styles.parentGroupLabel,
+                        { color: colors.inkSecondary },
+                      ]}>
+                      {pg.name}
+                    </Text>
+                    <View style={styles.subSheetOptionsCol}>
+                      {options.map(({ modifier: pm, otherTriggeredGroupName }) => {
+                        const checked = draftParentModIds.includes(pm.id);
+                        return (
+                          <Pressable
+                            key={pm.id}
+                            onPress={() => toggleDraftParentModifier(pm.id)}
+                            style={[
+                              styles.subSheetRow,
+                              {
+                                borderColor: checked
+                                  ? colors.primary
+                                  : colors.border,
+                                backgroundColor: checked
+                                  ? colors.primarySoft
+                                  : colors.surfaceSubtle,
+                              },
+                            ]}>
+                            <View
+                              style={[
+                                styles.subSheetCheck,
+                                {
+                                  borderColor: checked
+                                    ? colors.primary
+                                    : colors.borderStrong,
+                                  backgroundColor: checked
+                                    ? colors.primary
+                                    : colors.surface,
+                                },
+                              ]}>
+                              {checked ? (
+                                <Check size={12} color="#FFFFFF" strokeWidth={3} />
+                              ) : null}
+                            </View>
+                            <View style={styles.subSheetRowInfo}>
+                              <Text
+                                style={[
+                                  styles.optName,
+                                  { color: checked ? colors.primary : colors.ink },
+                                ]}>
+                                {pm.name}
+                              </Text>
+                              {otherTriggeredGroupName && !checked ? (
+                                <Text
+                                  style={[
+                                    styles.optMeta,
+                                    { color: colors.warning },
+                                  ]}>
+                                  Hoy abre: {otherTriggeredGroupName} (se reemplazará)
+                                </Text>
+                              ) : null}
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+
+            <View
+              style={[
+                styles.footer,
+                { backgroundColor: colors.surface, borderTopColor: colors.border },
+              ]}>
+              <Pressable
+                onPress={() => setParentSheetOpen(false)}
+                style={[
+                  styles.cancelBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>
+                  Cancelar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setSelectedParentModIds(draftParentModIds);
+                  setParentSheetOpen(false);
+                }}
+                style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.saveText}>
+                  Aplicar ({draftParentModIds.length})
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -1467,6 +1702,145 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
     paddingVertical: 4,
+  },
+  selectedParentPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  openPickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  openPickerBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  optIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconGridRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  iconOnlyBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subSheetOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  subSheetDismiss: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  subSheetCard: {
+    width: '100%',
+    maxHeight: '82%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  subSheetCardWide: {
+    maxWidth: 520,
+    marginBottom: 24,
+    borderRadius: 18,
+  },
+  subSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  subSheetTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    flex: 1,
+  },
+  subSheetSearchWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  subSheetSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  subSheetSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    paddingVertical: 2,
+  },
+  subSheetList: {
+    maxHeight: 360,
+  },
+  subSheetListContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 12,
+  },
+  subSheetOptionsCol: {
+    gap: 7,
+  },
+  subSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  subSheetCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subSheetRowInfo: {
+    flex: 1,
+    gap: 2,
   },
   emptyHint: {
     fontSize: 12.5,
