@@ -519,3 +519,31 @@ export function buildComboOrderItems(
     allItems: [parentItem, ...childItems],
   };
 }
+
+/**
+ * Returns true when tapping a product tile can safely add 1 unit directly (applying any
+ * optional default modifiers) without forcing the customization modal.
+ * Products that are combos, have multiple variants, or have any required modifier group
+ * always open their selector modal on tap so kitchen never receives guessed choices.
+ */
+export function canQuickAddProduct(params: {
+  product: Pick<Product, 'id' | 'productType'>;
+  variantsCount: number;
+  attachedGroupIds: readonly string[];
+  modifierGroups: readonly ModifierGroup[];
+}): boolean {
+  if (params.product.productType === 'COMBO' || params.variantsCount !== 1) {
+    return false;
+  }
+  if (params.attachedGroupIds.length === 0) {
+    return true;
+  }
+  const groupsById = new Map(params.modifierGroups.map((g) => [g.id, g]));
+  for (const gid of params.attachedGroupIds) {
+    const group = groupsById.get(gid);
+    if (group && (group.isRequired || group.minSelect > 0)) {
+      return false;
+    }
+  }
+  return true;
+}

@@ -40,6 +40,7 @@ import {
   getReadyOrderAlerts,
   type TableStatusCardModel,
 } from '@/domain/kitchen/waiterRound';
+import { canQuickAddProduct } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import type {
   ThermalTicketKind,
@@ -461,11 +462,18 @@ export default function WaiterScreen() {
     }
 
     const productVariants = catalog.variants.filter((v) => v.productId === productId);
-    const attachedGroups = catalog.productModifierGroups.filter(
-      (g) => g.productId === productId
-    );
+    const attachedGroupIds = catalog.productModifierGroups
+      .filter((g) => g.productId === productId)
+      .map((g) => g.modifierGroupId);
 
-    if (productVariants.length === 1 && attachedGroups.length === 0) {
+    if (
+      canQuickAddProduct({
+        product: meta.product,
+        variantsCount: productVariants.length,
+        attachedGroupIds,
+        modifierGroups: catalog.modifierGroups,
+      })
+    ) {
       const onlyVariant = productVariants[0];
       const effectiveCourse = posLayoutPrefs.enableCourses ? activeCourseNumber : 1;
       void addSingleItem({
@@ -495,6 +503,16 @@ export default function WaiterScreen() {
       return;
     }
 
+    setSingleModalProductId(productId);
+  };
+
+  const handleProductLongPress = (productId: string) => {
+    const meta = catalog.products.find((p) => p.product.id === productId);
+    if (!meta) return;
+    if (meta.product.productType === 'COMBO') {
+      setComboModalProductId(productId);
+      return;
+    }
     setSingleModalProductId(productId);
   };
 
@@ -1005,6 +1023,7 @@ export default function WaiterScreen() {
                   tileRadius={posLayoutPrefs.tileRadius}
                   tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                   onPress={() => handleProductPress(meta.product.id)}
+                  onLongPress={() => handleProductLongPress(meta.product.id)}
                 />
               </View>
             );

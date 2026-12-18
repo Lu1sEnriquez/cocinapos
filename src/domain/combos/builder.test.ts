@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildComboOrderItems, resolveEffectiveModifiers } from './builder';
+import {
+  buildComboOrderItems,
+  canQuickAddProduct,
+  resolveEffectiveModifiers,
+} from './builder';
 import { calculateOrderTotals } from '../pricing/calculator';
 import type {
   ComboSlot,
@@ -622,5 +626,61 @@ describe('resolveEffectiveModifiers nested triggers', () => {
     expect(resolved[0].modifierNameSnapshot).toBe('Limón');
     expect(resolved[1].modifierNameSnapshot).toBe('Con azúcar');
     expect(resolved[1].parentItemModifierId).toBe(resolved[0].id);
+  });
+});
+
+describe('canQuickAddProduct', () => {
+  it('allows 1-tap quick-add for single-variant items with zero or optional-only modifier groups', () => {
+    const f = createTaqueriaFixture();
+
+    // No modifier groups (e.g. Refresco / Papas)
+    expect(
+      canQuickAddProduct({
+        product: { id: 'prod-refresco', productType: 'SINGLE' },
+        variantsCount: 1,
+        attachedGroupIds: [],
+        modifierGroups: f.modifierGroups,
+      })
+    ).toBe(true);
+
+    // Optional-only modifier group (Verdura: isRequired=false, minSelect=0)
+    expect(
+      canQuickAddProduct({
+        product: { id: 'prod-gringa', productType: 'SINGLE' },
+        variantsCount: 1,
+        attachedGroupIds: ['grp-verdura'],
+        modifierGroups: f.modifierGroups,
+      })
+    ).toBe(true);
+
+    // Required modifier group (Carne: isRequired=true) -> must open modal
+    expect(
+      canQuickAddProduct({
+        product: { id: 'prod-taco', productType: 'SINGLE' },
+        variantsCount: 1,
+        attachedGroupIds: ['grp-carne', 'grp-verdura'],
+        modifierGroups: f.modifierGroups,
+      })
+    ).toBe(false);
+
+    // Multiple variants -> must open modal
+    expect(
+      canQuickAddProduct({
+        product: { id: 'prod-agua', productType: 'SINGLE' },
+        variantsCount: 2,
+        attachedGroupIds: [],
+        modifierGroups: f.modifierGroups,
+      })
+    ).toBe(false);
+
+    // Combo -> must open modal
+    expect(
+      canQuickAddProduct({
+        product: { id: 'prod-combo', productType: 'COMBO' },
+        variantsCount: 1,
+        attachedGroupIds: [],
+        modifierGroups: f.modifierGroups,
+      })
+    ).toBe(false);
   });
 });

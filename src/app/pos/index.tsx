@@ -43,6 +43,7 @@ import {
 import { Button, Dialog, Divider, Menu, Portal } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PersistedOrderRecord } from '@/data/repository';
+import { canQuickAddProduct } from '@/domain/combos/builder';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
 import { orderHasSentKitchenItems } from '@/domain/kitchen/orderTableOps';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
@@ -500,11 +501,18 @@ export default function PosScreen() {
     }
 
     const productVariants = catalog.variants.filter((v) => v.productId === productId);
-    const attachedGroups = catalog.productModifierGroups.filter(
-      (g) => g.productId === productId
-    );
+    const attachedGroupIds = catalog.productModifierGroups
+      .filter((g) => g.productId === productId)
+      .map((g) => g.modifierGroupId);
 
-    if (productVariants.length === 1 && attachedGroups.length === 0) {
+    if (
+      canQuickAddProduct({
+        product: meta.product,
+        variantsCount: productVariants.length,
+        attachedGroupIds,
+        modifierGroups: catalog.modifierGroups,
+      })
+    ) {
       const onlyVariant = productVariants[0];
       void addSingleItem({
         productId,
@@ -526,6 +534,16 @@ export default function PosScreen() {
       return;
     }
 
+    setSingleModalProductId(productId);
+  };
+
+  const handleProductLongPress = (productId: string) => {
+    const meta = catalog.products.find((p) => p.product.id === productId);
+    if (!meta) return;
+    if (meta.product.productType === 'COMBO') {
+      setComboModalProductId(productId);
+      return;
+    }
     setSingleModalProductId(productId);
   };
 
@@ -741,6 +759,7 @@ export default function PosScreen() {
                     tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                     cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
                     onPress={(e) => handleProductPress(meta.product.id, e)}
+                    onLongPress={() => handleProductLongPress(meta.product.id)}
                   />
                 );
               })}
@@ -882,6 +901,7 @@ export default function PosScreen() {
                   tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                   cartQty={cartQtyByProductId.get(meta.product.id) ?? 0}
                   onPress={(e) => handleProductPress(meta.product.id, e)}
+                  onLongPress={() => handleProductLongPress(meta.product.id)}
                 />
               );
             })}
@@ -1225,6 +1245,7 @@ export default function PosScreen() {
                       tileBorderWidth={posLayoutPrefs.tileBorderWidth}
                       cartQty={cartQtyByProductId.get(p.id) ?? 0}
                       onPress={(e) => handleProductPress(p.id, e)}
+                      onLongPress={() => handleProductLongPress(p.id)}
                     />
                   );
                 })}
@@ -1260,6 +1281,7 @@ export default function PosScreen() {
                   viewMode="LIST"
                   cartQty={cartQtyByProductId.get(p.id) ?? 0}
                   onPress={(e) => handleProductPress(p.id, e)}
+                  onLongPress={() => handleProductLongPress(p.id)}
                 />
               );
             })}
@@ -1754,10 +1776,18 @@ export default function PosScreen() {
         ) : (
           (shouldGroupTicketByPlate ? distinctSeatsInTicket : [null]).map(
             (seatGroup) => {
-              const itemsInGroup =
+              const rawItemsInGroup =
                 seatGroup === null
                   ? rootItems
                   : rootItems.filter((i) => i.seatNumber === seatGroup);
+              // Newest draft items appear at the top so the cashier can adjust qty immediately
+              const draftGroupItems = rawItemsInGroup
+                .filter((i) => i.prepStatus === 'DRAFT')
+                .reverse();
+              const sentGroupItems = rawItemsInGroup.filter(
+                (i) => i.prepStatus !== 'DRAFT'
+              );
+              const itemsInGroup = [...draftGroupItems, ...sentGroupItems];
 
               return (
                 <View key={seatGroup === null ? 'all' : `seat-${seatGroup}`} style={styles.plateGroup}>
@@ -1818,6 +1848,11 @@ export default function PosScreen() {
                     ? colors.warning
                     : colors.inkMuted;
 
+            const unitDisplayCents =
+              item.quantity > 0
+                ? Math.round(itemTotalCents / item.quantity)
+                : item.unitPriceCents;
+
             return (
               <Pressable
                 key={item.id}
@@ -1839,115 +1874,55 @@ export default function PosScreen() {
                         { color: colors.ink },
                         isVoided && styles.strikeText,
                       ]}>
-                      {item.quantity}× {item.productNameSnapshot}
+                      {item.productNameSnapshot}
                       {item.variantNameSnapshot ? ` (${item.variantNameSnapshot})` : ''}
                     </Text>
-                    {item.prepStatus !== 'DRAFT' ||
-                    (item.discountCents > 0 && !isVoided) ||
-                    item.hasAllergy ? (
-                      <View style={styles.lineMetaRow}>
-                        {item.prepStatus !== 'DRAFT' ? (
-                          <Text style={[styles.lineStatusTag, { color: statusColor }]}>
-                            {item.prepStatus === 'READY'
-                              ? 'LISTO'
-                              : item.prepStatus === 'SERVED'
-                                ? 'Entregado'
-                                : item.prepStatus === 'VOIDED'
-                                  ? `Anulado${item.voidReason ? `: ${item.voidReason}` : ''}`
-                                  : 'En cocina'}
-                          </Text>
-                        ) : null}
-                        {item.discountCents > 0 && !isVoided ? (
-                          <Text style={[styles.discountTag, { color: colors.success }]}>
-                            -{formatCurrencyCents(item.discountCents)}
-                          </Text>
-                        ) : null}
-                        {item.hasAllergy ? (
-                          <Text
-                            style={[
-                              styles.allergyPill,
-                              { backgroundColor: colors.danger },
-                            ]}>
-                            ALERGIA
-                          </Text>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.lineRightCol}>
-                    <Text
-                      style={[
-                        styles.linePrice,
-                        { color: colors.ink },
-                        isVoided && styles.strikeText,
-                      ]}>
-                      {formatCurrencyCents(itemTotalCents)}
-                    </Text>
-
-                    {item.prepStatus === 'DRAFT' && !isCombo && activeOrder ? (
-                      <View
-                        style={[
-                          styles.inlineStepper,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.borderStrong,
-                          },
-                        ]}>
-                        <Pressable
-                          hitSlop={6}
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            if (item.quantity <= 1) {
-                              void removeDraftItem(item.id);
-                            } else {
-                              void updateOrderItem(activeOrder.id, item.id, {
-                                quantity: item.quantity - 1,
-                              });
-                            }
-                          }}
-                          style={styles.stepperBtn}>
-                          <Minus size={13} color={colors.inkSecondary} />
-                        </Pressable>
-                        <Text style={[styles.stepperQty, { color: colors.ink }]}>
-                          {item.quantity}
+                    <View style={styles.lineMetaRow}>
+                      <Text style={[styles.unitBreakdownText, { color: colors.inkMuted }]}>
+                        {item.quantity} × {formatCurrencyCents(unitDisplayCents)}
+                      </Text>
+                      {item.prepStatus !== 'DRAFT' ? (
+                        <Text style={[styles.lineStatusTag, { color: statusColor }]}>
+                          ·{' '}
+                          {item.prepStatus === 'READY'
+                            ? 'LISTO'
+                            : item.prepStatus === 'SERVED'
+                              ? 'Entregado'
+                              : item.prepStatus === 'VOIDED'
+                                ? `Anulado${item.voidReason ? `: ${item.voidReason}` : ''}`
+                                : 'En cocina'}
                         </Text>
-                        <Pressable
-                          hitSlop={6}
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            void updateOrderItem(activeOrder.id, item.id, {
-                              quantity: item.quantity + 1,
-                            });
-                          }}
-                          style={styles.stepperBtn}>
-                          <Plus size={13} color={colors.primary} />
-                        </Pressable>
-                      </View>
-                    ) : item.prepStatus === 'DRAFT' && isCombo ? (
-                      <Pressable
-                        hitSlop={8}
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          void removeDraftItem(item.id);
-                          setSnackMsg('Combo quitado');
-                        }}
-                        style={[
-                          styles.comboQuickDeleteBtn,
-                          {
-                            backgroundColor: colors.dangerSoft,
-                            borderColor: colors.dangerBorder,
-                          },
-                        ]}>
-                        <Trash2 size={13} color={colors.danger} />
-                      </Pressable>
-                    ) : null}
+                      ) : null}
+                      {item.discountCents > 0 && !isVoided ? (
+                        <Text style={[styles.discountTag, { color: colors.success }]}>
+                          -{formatCurrencyCents(item.discountCents)}
+                        </Text>
+                      ) : null}
+                      {item.hasAllergy ? (
+                        <Text
+                          style={[
+                            styles.allergyPill,
+                            { backgroundColor: colors.danger },
+                          ]}>
+                          ALERGIA
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
+
+                  <Text
+                    style={[
+                      styles.linePrice,
+                      { color: colors.ink },
+                      isVoided && styles.strikeText,
+                    ]}>
+                    {formatCurrencyCents(itemTotalCents)}
+                  </Text>
                 </View>
 
                 {!isCombo && item.modifiers.length > 0 ? (
                   <Text style={[styles.modsText, { color: colors.inkSecondary }]}>
-                    {item.modifiers.map((m) => m.modifierNameSnapshot).join(' · ')}
+                    {item.modifiers.map((m) => m.modifierNameSnapshot).join(', ')}
                   </Text>
                 ) : null}
 
@@ -2001,6 +1976,92 @@ export default function PosScreen() {
                   <Text style={[styles.noteText, { color: colors.inkSecondary }]}>
                     Nota: {item.notes}
                   </Text>
+                ) : null}
+
+                {!isVoided ? (
+                  <View style={styles.lineControlsRow}>
+                    {item.prepStatus === 'DRAFT' && !isCombo && activeOrder ? (
+                      <View style={styles.counterControl}>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            if (item.quantity <= 1) {
+                              void removeDraftItem(item.id);
+                            } else {
+                              void updateOrderItem(activeOrder.id, item.id, {
+                                quantity: item.quantity - 1,
+                              });
+                            }
+                          }}
+                          style={({ pressed }) => [
+                            styles.counterBtn,
+                            {
+                              backgroundColor: colors.surfaceSubtle,
+                              borderColor: colors.borderStrong,
+                            },
+                            pressed && { opacity: 0.72 },
+                          ]}>
+                          <Minus size={15} color={colors.ink} />
+                        </Pressable>
+                        <Text style={[styles.counterQty, { color: colors.ink }]}>
+                          {item.quantity}
+                        </Text>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            void updateOrderItem(activeOrder.id, item.id, {
+                              quantity: item.quantity + 1,
+                            });
+                          }}
+                          style={({ pressed }) => [
+                            styles.counterBtn,
+                            {
+                              backgroundColor: colors.primarySoft,
+                              borderColor: colors.primaryBorder,
+                            },
+                            pressed && { opacity: 0.72 },
+                          ]}>
+                          <Plus size={15} color={colors.primary} />
+                        </Pressable>
+                      </View>
+                    ) : item.prepStatus === 'DRAFT' && isCombo ? (
+                      <Pressable
+                        hitSlop={6}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          void removeDraftItem(item.id);
+                          setSnackMsg('Combo quitado');
+                        }}
+                        style={[
+                          styles.comboQuickDeleteBtn,
+                          {
+                            backgroundColor: colors.dangerSoft,
+                            borderColor: colors.dangerBorder,
+                          },
+                        ]}>
+                        <Trash2 size={13} color={colors.danger} />
+                        <Text style={[styles.comboDeleteText, { color: colors.danger }]}>
+                          Quitar
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View />
+                    )}
+
+                    <Pressable
+                      hitSlop={6}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setEditingItemId(item.id);
+                      }}
+                      style={styles.lineQuickAction}>
+                      <Text style={[styles.lineQuickActionText, { color: colors.primary }]}>
+                        Modificar · Dto.
+                      </Text>
+                    </Pressable>
+                  </View>
                 ) : null}
               </Pressable>
             );
@@ -2892,9 +2953,11 @@ const styles = StyleSheet.create({
     borderLeftWidth: 0,
   },
   comboQuickDeleteBtn: {
-    width: 30,
-    height: 28,
-    borderRadius: 7,
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 30,
+    borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3402,24 +3465,47 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
-  inlineStepper: {
+  unitBreakdownText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  lineControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 8,
-    overflow: 'hidden',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    gap: 10,
   },
-  stepperBtn: {
-    width: 26,
-    height: 24,
+  counterControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  counterBtn: {
+    width: 32,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepperQty: {
-    minWidth: 20,
+  counterQty: {
+    minWidth: 22,
     textAlign: 'center',
-    fontSize: 12,
+    fontSize: 15,
     fontWeight: '800',
+  },
+  lineQuickAction: {
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
+  lineQuickActionText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  comboDeleteText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   modsText: {
     fontSize: 12,

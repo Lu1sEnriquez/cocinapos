@@ -23,6 +23,7 @@ interface ProductTileProps {
   tileWidth?: number;
   cartQty?: number;
   onPress: (event?: GestureResponderEvent) => void;
+  onLongPress?: () => void;
 }
 
 function resolveTileRadius(preset: TileBorderRadiusPreset): number {
@@ -54,6 +55,7 @@ export function ProductTile({
   tileWidth,
   cartQty = 0,
   onPress,
+  onLongPress,
 }: ProductTileProps) {
   const { colors } = useAppTheme();
   const [imageFailed, setImageFailed] = useState(false);
@@ -67,6 +69,8 @@ export function ProductTile({
       <Pressable
         disabled={!isAvailable}
         onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={360}
         style={({ pressed }) => [
           styles.listRow,
           {
@@ -155,6 +159,8 @@ export function ProductTile({
       <Pressable
         disabled={!isAvailable}
         onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={360}
         style={({ pressed }) => [
           styles.tile,
           styles.classicTile,
@@ -246,6 +252,8 @@ export function ProductTile({
     <Pressable
       disabled={!isAvailable}
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={360}
       style={({ pressed }) => [
         styles.tile,
         sizeStyle,
