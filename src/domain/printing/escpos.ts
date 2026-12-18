@@ -21,6 +21,44 @@ export interface ThermalTicketBuildInput {
   store: StoreProfile;
   diningOptionName?: string;
   payment?: ThermalTicketPaymentInfo | null;
+  employeeName?: string | null;
+  deviceName?: string | null;
+}
+
+export interface ThermalReceiptFormattedItem {
+  id: string;
+  label: string;
+  quantity: number;
+  unitPriceCents: number;
+  totalCents: number;
+  modifiersText: string | null;
+  comboChildren: { id: string; quantity: number; name: string }[];
+  discountCents: number;
+}
+
+export interface ThermalReceiptData {
+  kind: Exclude<ThermalTicketKind, 'KITCHEN'>;
+  organizationName: string;
+  storeName: string | null;
+  infoLines: string[];
+  receiptNumber: string;
+  dateStr: string;
+  employeeName: string | null;
+  deviceName: string | null;
+  orderName: string | null;
+  customerName: string | null;
+  diningOptionName: string | null;
+  items: ThermalReceiptFormattedItem[];
+  subtotalCents: number;
+  discountCents: number;
+  taxCents: number;
+  tipCents: number;
+  totalCents: number;
+  showSubtotal: boolean;
+  payment: ThermalTicketPaymentInfo | null;
+  paidCents: number;
+  orderNotes: string | null;
+  footerLines: string[];
 }
 
 function getCharsPerLine(paperWidth: ThermalPaperWidth): number {
@@ -214,20 +252,141 @@ export function buildStationKitchenTicketLines(params: {
   });
 }
 
-export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[] {
-  const { kind, paperWidth, order, store, diningOptionName, payment } = input;
-  const w = getCharsPerLine(paperWidth);
-  const lines: string[] = [];
-
-  const dateStr = new Date(order.closedAt ?? order.updatedAt).toLocaleString([], {
+function formatReceiptDate(iso: string): string {
+  return new Date(iso).toLocaleString([], {
     day: '2-digit',
     month: '2-digit',
-    year: '2-digit',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function splitNonEmptyLines(text?: string | null): string[] {
+  if (!text) return [];
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Single source of truth for receipt/pre-bill data used by ESC/POS text,
+ * React Native paper preview, and HTML web printing.
+ */
+export function extractThermalReceiptData(
+  input: Omit<ThermalTicketBuildInput, 'kind' | 'paperWidth'> & {
+    kind: Exclude<ThermalTicketKind, 'KITCHEN'>;
+  }
+): ThermalReceiptData {
+  const { kind, order, store, diningOptionName, payment, employeeName, deviceName } =
+    input;
+
+  const infoLines: string[] = [];
+  if (store.receiptShowAddress !== false && store.address.trim()) {
+    infoLines.push(...splitNonEmptyLines(store.address));
+  }
+  if (store.receiptShowPhone !== false && store.phone.trim()) {
+    infoLines.push(`Tel: ${store.phone.trim()}`);
+  }
+  if (store.receiptHeader && store.receiptHeader.trim()) {
+    infoLines.push(...splitNonEmptyLines(store.receiptHeader));
+  }
+
+  const rootItems = order.items.filter(
+    (i) => i.parentItemId === null && i.prepStatus !== 'VOIDED'
+  );
+
+  const items: ThermalReceiptFormattedItem[] = rootItems.map((item) => {
+    const children = order.items.filter(
+      (c) => c.parentItemId === item.id && c.prepStatus !== 'VOIDED'
+    );
+    const isCombo = children.length > 0;
+    const itemTotal = isCombo
+      ? Math.max(
+          0,
+          item.unitPriceCents * item.quantity -
+            item.discountCents +
+            children.reduce((s, c) => s + c.totalCents, 0)
+        )
+      : item.totalCents;
+    const grossCents = itemTotal + item.discountCents;
+    const unitPriceCents =
+      item.quantity > 0 ? Math.round(grossCents / item.quantity) : item.unitPriceCents;
+    const label = `${item.productNameSnapshot}${
+      item.variantNameSnapshot ? ` (${item.variantNameSnapshot})` : ''
+    }`;
+    const modifiersText =
+      !isCombo && item.modifiers.length > 0
+        ? item.modifiers.map((m) => m.modifierNameSnapshot).join(', ')
+        : null;
+
+    return {
+      id: item.id,
+      label,
+      quantity: item.quantity,
+      unitPriceCents,
+      totalCents: itemTotal,
+      modifiersText,
+      comboChildren: isCombo
+        ? children.map((c) => ({
+            id: c.id,
+            quantity: c.quantity,
+            name: c.productNameSnapshot,
+          }))
+        : [],
+      discountCents: item.discountCents,
+    };
+  });
+
+  const showSubtotal =
+    order.discountCents > 0 || order.taxCents > 0 || order.tipCents > 0;
+
+  return {
+    kind,
+    organizationName: store.organizationName.trim(),
+    storeName:
+      store.receiptShowStoreName !== false && store.storeName.trim()
+        ? store.storeName.trim()
+        : null,
+    infoLines,
+    receiptNumber: order.displayNumber,
+    dateStr: formatReceiptDate(order.closedAt ?? order.updatedAt),
+    employeeName: employeeName?.trim() || null,
+    deviceName: deviceName?.trim() || null,
+    orderName: order.orderName?.trim() || null,
+    customerName: order.customerNameSnapshot?.trim() || null,
+    diningOptionName: diningOptionName?.trim() || null,
+    items,
+    subtotalCents: order.subtotalCents,
+    discountCents: order.discountCents,
+    taxCents: order.taxCents,
+    tipCents: order.tipCents,
+    totalCents: order.totalCents,
+    showSubtotal,
+    payment: payment ?? null,
+    paidCents: order.paidCents,
+    orderNotes:
+      store.receiptShowOrderNotes === true && order.notes?.trim()
+        ? order.notes.trim()
+        : null,
+    footerLines: splitNonEmptyLines(store.receiptFooter),
+  };
+}
+
+export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[] {
+  const { kind, paperWidth, order, diningOptionName } = input;
+  const w = getCharsPerLine(paperWidth);
 
   if (kind === 'KITCHEN') {
+    const dateStr = new Date(order.closedAt ?? order.updatedAt).toLocaleString([], {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
     const comboParentIds = new Set(
       order.items
         .map((i) => i.parentItemId)
@@ -246,119 +405,136 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
     });
   }
 
-  // Customer Receipt or Pre-bill
-  lines.push(centerText(store.organizationName.toUpperCase(), w));
-  if (store.receiptShowStoreName !== false && store.storeName.trim()) {
-    lines.push(centerText(store.storeName, w));
-  }
-  if (store.receiptShowAddress !== false && store.address.trim()) {
-    lines.push(...wrapCenteredBlock(store.address, w));
-  }
-  if (store.receiptShowPhone !== false && store.phone.trim()) {
-    lines.push(centerText(`Tel: ${store.phone.trim()}`, w));
-  }
-  if (store.receiptHeader && store.receiptHeader.trim()) {
-    lines.push(...wrapCenteredBlock(store.receiptHeader, w));
-  }
-  lines.push(divider(w));
+  const data = extractThermalReceiptData({ ...input, kind });
+  const lines: string[] = [];
+  const dotted = divider(w, '.');
 
-  lines.push(
-    centerText(kind === 'PREBILL' ? 'PRE-CUENTA (NO ES RECIBO)' : 'TICKET DE VENTA', w)
-  );
-  lines.push(leftRight(`Folio: #${order.displayNumber}`, dateStr, w));
-  if (order.orderName) {
-    lines.push(`Cuenta: ${order.orderName}`);
+  // Store identity (clean natural casing + whitespace instead of heavy dashed bars)
+  if (data.organizationName) {
+    lines.push(...wrapCenteredBlock(data.organizationName, w));
   }
-  if (order.customerNameSnapshot) {
-    lines.push(`Cliente: ${order.customerNameSnapshot}`);
+  if (data.storeName) {
+    lines.push(...wrapCenteredBlock(data.storeName, w));
   }
-  if (diningOptionName) {
-    lines.push(`Servicio: ${diningOptionName}`);
-  }
-  lines.push(divider(w));
-
-  const rootItems = order.items.filter(
-    (i) => i.parentItemId === null && i.prepStatus !== 'VOIDED'
-  );
-
-  for (const item of rootItems) {
-    const children = order.items.filter(
-      (c) => c.parentItemId === item.id && c.prepStatus !== 'VOIDED'
-    );
-    const isCombo = children.length > 0;
-    const itemTotal = isCombo
-      ? Math.max(
-          0,
-          item.unitPriceCents * item.quantity -
-            item.discountCents +
-            children.reduce((s, c) => s + c.totalCents, 0)
-        )
-      : item.totalCents;
-
-    const label = `${item.quantity}x ${item.productNameSnapshot}${
-      item.variantNameSnapshot ? ` (${item.variantNameSnapshot})` : ''
-    }`;
-    lines.push(leftRight(label, formatCurrencyCents(itemTotal), w));
-
-    if (!isCombo && item.modifiers.length > 0) {
-      lines.push(`  ${item.modifiers.map((m) => m.modifierNameSnapshot).join(', ')}`);
+  if (data.infoLines.length > 0) {
+    lines.push('');
+    for (const infoLine of data.infoLines) {
+      lines.push(...wrapCenteredBlock(infoLine, w));
     }
-    if (isCombo) {
-      for (const child of children) {
-        lines.push(`  * ${child.quantity}x ${child.productNameSnapshot}`);
-      }
+  }
+
+  lines.push('');
+  if (kind === 'PREBILL') {
+    lines.push(centerText('PRE-CUENTA (NO ES RECIBO)', w));
+    lines.push('');
+  }
+
+  // Metadata rows
+  lines.push(`Recibo #: ${data.receiptNumber}`);
+  lines.push(`Fecha: ${data.dateStr}`);
+  if (data.employeeName) lines.push(`Empleado: ${data.employeeName}`);
+  if (data.deviceName) lines.push(`TPV: ${data.deviceName}`);
+  if (data.orderName) lines.push(`Cuenta: ${data.orderName}`);
+  if (data.customerName) lines.push(`Cliente: ${data.customerName}`);
+
+  lines.push(dotted);
+  if (data.diningOptionName) {
+    lines.push(data.diningOptionName);
+    lines.push(dotted);
+  }
+
+  // Items (2 lines per item: name + total, then qty x unit price)
+  data.items.forEach((item, idx) => {
+    lines.push(leftRight(item.label, formatCurrencyCents(item.totalCents), w));
+    lines.push(`${item.quantity} x ${formatCurrencyCents(item.unitPriceCents)}`);
+    if (item.modifiersText) {
+      lines.push(`  ${item.modifiersText}`);
+    }
+    for (const child of item.comboChildren) {
+      lines.push(`  ${child.quantity}x ${child.name}`);
     }
     if (item.discountCents > 0) {
       lines.push(
         leftRight('  Descuento', `-${formatCurrencyCents(item.discountCents)}`, w)
       );
     }
-  }
+    if (idx < data.items.length - 1) {
+      lines.push('');
+    }
+  });
 
-  lines.push(divider(w));
-  if (order.discountCents > 0) {
+  lines.push(dotted);
+  if (data.showSubtotal) {
+    lines.push(leftRight('Subtotal', formatCurrencyCents(data.subtotalCents), w));
+  }
+  if (data.discountCents > 0) {
     lines.push(
-      leftRight('Subtotal', formatCurrencyCents(order.subtotalCents), w)
-    );
-    lines.push(
-      leftRight('Descuentos', `-${formatCurrencyCents(order.discountCents)}`, w)
+      leftRight('Descuentos', `-${formatCurrencyCents(data.discountCents)}`, w)
     );
   }
-  if (order.tipCents > 0) {
-    lines.push(leftRight('Propina', formatCurrencyCents(order.tipCents), w));
+  if (data.taxCents > 0) {
+    lines.push(
+      leftRight('Impuestos y cargos', formatCurrencyCents(data.taxCents), w)
+    );
   }
-  lines.push(leftRight('TOTAL', formatCurrencyCents(order.totalCents), w));
+  if (data.tipCents > 0) {
+    lines.push(leftRight('Propina', formatCurrencyCents(data.tipCents), w));
+  }
+  lines.push(leftRight('Total', formatCurrencyCents(data.totalCents), w));
 
   if (kind === 'RECEIPT') {
-    lines.push(divider(w));
-    if (payment) {
+    if (data.payment) {
+      lines.push('');
       lines.push(
         leftRight(
-          `Pago (${payment.methodName})`,
-          formatCurrencyCents(payment.tenderedCents),
+          data.payment.methodName,
+          formatCurrencyCents(data.payment.tenderedCents),
           w
         )
       );
-      if (payment.changeCents > 0) {
+      if (data.payment.changeCents > 0) {
         lines.push(
-          leftRight('Cambio', formatCurrencyCents(payment.changeCents), w)
+          leftRight('Cambio', formatCurrencyCents(data.payment.changeCents), w)
         );
       }
-    } else if (order.paidCents > 0) {
-      lines.push(leftRight('Pagado', formatCurrencyCents(order.paidCents), w));
+    } else if (data.paidCents > 0) {
+      lines.push('');
+      lines.push(leftRight('Pagado', formatCurrencyCents(data.paidCents), w));
     }
   }
 
-  if (store.receiptShowOrderNotes === true && order.notes && order.notes.trim()) {
-    lines.push(divider(w));
-    lines.push(...wrapCenteredBlock(`Nota: ${order.notes.trim()}`, w));
+  if (data.orderNotes) {
+    lines.push('');
+    lines.push(...wrapCenteredBlock(`Nota: ${data.orderNotes}`, w));
   }
 
-  lines.push(divider(w));
-  if (store.receiptFooter.trim()) {
-    lines.push(...wrapCenteredBlock(store.receiptFooter, w));
+  if (data.footerLines.length > 0) {
+    lines.push('');
+    for (const footerLine of data.footerLines) {
+      lines.push(...wrapCenteredBlock(footerLine, w));
+    }
   }
+
   return lines;
+}
+
+/**
+ * Returns the line indices that should be emphasized in bold (`ESC E 1`) on physical printers.
+ */
+export function findReceiptBoldLineIndices(
+  lines: readonly string[],
+  kind: ThermalTicketKind
+): Set<number> {
+  const bold = new Set<number>();
+  if (kind === 'KITCHEN' || lines.length === 0) return bold;
+  bold.add(0); // Business name
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('Total ') || trimmed === 'PRE-CUENTA (NO ES RECIBO)') {
+      bold.add(idx);
+    }
+  });
+  return bold;
 }
 
 const ASCII_TRANSLIT: Readonly<Record<string, string>> = {
@@ -437,9 +613,12 @@ export function buildEscPosPayload(
     autoCut?: boolean;
     feedLines?: number;
     logoRaster?: ThermalLogoRaster | null;
+    boldLineIndices?: ReadonlySet<number>;
   }
 ): string {
   const ESC_INIT = '\x1B\x40';
+  const ESC_BOLD_ON = '\x1B\x45\x01';
+  const ESC_BOLD_OFF = '\x1B\x45\x00';
   const drawerKick = options?.openCashDrawer ? ESC_POS_CASH_DRAWER_KICK : '';
   const logoCmd = options?.logoRaster
     ? buildEscPosRasterImageCommand(options.logoRaster)
@@ -447,7 +626,13 @@ export function buildEscPosPayload(
   const feedCount = Math.max(0, Math.min(8, Math.trunc(options?.feedLines ?? 3)));
   const feed = '\n'.repeat(feedCount);
   const cut = options?.autoCut === false ? '' : '\x1D\x56\x41\x03';
-  const cleanLines = lines.map(sanitizeEscPosLine).join('\n');
+  const boldSet = options?.boldLineIndices;
+  const cleanLines = lines
+    .map((line, idx) => {
+      const sanitized = sanitizeEscPosLine(line);
+      return boldSet?.has(idx) ? `${ESC_BOLD_ON}${sanitized}${ESC_BOLD_OFF}` : sanitized;
+    })
+    .join('\n');
   return `${ESC_INIT}${drawerKick}${logoCmd}${cleanLines}${feed}${cut}`;
 }
 

@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { AlertTriangle, FileText, Printer, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
@@ -15,12 +14,16 @@ import type { PersistedOrderRecord } from '@/data/repository';
 import {
   buildEscPosPayload,
   buildThermalTicketLines,
+  extractThermalReceiptData,
+  findReceiptBoldLineIndices,
   type ThermalPaperWidth,
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import { usePosStore, type StoreProfile } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
+import { formatCurrencyCents } from '@/utils/format';
 
 interface ThermalTicketModalProps {
   visible: boolean;
@@ -34,55 +37,154 @@ interface ThermalTicketModalProps {
   onClose: () => void;
 }
 
-function printThermalHtmlOnWeb(
-  lines: readonly string[],
-  paperWidth: ThermalPaperWidth,
-  logoUrl: string | null,
-  showLogo: boolean
-): boolean {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
-  const escaped = lines
-    .join('\n')
+function escapeHtml(text: string): string {
+  return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function printThermalHtmlOnWeb(params: {
+  kind: ThermalTicketKind;
+  lines: readonly string[];
+  paperWidth: ThermalPaperWidth;
+  logoUrl: string | null;
+  order: PersistedOrderRecord;
+  store: StoreProfile;
+  diningOptionName?: string;
+  payment?: ThermalTicketPaymentInfo | null;
+  employeeName?: string | null;
+  deviceName?: string | null;
+}): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
+  const { kind, lines, paperWidth, logoUrl } = params;
   const win = window.open('', '_blank', 'width=420,height=680');
   if (!win) return false;
+
+  if (kind === 'KITCHEN') {
+    const escaped = escapeHtml(lines.join('\n'));
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Comanda ${paperWidth}mm</title>
+  <style>
+    @page { size: ${paperWidth}mm auto; margin: 2mm; }
+    body { margin: 0; padding: 6px; background: #fff; color: #111; font-family: 'Courier New', monospace; width: ${paperWidth}mm; }
+    pre { margin: 0; font-size: ${paperWidth === 58 ? '11px' : '12px'}; line-height: 1.35; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <pre>${escaped}</pre>
+  <script>window.onload = function(){ window.focus(); window.print(); };</script>
+</body>
+</html>`);
+    win.document.close();
+    return true;
+  }
+
+  const data = extractThermalReceiptData({
+    kind,
+    order: params.order,
+    store: params.store,
+    diningOptionName: params.diningOptionName,
+    payment: params.payment,
+    employeeName: params.employeeName,
+    deviceName: params.deviceName,
+  });
+
+  const baseSize = paperWidth === 58 ? '11px' : '12.5px';
+  const subSize = paperWidth === 58 ? '9.5px' : '11px';
+
+  const itemsHtml = data.items
+    .map(
+      (item) => `
+      <div class="item">
+        <div class="row item-main">
+          <span>${escapeHtml(item.label)}</span>
+          <span>${escapeHtml(formatCurrencyCents(item.totalCents))}</span>
+        </div>
+        <div class="sub">${item.quantity} x ${escapeHtml(formatCurrencyCents(item.unitPriceCents))}</div>
+        ${item.modifiersText ? `<div class="sub">${escapeHtml(item.modifiersText)}</div>` : ''}
+        ${item.comboChildren.map((c) => `<div class="sub">${c.quantity}x ${escapeHtml(c.name)}</div>`).join('')}
+        ${item.discountCents > 0 ? `<div class="row sub"><span>Descuento</span><span>-${escapeHtml(formatCurrencyCents(item.discountCents))}</span></div>` : ''}
+      </div>`
+    )
+    .join('');
 
   win.document.write(`<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Ticket ${paperWidth}mm</title>
+  <title>Recibo #${escapeHtml(data.receiptNumber)}</title>
   <style>
-    @page { size: ${paperWidth}mm auto; margin: 2mm; }
+    @page { size: ${paperWidth}mm auto; margin: 3mm; }
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 6px;
+      padding: 8px 6px;
       background: #fff;
-      color: #111;
-      font-family: 'Courier New', Courier, monospace;
+      color: #111827;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      font-size: ${baseSize};
+      line-height: 1.38;
       width: ${paperWidth}mm;
     }
-    .logo {
-      display: block;
-      max-width: ${paperWidth === 58 ? '42mm' : '54mm'};
-      max-height: 28mm;
-      margin: 0 auto 6px auto;
-      object-fit: contain;
-    }
-    pre {
-      margin: 0;
-      font-size: ${paperWidth === 58 ? '11px' : '12px'};
-      line-height: 1.35;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
+    .logo { display: block; max-width: ${paperWidth === 58 ? '38mm' : '50mm'}; max-height: 26mm; margin: 0 auto 10px auto; object-fit: contain; }
+    .center { text-align: center; }
+    .org { font-size: ${paperWidth === 58 ? '13px' : '15px'}; font-weight: 700; }
+    .info { margin-top: 6px; }
+    .prebill { margin-top: 10px; font-weight: 700; font-size: ${subSize}; letter-spacing: 0.4px; }
+    .meta { margin-top: 12px; }
+    .dotted { border-top: 1px dotted #64748b; margin: 8px 0; }
+    .item { margin-bottom: 8px; }
+    .item:last-child { margin-bottom: 0; }
+    .item-main { font-weight: 500; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .sub { font-size: ${subSize}; color: #374151; }
+    .total { font-size: ${paperWidth === 58 ? '13px' : '15px'}; font-weight: 700; margin-top: 3px; }
+    .payment { margin-top: 8px; }
+    .footer { margin-top: 12px; text-align: center; }
   </style>
 </head>
 <body>
-  ${showLogo && logoUrl ? `<img class="logo" src="${logoUrl}" alt="Logo" />` : ''}
-  <pre>${escaped}</pre>
+  ${logoUrl ? `<img class="logo" src="${logoUrl}" alt="Logo" />` : ''}
+  <div class="center">
+    <div class="org">${escapeHtml(data.organizationName)}</div>
+    ${data.storeName ? `<div>${escapeHtml(data.storeName)}</div>` : ''}
+  </div>
+  ${data.infoLines.length > 0 ? `<div class="center info">${data.infoLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>` : ''}
+  ${data.kind === 'PREBILL' ? `<div class="center prebill">PRE-CUENTA (NO ES RECIBO)</div>` : ''}
+  <div class="meta">
+    <div>Recibo #: ${escapeHtml(data.receiptNumber)}</div>
+    <div>Fecha: ${escapeHtml(data.dateStr)}</div>
+    ${data.employeeName ? `<div>Empleado: ${escapeHtml(data.employeeName)}</div>` : ''}
+    ${data.deviceName ? `<div>TPV: ${escapeHtml(data.deviceName)}</div>` : ''}
+    ${data.orderName ? `<div>Cuenta: ${escapeHtml(data.orderName)}</div>` : ''}
+    ${data.customerName ? `<div>Cliente: ${escapeHtml(data.customerName)}</div>` : ''}
+  </div>
+  <div class="dotted"></div>
+  ${data.diningOptionName ? `<div>${escapeHtml(data.diningOptionName)}</div><div class="dotted"></div>` : ''}
+  ${itemsHtml}
+  <div class="dotted"></div>
+  ${data.showSubtotal ? `<div class="row"><span>Subtotal</span><span>${escapeHtml(formatCurrencyCents(data.subtotalCents))}</span></div>` : ''}
+  ${data.discountCents > 0 ? `<div class="row"><span>Descuentos</span><span>-${escapeHtml(formatCurrencyCents(data.discountCents))}</span></div>` : ''}
+  ${data.taxCents > 0 ? `<div class="row"><span>Impuestos y cargos</span><span>${escapeHtml(formatCurrencyCents(data.taxCents))}</span></div>` : ''}
+  ${data.tipCents > 0 ? `<div class="row"><span>Propina</span><span>${escapeHtml(formatCurrencyCents(data.tipCents))}</span></div>` : ''}
+  <div class="row total"><span>Total</span><span>${escapeHtml(formatCurrencyCents(data.totalCents))}</span></div>
+  ${
+    data.kind === 'RECEIPT' && data.payment
+      ? `<div class="payment">
+          <div class="row"><span>${escapeHtml(data.payment.methodName)}</span><span>${escapeHtml(formatCurrencyCents(data.payment.tenderedCents))}</span></div>
+          ${data.payment.changeCents > 0 ? `<div class="row"><span>Cambio</span><span>${escapeHtml(formatCurrencyCents(data.payment.changeCents))}</span></div>` : ''}
+        </div>`
+      : data.kind === 'RECEIPT' && data.paidCents > 0
+        ? `<div class="payment"><div class="row"><span>Pagado</span><span>${escapeHtml(formatCurrencyCents(data.paidCents))}</span></div></div>`
+        : ''
+  }
+  ${data.orderNotes ? `<div class="footer">Nota: ${escapeHtml(data.orderNotes)}</div>` : ''}
+  ${data.footerLines.length > 0 ? `<div class="footer">${data.footerLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>` : ''}
   <script>window.onload = function(){ window.focus(); window.print(); };</script>
 </body>
 </html>`);
@@ -106,6 +208,9 @@ export function ThermalTicketModal({
   const isFullScreen = width < 780;
   const {
     printers,
+    staffMembers,
+    activeStaffId,
+    lanConfig,
     printingJobKeys,
     printHistoryByKey,
     checkOrderPrintStatus,
@@ -122,6 +227,17 @@ export function ThermalTicketModal({
   >(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
 
+  const employeeName = useMemo(() => {
+    const id = order?.createdBy || activeStaffId;
+    return (
+      staffMembers.find((s) => s.id === id)?.name ??
+      staffMembers.find((s) => s.id === activeStaffId)?.name ??
+      null
+    );
+  }, [order?.createdBy, activeStaffId, staffMembers]);
+
+  const deviceName = lanConfig.deviceName?.trim() || null;
+
   const lines = useMemo(() => {
     if (!order) return [];
     return buildThermalTicketLines({
@@ -131,8 +247,10 @@ export function ThermalTicketModal({
       store,
       diningOptionName,
       payment,
+      employeeName,
+      deviceName,
     });
-  }, [kind, paperWidth, order, store, diningOptionName, payment]);
+  }, [kind, paperWidth, order, store, diningOptionName, payment, employeeName, deviceName]);
 
   const effectiveLogoUri =
     kind !== 'KITCHEN' && store.receiptShowLogo !== false
@@ -142,6 +260,7 @@ export function ThermalTicketModal({
   const escPosBytes = useMemo(
     () =>
       buildEscPosPayload(lines, {
+        boldLineIndices: findReceiptBoldLineIndices(lines, kind),
         logoRaster:
           kind !== 'KITCHEN' && store.receiptShowLogo !== false
             ? (store.thermalLogoRaster ?? null)
@@ -230,12 +349,18 @@ export function ThermalTicketModal({
   const executeWebPrint = () => {
     setPendingDuplicateAction(null);
     if (Platform.OS === 'web') {
-      const ok = printThermalHtmlOnWeb(
+      const ok = printThermalHtmlOnWeb({
+        kind,
         lines,
         paperWidth,
-        effectiveLogoUri,
-        Boolean(effectiveLogoUri)
-      );
+        logoUrl: effectiveLogoUri,
+        order,
+        store,
+        diningOptionName,
+        payment,
+        employeeName,
+        deviceName,
+      });
       if (ok) {
         recordManualPrint(order, kind, 'Impresión navegador / PDF');
       }
@@ -421,49 +546,17 @@ export function ThermalTicketModal({
           <ScrollView
             style={styles.scrollFlex}
             contentContainerStyle={styles.paperStage}>
-            <View
-              style={[
-                styles.paperRoll,
-                { width: paperWidth === 58 ? 258 : 346 },
-              ]}>
-              {effectiveLogoUri ? (
-                <View style={styles.paperLogoWrap}>
-                  <Image
-                    source={{ uri: effectiveLogoUri }}
-                    style={[
-                      styles.paperLogo,
-                      store.thermalLogoRaster &&
-                      store.thermalLogoRaster.width > 0 &&
-                      store.thermalLogoRaster.height > 0
-                        ? {
-                            width: Math.min(
-                              paperWidth === 58 ? 200 : 260,
-                              Math.round(store.thermalLogoRaster.width * 0.6)
-                            ),
-                            aspectRatio:
-                              store.thermalLogoRaster.width /
-                              store.thermalLogoRaster.height,
-                            height: undefined,
-                          }
-                        : null,
-                    ]}
-                    contentFit="contain"
-                  />
-                </View>
-              ) : null}
-
-              <Text
-                style={[
-                  styles.paperMonoText,
-                  { fontSize: paperWidth === 58 ? 11.5 : 12 },
-                ]}>
-                {lines.join('\n')}
-              </Text>
-
-              <View style={styles.cutLine}>
-                <Text style={styles.cutLineText}>✂ - - - - - corte - - - - -</Text>
-              </View>
-            </View>
+            <ReceiptPaperPreview
+              kind={kind}
+              paperWidth={paperWidth}
+              order={order}
+              store={store}
+              diningOptionName={diningOptionName}
+              payment={payment}
+              employeeName={employeeName}
+              deviceName={deviceName}
+              showCutLine
+            />
 
             {printNote ? (
               <Text style={[styles.printNote, { color: colors.inkSecondary }]}>

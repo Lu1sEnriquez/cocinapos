@@ -11,7 +11,6 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -20,10 +19,7 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
-import {
-  buildThermalTicketLines,
-  type ThermalPaperWidth,
-} from '@/domain/printing/escpos';
+import type { ThermalPaperWidth } from '@/domain/printing/escpos';
 import { buildSamplePrinterPreviewOrder } from '@/domain/printing/printerProfiles';
 import {
   clampThermalThreshold,
@@ -33,6 +29,7 @@ import {
   type ThermalLogoSize,
   type ThermalLogoWarning,
 } from '@/domain/printing/thermalLogo';
+import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import type { StoreProfile } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
@@ -257,27 +254,6 @@ export function ReceiptConfigPanel({
     }),
     [storeId]
   );
-
-  const previewLines = useMemo(
-    () =>
-      buildThermalTicketLines({
-        kind: 'RECEIPT',
-        paperWidth: previewWidthMm,
-        order: sampleOrder,
-        store: mergedPreviewProfile,
-        diningOptionName: 'Aquí',
-        payment: {
-          methodName: 'Efectivo',
-          tenderedCents: 20000,
-          changeCents: 7500,
-        },
-      }),
-    [previewWidthMm, sampleOrder, mergedPreviewProfile]
-  );
-
-  const previewLogoUri = draft.receiptShowLogo
-    ? (draft.thermalLogoPreviewUri ?? effectiveSourceUri)
-    : null;
 
   return (
     <View style={styles.stack}>
@@ -882,46 +858,21 @@ export function ReceiptConfigPanel({
             styles.paperStage,
             { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
           ]}>
-          <View
-            style={[
-              styles.paperRoll,
-              { width: previewWidthMm === 58 ? 248 : Math.min(336, viewportWidth - 68) },
-            ]}>
-            {previewLogoUri ? (
-              <View style={styles.paperLogoWrap}>
-                <Image
-                  key={`paper-${conversionKey}-${previewLogoUri.length}`}
-                  source={{ uri: previewLogoUri }}
-                  style={[
-                    styles.paperLogo,
-                    draft.thermalLogoRaster &&
-                    draft.thermalLogoRaster.width > 0 &&
-                    draft.thermalLogoRaster.height > 0
-                      ? {
-                          width: Math.min(
-                            previewWidthMm === 58 ? 196 : 256,
-                            Math.round(draft.thermalLogoRaster.width * 0.58)
-                          ),
-                          aspectRatio:
-                            draft.thermalLogoRaster.width /
-                            draft.thermalLogoRaster.height,
-                          height: undefined,
-                        }
-                      : null,
-                  ]}
-                  contentFit="contain"
-                  cachePolicy="none"
-                />
-              </View>
-            ) : null}
-            <Text
-              style={[
-                styles.paperMono,
-                { fontSize: previewWidthMm === 58 ? 10.5 : 11.5 },
-              ]}>
-              {previewLines.join('\n')}
-            </Text>
-          </View>
+          <ReceiptPaperPreview
+            kind="RECEIPT"
+            paperWidth={previewWidthMm}
+            order={sampleOrder}
+            store={mergedPreviewProfile}
+            diningOptionName="Comer dentro"
+            employeeName="Propietario"
+            deviceName="Caja principal"
+            payment={{
+              methodName: 'Efectivo',
+              tenderedCents: 20000,
+              changeCents: Math.max(0, 20000 - sampleOrder.totalCents),
+            }}
+            logoCacheKey={`paper-${conversionKey}-${draft.thermalLogoPreviewUri?.length ?? 0}`}
+          />
         </View>
       </View>
 
@@ -1210,32 +1161,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 10,
     alignItems: 'center',
-  },
-  paperRoll: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 6,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  paperLogoWrap: {
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  paperLogo: {
-    width: 112,
-    height: 60,
-    maxHeight: 124,
-  },
-  paperMono: {
-    fontFamily: Platform.select({
-      ios: 'Courier',
-      android: 'monospace',
-      default: 'monospace',
-    }),
-    color: '#111827',
-    lineHeight: 15,
   },
   resetBtn: {
     flexDirection: 'row',

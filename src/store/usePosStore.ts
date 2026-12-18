@@ -98,6 +98,7 @@ import {
   buildEscPosPayload,
   buildThermalTicketLines,
   encodeEscPosPayloadBase64,
+  findReceiptBoldLineIndices,
   type ThermalPaperWidth,
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
@@ -1894,6 +1895,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         const diningOptionName = catalog?.diningOptions.find(
           (d) => d.id === order.diningOptionId
         )?.name;
+        const { staffMembers, activeStaffId } = get();
+        const employeeName =
+          staffMembers.find((s) => s.id === (order.createdBy || activeStaffId))?.name ??
+          staffMembers.find((s) => s.id === activeStaffId)?.name ??
+          null;
+        const deviceName = lanConfig.deviceName?.trim() || null;
         const lines = buildThermalTicketLines({
           kind,
           paperWidth: target.paperWidthMm,
@@ -1901,12 +1908,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           store: storeProfile,
           diningOptionName,
           payment,
+          employeeName,
+          deviceName,
         });
         const payload = buildEscPosPayload(lines, {
           openCashDrawer:
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
           autoCut: target.autoCut,
           feedLines: target.feedLines,
+          boldLineIndices: findReceiptBoldLineIndices(lines, kind),
           logoRaster:
             kind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
               ? (storeProfile.thermalLogoRaster ?? null)

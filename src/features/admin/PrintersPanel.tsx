@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import {
   Bluetooth,
   Check,
@@ -37,10 +36,7 @@ import type {
   LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
 import type { SeedStation } from '@/data/seed/taqueriaSeed';
-import {
-  buildThermalTicketLines,
-  type ThermalPaperWidth,
-} from '@/domain/printing/escpos';
+import type { ThermalPaperWidth } from '@/domain/printing/escpos';
 import {
   buildSamplePrinterPreviewOrder,
   findPrinterModelProfile,
@@ -48,6 +44,7 @@ import {
   type PrinterDriverProtocol,
   type PrinterModelProfile,
 } from '@/domain/printing/printerProfiles';
+import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import type { StoreProfile } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 
@@ -259,21 +256,6 @@ export function PrintersPanel({
     [storeId]
   );
 
-  const previewLines = useMemo(() => {
-    const activeWidth = formOpen ? paperWidthMm : previewWidthMm;
-    return buildThermalTicketLines({
-      kind: previewKind,
-      paperWidth: activeWidth,
-      order: sampleOrder,
-      store: storeProfile,
-      diningOptionName: 'Aquí',
-      payment:
-        previewKind === 'RECEIPT'
-          ? { methodName: 'Efectivo', tenderedCents: 20000, changeCents: 1500 }
-          : null,
-    });
-  }, [formOpen, paperWidthMm, previewWidthMm, previewKind, sampleOrder, storeProfile]);
-
   const resetForm = () => {
     setEditingPrinterId(null);
     setNameInput('');
@@ -440,49 +422,26 @@ export function PrintersPanel({
     }
   };
 
-  const previewLogoUri =
-    previewKind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
-      ? (storeProfile.thermalLogoPreviewUri ??
-          storeProfile.thermalLogoSourceUrl ??
-          storeProfile.logoUrl)
-      : null;
-
   const renderTicketPaper = (widthMm: 58 | 80) => (
     <View style={styles.previewStage}>
-      <View
-        style={[
-          styles.paperStrip,
-          widthMm === 58 ? styles.paperStrip58 : styles.paperStrip80,
-        ]}>
-        {previewLogoUri ? (
-          <View style={styles.paperLogoWrap}>
-            <Image
-              source={{ uri: previewLogoUri }}
-              style={[
-                styles.paperLogo,
-                storeProfile.thermalLogoRaster &&
-                storeProfile.thermalLogoRaster.width > 0 &&
-                storeProfile.thermalLogoRaster.height > 0
-                  ? {
-                      width: Math.min(
-                        widthMm === 58 ? 190 : 250,
-                        Math.round(storeProfile.thermalLogoRaster.width * 0.58)
-                      ),
-                      aspectRatio:
-                        storeProfile.thermalLogoRaster.width /
-                        storeProfile.thermalLogoRaster.height,
-                      height: undefined,
-                    }
-                  : null,
-              ]}
-              contentFit="contain"
-            />
-          </View>
-        ) : null}
-        <Text style={[styles.paperMono, widthMm === 58 && styles.paperMono58]}>
-          {previewLines.join('\n')}
-        </Text>
-      </View>
+      <ReceiptPaperPreview
+        kind={previewKind}
+        paperWidth={widthMm}
+        order={sampleOrder}
+        store={storeProfile}
+        diningOptionName="Comer dentro"
+        employeeName="Propietario"
+        deviceName="Caja principal"
+        payment={
+          previewKind === 'RECEIPT'
+            ? {
+                methodName: 'Efectivo',
+                tenderedCents: 20000,
+                changeCents: Math.max(0, 20000 - sampleOrder.totalCents),
+              }
+            : null
+        }
+      />
     </View>
   );
 

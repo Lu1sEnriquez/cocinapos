@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PersistedOrderRecord } from '@/data/repository';
-import { buildEscPosPayload, buildThermalTicketLines } from './escpos';
+import {
+  buildEscPosPayload,
+  buildThermalTicketLines,
+  findReceiptBoldLineIndices,
+} from './escpos';
 
 const sampleStore = {
   organizationName: 'Taqueria El Asador',
@@ -120,13 +124,15 @@ const sampleOrder: PersistedOrderRecord = {
 };
 
 describe('Thermal ticket & ESC/POS formatter', () => {
-  it('formats 58mm receipt respecting 32-char line width with totals and change', () => {
+  it('formats 58mm receipt in clean style with dotted dividers, 2-line items, and change', () => {
     const lines = buildThermalTicketLines({
       kind: 'RECEIPT',
       paperWidth: 58,
       order: sampleOrder,
       store: sampleStore,
-      diningOptionName: 'Aquí',
+      diningOptionName: 'Comer dentro',
+      employeeName: 'Propietario',
+      deviceName: 'Cocina taquería',
       payment: {
         methodName: 'Efectivo',
         tenderedCents: 20000,
@@ -134,8 +140,15 @@ describe('Thermal ticket & ESC/POS formatter', () => {
       },
     });
 
-    expect(lines.some((l) => l.includes('TAQUERIA EL ASADOR'))).toBe(true);
-    expect(lines.some((l) => l.includes('TOTAL') && l.includes('$105.00'))).toBe(true);
+    expect(lines.some((l) => l.includes('Taqueria El Asador'))).toBe(true);
+    expect(lines.some((l) => l.includes('Recibo #: A-010'))).toBe(true);
+    expect(lines.some((l) => l.includes('Empleado: Propietario'))).toBe(true);
+    expect(lines.some((l) => l.includes('TPV: Cocina taquería'))).toBe(true);
+    expect(lines.some((l) => l === '.'.repeat(32))).toBe(true);
+    expect(lines.some((l) => l === '-'.repeat(32))).toBe(false);
+    expect(lines.some((l) => l.includes('Taco') && l.includes('$60.00'))).toBe(true);
+    expect(lines.some((l) => l === '2 x $30.00')).toBe(true);
+    expect(lines.some((l) => l.includes('Total') && l.includes('$105.00'))).toBe(true);
     expect(lines.some((l) => l.includes('Cambio') && l.includes('$95.00'))).toBe(true);
     expect(lines.every((l) => l.length <= 36)).toBe(true);
   });
@@ -178,7 +191,7 @@ describe('Thermal ticket & ESC/POS formatter', () => {
       diningOptionName: 'Aquí',
     });
     const text = lines.join('\n');
-    expect(text).toContain('TAQUERIA EL ASADOR');
+    expect(text).toContain('Taqueria El Asador');
     expect(text).not.toContain('Sucursal Centro');
     expect(text).not.toContain('Blvd. Kino');
     expect(text).not.toContain('662-123-4567');
@@ -193,5 +206,17 @@ describe('Thermal ticket & ESC/POS formatter', () => {
       logoRaster: { width: 8, height: 2, dataBase64: '/4E=' },
     });
     expect(payload).toContain('\x1B\x61\x01\x1D\x76\x30\x00\x01\x00\x02\x00\xFF\x81\n\x1B\x61\x00');
+  });
+
+  it('wraps bold receipt lines with ESC E 1/0 when boldLineIndices is provided', () => {
+    const lines = ['Taqueria El Asador', 'Recibo #: A-010', 'Total                    $105.00'];
+    const bold = findReceiptBoldLineIndices(lines, 'RECEIPT');
+    expect(bold.has(0)).toBe(true);
+    expect(bold.has(1)).toBe(false);
+    expect(bold.has(2)).toBe(true);
+
+    const payload = buildEscPosPayload(lines, { boldLineIndices: bold });
+    expect(payload).toContain('\x1B\x45\x01Taqueria El Asador\x1B\x45\x00');
+    expect(payload).toContain('\x1B\x45\x01Total                    $105.00\x1B\x45\x00');
   });
 });
