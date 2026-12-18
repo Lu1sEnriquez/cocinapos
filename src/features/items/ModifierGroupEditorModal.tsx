@@ -2,6 +2,8 @@ import { Image } from 'expo-image';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   GitBranch,
   ImagePlus,
   Minus,
@@ -87,6 +89,10 @@ interface ModifierGroupEditorModalProps {
     }
   ) => void;
   onDeleteModifier: (modifierId: string) => void;
+  onSetGroupParentTriggers: (
+    groupId: string,
+    parentModifierIds: readonly string[]
+  ) => void;
   onToast: (message: string) => void;
 }
 
@@ -108,6 +114,7 @@ function ModifierGroupEditorForm({
   onAddModifier,
   onUpdateModifier,
   onDeleteModifier,
+  onSetGroupParentTriggers,
   onToast,
 }: Omit<ModifierGroupEditorModalProps, 'visible'>) {
   const { colors } = useAppTheme();
@@ -129,6 +136,23 @@ function ModifierGroupEditorForm({
     return existingGroup.maxSelect === 1 ? 2 : existingGroup.maxSelect;
   });
 
+  // Parent-trigger activation state (Direct on products vs Conditional sub-group)
+  const initialParentModIds = useMemo(
+    () =>
+      existingGroup
+        ? catalog.modifiers
+            .filter((m) => m.triggersGroupId === existingGroup.id)
+            .map((m) => m.id)
+        : [],
+    [catalog.modifiers, existingGroup]
+  );
+  const [activationMode, setActivationMode] = useState<'DIRECT' | 'CONDITIONAL'>(() =>
+    initialParentModIds.length > 0 ? 'CONDITIONAL' : 'DIRECT'
+  );
+  const [selectedParentModIds, setSelectedParentModIds] = useState<string[]>(
+    () => initialParentModIds
+  );
+
   // Draft options used only when creating a brand-new group
   const [draftOptions, setDraftOptions] = useState<DraftOption[]>([]);
 
@@ -141,6 +165,7 @@ function ModifierGroupEditorForm({
   const [optIcon, setOptIcon] = useState<string>('auto');
   const [optImageUrl, setOptImageUrl] = useState('');
   const [optTriggersGroupId, setOptTriggersGroupId] = useState<string | null>(null);
+  const [showAdvancedOptionTrigger, setShowAdvancedOptionTrigger] = useState(false);
 
   const existingMods = useMemo(
     () =>
@@ -157,17 +182,40 @@ function ModifierGroupEditorForm({
     [catalog.modifierGroups, existingGroup?.id]
   );
 
-  // Dependency awareness: which parent modifiers open this group, and which products use it
-  const parentTriggers = useMemo(() => {
-    if (!existingGroup) return [];
+  // Candidate parent groups & options that can trigger this group
+  const candidateParentGroups = useMemo(() => {
     const groupsById = new Map(catalog.modifierGroups.map((g) => [g.id, g]));
+    return otherGroups
+      .map((g) => ({
+        group: g,
+        options: catalog.modifiers
+          .filter((m) => m.groupId === g.id)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((m) => ({
+            modifier: m,
+            otherTriggeredGroupName:
+              m.triggersGroupId && m.triggersGroupId !== existingGroup?.id
+                ? (groupsById.get(m.triggersGroupId)?.name ?? null)
+                : null,
+          })),
+      }))
+      .filter((entry) => entry.options.length > 0);
+  }, [catalog.modifierGroups, catalog.modifiers, otherGroups, existingGroup?.id]);
+
+  const selectedParentSummary = useMemo(() => {
+    if (selectedParentModIds.length === 0) return [];
+    const groupsById = new Map(catalog.modifierGroups.map((g) => [g.id, g]));
+    const selectedSet = new Set(selectedParentModIds);
     return catalog.modifiers
-      .filter((m) => m.triggersGroupId === existingGroup.id)
-      .map((m) => ({
-        modifierName: m.name,
-        parentGroupName: groupsById.get(m.groupId)?.name ?? 'Grupo',
-      }));
-  }, [catalog.modifierGroups, catalog.modifiers, existingGroup]);
+      .filter((m) => selectedSet.has(m.id))
+      .map((m) => `${groupsById.get(m.groupId)?.name ?? 'Grupo'} → ${m.name}`);
+  }, [catalog.modifierGroups, catalog.modifiers, selectedParentModIds]);
+
+  const toggleParentModifier = (modId: string) => {
+    setSelectedParentModIds((prev) =>
+      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
+    );
+  };
 
   const linkedProductNames = useMemo(() => {
     if (!existingGroup) return [];
@@ -187,6 +235,7 @@ function ModifierGroupEditorForm({
     setOptIcon('auto');
     setOptImageUrl('');
     setOptTriggersGroupId(null);
+    setShowAdvancedOptionTrigger(false);
   };
 
   const startEditExistingMod = (mod: Modifier) => {
@@ -198,6 +247,7 @@ function ModifierGroupEditorForm({
     setOptIcon(mod.iconName ?? 'auto');
     setOptImageUrl(mod.imageUrl ?? '');
     setOptTriggersGroupId(mod.triggersGroupId);
+    setShowAdvancedOptionTrigger(Boolean(mod.triggersGroupId));
   };
 
   const startEditDraftMod = (mod: DraftOption) => {
@@ -209,6 +259,7 @@ function ModifierGroupEditorForm({
     setOptIcon(mod.iconName ?? 'auto');
     setOptImageUrl(mod.imageUrl ?? '');
     setOptTriggersGroupId(mod.triggersGroupId);
+    setShowAdvancedOptionTrigger(Boolean(mod.triggersGroupId));
   };
 
   const handlePickOptionPhoto = async () => {
@@ -314,6 +365,10 @@ function ModifierGroupEditorForm({
         maxSelect: effectiveMaxSelect,
         isRequired: effectiveMinSelect > 0,
       });
+      onSetGroupParentTriggers(
+        existingGroup.id,
+        activationMode === 'CONDITIONAL' ? selectedParentModIds : []
+      );
       onToast('Grupo actualizado');
       onClose();
       return;
@@ -335,6 +390,9 @@ function ModifierGroupEditorForm({
         imageUrl: draft.imageUrl,
         triggersGroupId: draft.triggersGroupId,
       });
+    }
+    if (activationMode === 'CONDITIONAL' && selectedParentModIds.length > 0) {
+      onSetGroupParentTriggers(createdId, selectedParentModIds);
     }
     onToast('Grupo de modificadores creado');
     onClose();
@@ -621,38 +679,179 @@ function ModifierGroupEditorForm({
             </View>
           )}
 
-          {/* Dependency info box when editing */}
-          {existingGroup ? (
-            <View
-              style={[
-                styles.depBox,
-                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
-              ]}>
-              <View style={styles.depTitleRow}>
-                <GitBranch size={14} color={colors.primary} />
-                <Text style={[styles.depTitle, { color: colors.ink }]}>
-                  De qué depende / dónde se usa
+          {/* Interactive activation / parent trigger selector */}
+          <View
+            style={[
+              styles.depBox,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+            ]}>
+            <View style={styles.depTitleRow}>
+              <GitBranch size={14} color={colors.primary} />
+              <Text style={[styles.depTitle, { color: colors.ink }]}>
+                ¿Cómo se activa este grupo?
+              </Text>
+            </View>
+
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => setActivationMode('DIRECT')}
+                style={[
+                  styles.modeCard,
+                  {
+                    borderColor:
+                      activationMode === 'DIRECT'
+                        ? colors.primary
+                        : colors.borderStrong,
+                    backgroundColor:
+                      activationMode === 'DIRECT'
+                        ? colors.primarySoft
+                        : colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.modeCardTitle,
+                    {
+                      color:
+                        activationMode === 'DIRECT' ? colors.primary : colors.ink,
+                    },
+                  ]}>
+                  Directo en productos
                 </Text>
+                <Text style={[styles.modeCardSub, { color: colors.inkSecondary }]}>
+                  Se asigna al producto (ej. Carne, Tortilla)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setActivationMode('CONDITIONAL')}
+                style={[
+                  styles.modeCard,
+                  {
+                    borderColor:
+                      activationMode === 'CONDITIONAL'
+                        ? colors.primary
+                        : colors.borderStrong,
+                    backgroundColor:
+                      activationMode === 'CONDITIONAL'
+                        ? colors.primarySoft
+                        : colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.modeCardTitle,
+                    {
+                      color:
+                        activationMode === 'CONDITIONAL'
+                          ? colors.primary
+                          : colors.ink,
+                    },
+                  ]}>
+                  Subgrupo condicional
+                </Text>
+                <Text style={[styles.modeCardSub, { color: colors.inkSecondary }]}>
+                  Se abre al elegir 1 o varias opciones padre
+                </Text>
+              </Pressable>
+            </View>
+
+            {activationMode === 'CONDITIONAL' ? (
+              <View style={styles.parentPickerStack}>
+                {candidateParentGroups.length === 0 ? (
+                  <Text style={[styles.depLine, { color: colors.inkMuted }]}>
+                    Crea primero un grupo padre con opciones para poder vincular este subgrupo.
+                  </Text>
+                ) : (
+                  <>
+                    <Text style={[styles.depLine, { color: colors.inkSecondary }]}>
+                      Marca las opciones padre que abrirán este subgrupo (puedes elegir varias):
+                    </Text>
+                    {candidateParentGroups.map(({ group: pg, options }) => (
+                      <View key={pg.id} style={styles.parentGroupBlock}>
+                        <Text
+                          style={[
+                            styles.parentGroupLabel,
+                            { color: colors.inkSecondary },
+                          ]}>
+                          {pg.name}
+                        </Text>
+                        <View style={styles.chipsWrap}>
+                          {options.map(({ modifier: pm, otherTriggeredGroupName }) => {
+                            const checked = selectedParentModIds.includes(pm.id);
+                            return (
+                              <Pressable
+                                key={pm.id}
+                                onPress={() => toggleParentModifier(pm.id)}
+                                style={[
+                                  styles.miniChip,
+                                  styles.iconChip,
+                                  {
+                                    borderColor: checked
+                                      ? colors.primary
+                                      : colors.borderStrong,
+                                    backgroundColor: checked
+                                      ? colors.primarySoft
+                                      : colors.surface,
+                                  },
+                                ]}>
+                                {checked ? (
+                                  <Check size={12} color={colors.primary} strokeWidth={3} />
+                                ) : null}
+                                <Text
+                                  style={[
+                                    styles.miniChipText,
+                                    {
+                                      color: checked
+                                        ? colors.primary
+                                        : colors.ink,
+                                    },
+                                  ]}>
+                                  {pm.name}
+                                  {otherTriggeredGroupName && !checked
+                                    ? ` (hoy: ${otherTriggeredGroupName})`
+                                    : ''}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ))}
+
+                    <Text
+                      style={[
+                        styles.depLine,
+                        {
+                          color:
+                            selectedParentSummary.length > 0
+                              ? colors.warning
+                              : colors.inkMuted,
+                        },
+                      ]}>
+                      {selectedParentSummary.length > 0
+                        ? `Se abrirá con: ${selectedParentSummary.join(', ')}`
+                        : 'Aún no marcas ninguna opción padre.'}
+                    </Text>
+                  </>
+                )}
+                {linkedProductNames.length > 0 ? (
+                  <Text style={[styles.depLine, { color: colors.inkMuted }]}>
+                    Nota: también está asignado directo a {linkedProductNames.length}{' '}
+                    producto(s). Si solo debe aparecer como subgrupo, desmárcalo en esos productos.
+                  </Text>
+                ) : null}
               </View>
-              {parentTriggers.length > 0 ? (
-                <Text style={[styles.depLine, { color: colors.warning }]}>
-                  Se abre como subgrupo desde:{' '}
-                  {parentTriggers
-                    .map((t) => `${t.parentGroupName} → ${t.modifierName}`)
-                    .join(', ')}
-                </Text>
-              ) : null}
+            ) : (
               <Text style={[styles.depLine, { color: colors.inkSecondary }]}>
                 {linkedProductNames.length > 0
                   ? `Asignado directo a ${linkedProductNames.length} producto(s): ${linkedProductNames
                       .slice(0, 5)
                       .join(', ')}${linkedProductNames.length > 5 ? '…' : ''}`
-                  : parentTriggers.length > 0
-                    ? 'Solo se muestra cuando el cliente selecciona la opción padre.'
-                    : 'Aún no está asignado a ningún producto ni opción padre.'}
+                  : 'Después de guardarlo, asígnalo a los productos que lo necesiten desde la pestaña Productos.'}
               </Text>
-            </View>
-          ) : null}
+            )}
+          </View>
         </View>
 
         {/* Options list */}
@@ -843,30 +1042,35 @@ function ModifierGroupEditorForm({
               />
             </View>
 
-            <View style={styles.chipsWrap}>
-              {MODIFIER_ICON_OPTIONS.map((ic) => {
-                const active = optIcon === ic.id;
-                return (
-                  <Pressable
-                    key={ic.id}
-                    onPress={() => setOptIcon(ic.id)}
-                    style={[
-                      styles.miniChip,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active ? colors.primarySoft : colors.surface,
-                      },
-                    ]}>
-                    <Text
+            <View style={styles.iconGroupBlock}>
+              <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
+                Ícono de la opción (opcional):
+              </Text>
+              <View style={styles.chipsWrap}>
+                {MODIFIER_ICON_OPTIONS.map((ic) => {
+                  const active = optIcon === ic.id;
+                  return (
+                    <Pressable
+                      key={ic.id}
+                      onPress={() => setOptIcon(ic.id)}
                       style={[
-                        styles.miniChipText,
-                        { color: active ? colors.primary : colors.inkSecondary },
+                        styles.miniChip,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active ? colors.primarySoft : colors.surface,
+                        },
                       ]}>
-                      {ic.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={[
+                          styles.miniChipText,
+                          { color: active ? colors.primary : colors.inkSecondary },
+                        ]}>
+                        {ic.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
 
             <View style={styles.chipsWrap}>
@@ -937,61 +1141,77 @@ function ModifierGroupEditorForm({
 
             {otherGroups.length > 0 ? (
               <View style={styles.triggerBlock}>
-                <Text style={[styles.stepperSub, { color: colors.inkSecondary }]}>
-                  Al elegir esta opción, abrir subgrupo (condicional):
-                </Text>
-                <View style={styles.chipsWrap}>
-                  <Pressable
-                    onPress={() => setOptTriggersGroupId(null)}
-                    style={[
-                      styles.miniChip,
-                      {
-                        borderColor: !optTriggersGroupId
-                          ? colors.primary
-                          : colors.borderStrong,
-                        backgroundColor: !optTriggersGroupId
-                          ? colors.primarySoft
-                          : colors.surface,
-                      },
-                    ]}>
-                    <Text
+                <Pressable
+                  onPress={() => setShowAdvancedOptionTrigger((v) => !v)}
+                  style={styles.advancedToggleRow}>
+                  <Text style={[styles.stepperSub, { color: colors.primary, fontWeight: '700' }]}>
+                    {optTriggersGroupId
+                      ? `Abre subgrupo: ${
+                          otherGroups.find((g) => g.id === optTriggersGroupId)?.name ??
+                          'Asignado'
+                        }`
+                      : 'Avanzado: hacer que esta opción abra un subgrupo'}
+                  </Text>
+                  {showAdvancedOptionTrigger ? (
+                    <ChevronUp size={15} color={colors.primary} />
+                  ) : (
+                    <ChevronDown size={15} color={colors.primary} />
+                  )}
+                </Pressable>
+                {showAdvancedOptionTrigger ? (
+                  <View style={styles.chipsWrap}>
+                    <Pressable
+                      onPress={() => setOptTriggersGroupId(null)}
                       style={[
-                        styles.miniChipText,
+                        styles.miniChip,
                         {
-                          color: !optTriggersGroupId
+                          borderColor: !optTriggersGroupId
                             ? colors.primary
-                            : colors.inkSecondary,
+                            : colors.borderStrong,
+                          backgroundColor: !optTriggersGroupId
+                            ? colors.primarySoft
+                            : colors.surface,
                         },
                       ]}>
-                      Ninguno
-                    </Text>
-                  </Pressable>
-                  {otherGroups.map((og) => {
-                    const active = optTriggersGroupId === og.id;
-                    return (
-                      <Pressable
-                        key={og.id}
-                        onPress={() => setOptTriggersGroupId(og.id)}
+                      <Text
                         style={[
-                          styles.miniChip,
+                          styles.miniChipText,
                           {
-                            borderColor: active ? colors.primary : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surface,
+                            color: !optTriggersGroupId
+                              ? colors.primary
+                              : colors.inkSecondary,
                           },
                         ]}>
-                        <Text
+                        Ninguno
+                      </Text>
+                    </Pressable>
+                    {otherGroups.map((og) => {
+                      const active = optTriggersGroupId === og.id;
+                      return (
+                        <Pressable
+                          key={og.id}
+                          onPress={() => setOptTriggersGroupId(og.id)}
                           style={[
-                            styles.miniChipText,
-                            { color: active ? colors.primary : colors.inkSecondary },
+                            styles.miniChip,
+                            {
+                              borderColor: active ? colors.primary : colors.borderStrong,
+                              backgroundColor: active
+                                ? colors.primarySoft
+                                : colors.surface,
+                            },
                           ]}>
-                          {og.name} ({formatGroupRuleLabel(og)})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                          <Text
+                            style={[
+                              styles.miniChipText,
+                              { color: active ? colors.primary : colors.inkSecondary },
+                            ]}>
+                            {og.name} ({formatGroupRuleLabel(og)})
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
@@ -1069,6 +1289,7 @@ export function ModifierGroupEditorModal(props: ModifierGroupEditorModalProps) {
         onAddModifier={props.onAddModifier}
         onUpdateModifier={props.onUpdateModifier}
         onDeleteModifier={props.onDeleteModifier}
+        onSetGroupParentTriggers={props.onSetGroupParentTriggers}
         onToast={props.onToast}
       />
     </Modal>
@@ -1224,6 +1445,28 @@ const styles = StyleSheet.create({
   depLine: {
     fontSize: 12,
     lineHeight: 17,
+  },
+  parentPickerStack: {
+    gap: 8,
+    marginTop: 4,
+  },
+  parentGroupBlock: {
+    gap: 5,
+  },
+  parentGroupLabel: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  iconGroupBlock: {
+    gap: 6,
+  },
+  advancedToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingVertical: 4,
   },
   emptyHint: {
     fontSize: 12.5,

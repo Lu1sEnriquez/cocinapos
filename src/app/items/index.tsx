@@ -92,6 +92,7 @@ export default function ItemsCatalogScreen() {
     addModifier,
     updateModifier,
     deleteModifier,
+    setModifierGroupParentTriggers,
     taxChargeRules,
     updateTaxChargeRule,
   } = usePosStore();
@@ -676,6 +677,7 @@ export default function ItemsCatalogScreen() {
         onAddModifier={addModifier}
         onUpdateModifier={updateModifier}
         onDeleteModifier={deleteModifier}
+        onSetGroupParentTriggers={setModifierGroupParentTriggers}
         onToast={setToast}
       />
 

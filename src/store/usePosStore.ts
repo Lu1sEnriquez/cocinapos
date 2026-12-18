@@ -541,6 +541,10 @@ interface PosStoreState {
     }
   ) => void;
   deleteModifier: (modifierId: string) => void;
+  setModifierGroupParentTriggers: (
+    groupId: string,
+    parentModifierIds: readonly string[]
+  ) => void;
   addTable: (input: {
     name: string;
     zone?: string;
@@ -4563,6 +4567,32 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         catalog: {
           ...catalog,
           modifiers: catalog.modifiers.filter((m) => m.id !== modifierId),
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    setModifierGroupParentTriggers: (groupId, parentModifierIds) => {
+      const catalog = get().catalog;
+      if (!catalog) return;
+      const selectedSet = new Set(parentModifierIds);
+      set({
+        catalog: {
+          ...catalog,
+          modifiers: catalog.modifiers.map((m) => {
+            if (m.groupId === groupId) {
+              return m;
+            }
+            if (selectedSet.has(m.id)) {
+              return m.triggersGroupId === groupId
+                ? m
+                : { ...m, triggersGroupId: groupId };
+            }
+            if (m.triggersGroupId === groupId) {
+              return { ...m, triggersGroupId: null };
+            }
+            return m;
+          }),
         },
       });
       broadcastSharedCatalogUpdate();
