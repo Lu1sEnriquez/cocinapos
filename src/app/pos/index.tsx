@@ -2859,7 +2859,7 @@ export default function PosScreen() {
       {snackMsg ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
           <View style={[styles.toastPill, { backgroundColor: colors.ink }]}>
-            <Text style={styles.toastText} numberOfLines={1}>
+            <Text style={[styles.toastText, { color: colors.canvas }]} numberOfLines={1}>
               {snackMsg}
             </Text>
           </View>

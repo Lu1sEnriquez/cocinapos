@@ -729,7 +729,7 @@ export default function ReceiptsScreen() {
       {toast ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
           <View style={[styles.toastPill, { backgroundColor: colors.ink }]}>
-            <Text style={styles.toastText}>{toast}</Text>
+            <Text style={[styles.toastText, { color: colors.canvas }]}>{toast}</Text>
           </View>
         </View>
       ) : null}

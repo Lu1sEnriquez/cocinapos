@@ -2033,8 +2033,8 @@ export default function WaiterScreen() {
 
       {toast ? (
         <View style={[styles.toastBox, { backgroundColor: colors.ink }]}>
-          <CheckCircle2 size={15} color="#FFFFFF" />
-          <Text style={styles.toastText}>{toast}</Text>
+          <CheckCircle2 size={15} color={colors.canvas} />
+          <Text style={[styles.toastText, { color: colors.canvas }]}>{toast}</Text>
         </View>
       ) : null}
 
