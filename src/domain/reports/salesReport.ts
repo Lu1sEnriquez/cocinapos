@@ -4,9 +4,22 @@ import type { RefundRecord } from '../../store/usePosStore';
 import type { ThermalTicketPaymentInfo } from '../printing/escpos';
 import type { ShiftRecord } from '../shifts/shift';
 
-export type SalesReportRange = 'TODAY' | 'LAST_7_DAYS' | 'ALL';
+export type SalesReportRange =
+  | 'TODAY'
+  | 'YESTERDAY'
+  | 'LAST_7_DAYS'
+  | 'THIS_MONTH'
+  | 'PREV_MONTH'
+  | 'ALL';
 export type PaymentMethodBucketType = 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
 export type SalesChannelKey = 'DINE_IN' | 'TAKEOUT' | 'DELIVERY';
+
+export interface SalesReportHourRange {
+  /** Inclusive start hour in local 24h time (0-23). */
+  startHour: number;
+  /** Inclusive end hour in local 24h time (0-23). Supports overnight ranges when startHour > endHour. */
+  endHour: number;
+}
 
 export interface PaymentMethodBreakdown {
   methodType: PaymentMethodBucketType;
@@ -39,8 +52,46 @@ export interface HourlySalesBucket {
   salesCents: number;
 }
 
+export interface CategorySalesBreakdown {
+  categoryId: string;
+  label: string;
+  color: string;
+  amountCents: number;
+  quantitySold: number;
+  sharePercent: number;
+}
+
+export interface DailySalesBucket {
+  businessDate: string;
+  label: string;
+  ordersCount: number;
+  salesCents: number;
+}
+
+export interface AuditVoidedItemRow {
+  orderId: string;
+  displayNumber: string;
+  orderName: string;
+  productName: string;
+  quantity: number;
+  amountCents: number;
+  reason: string;
+  voidedAt: string | null;
+}
+
+export interface SalesAuditSummary {
+  voidedItemsCount: number;
+  voidedItemsValueCents: number;
+  voidedOrdersCount: number;
+  discountsCents: number;
+  refundsCount: number;
+  refundsCents: number;
+  recentVoidedItems: AuditVoidedItemRow[];
+}
+
 export interface SalesReportSummary {
   range: SalesReportRange;
+  hourRange: SalesReportHourRange | null;
   referenceBusinessDate: string;
   grossSalesCents: number;
   discountsCents: number;
@@ -53,8 +104,11 @@ export interface SalesReportSummary {
   averageTicketCents: number;
   byPaymentMethod: PaymentMethodBreakdown[];
   byChannel: ChannelSalesBreakdown[];
+  byCategory: CategorySalesBreakdown[];
   topProducts: TopProductRow[];
   peakHours: HourlySalesBucket[];
+  dailySales: DailySalesBucket[];
+  auditSummary: SalesAuditSummary;
 }
 
 export interface BuildSalesReportInput {
@@ -64,6 +118,7 @@ export interface BuildSalesReportInput {
   shifts: readonly ShiftRecord[];
   paymentInfoByOrderId: Readonly<Record<string, ThermalTicketPaymentInfo>>;
   range: SalesReportRange;
+  hourRange?: SalesReportHourRange | null;
   referenceBusinessDate: string;
 }
 
@@ -79,6 +134,21 @@ const CHANNEL_LABELS: Record<SalesChannelKey, string> = {
   TAKEOUT: 'Para llevar',
   DELIVERY: 'Domicilio',
 };
+
+const SHORT_MONTHS_ES = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+] as const;
 
 /**
  * Subtracts a whole number of days from a `YYYY-MM-DD` date string using UTC
@@ -97,6 +167,27 @@ function subtractDaysFromIsoDate(isoDate: string, days: number): string {
   return `${y}-${m}-${d}`;
 }
 
+function getPreviousMonthPrefix(isoDate: string): string {
+  const parts = isoDate.split('-').map((p) => Number.parseInt(p, 10));
+  if (parts.length < 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) {
+    return isoDate.slice(0, 7);
+  }
+  const [year, month] = parts;
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  return `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+}
+
+function formatShortDayLabel(isoDate: string): string {
+  const parts = isoDate.split('-').map((p) => Number.parseInt(p, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return isoDate;
+  }
+  const [, month, day] = parts;
+  const monthLabel = SHORT_MONTHS_ES[month - 1] ?? String(month).padStart(2, '0');
+  return `${day} ${monthLabel}`;
+}
+
 function isBusinessDateInRange(
   businessDate: string,
   range: SalesReportRange,
@@ -104,8 +195,40 @@ function isBusinessDateInRange(
 ): boolean {
   if (range === 'ALL') return true;
   if (range === 'TODAY') return businessDate === referenceBusinessDate;
+  if (range === 'YESTERDAY') {
+    return businessDate === subtractDaysFromIsoDate(referenceBusinessDate, 1);
+  }
+  if (range === 'THIS_MONTH') {
+    return businessDate.slice(0, 7) === referenceBusinessDate.slice(0, 7);
+  }
+  if (range === 'PREV_MONTH') {
+    return businessDate.slice(0, 7) === getPreviousMonthPrefix(referenceBusinessDate);
+  }
   const startDate = subtractDaysFromIsoDate(referenceBusinessDate, 6);
   return businessDate >= startDate && businessDate <= referenceBusinessDate;
+}
+
+/**
+ * Checks whether a local 24h hour (0-23) falls within an inclusive hour range.
+ * Handles overnight ranges (e.g., 20..3 for night taquería shifts).
+ */
+export function isHourInRange(
+  hour: number,
+  hourRange?: SalesReportHourRange | null
+): boolean {
+  if (!hourRange) return true;
+  const start = ((Math.trunc(hourRange.startHour) % 24) + 24) % 24;
+  const end = ((Math.trunc(hourRange.endHour) % 24) + 24) % 24;
+  if (start <= end) {
+    return hour >= start && hour <= end;
+  }
+  return hour >= start || hour <= end;
+}
+
+function resolveOrderHour(order: PersistedOrderRecord): number | null {
+  const ts = new Date(order.closedAt ?? order.createdAt);
+  if (Number.isNaN(ts.getTime())) return null;
+  return ts.getHours();
 }
 
 function inferFallbackPaymentType(
@@ -169,12 +292,18 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     shifts,
     paymentInfoByOrderId,
     range,
+    hourRange = null,
     referenceBusinessDate,
   } = input;
 
-  const filteredOrders = orders.filter((o) =>
-    isBusinessDateInRange(o.businessDate, range, referenceBusinessDate)
-  );
+  const filteredOrders = orders.filter((o) => {
+    if (!isBusinessDateInRange(o.businessDate, range, referenceBusinessDate)) {
+      return false;
+    }
+    if (!hourRange) return true;
+    const hour = resolveOrderHour(o);
+    return hour !== null && isHourInRange(hour, hourRange);
+  });
   const paidOrders = filteredOrders.filter((o) => o.status === 'PAID');
   const voidedOrdersCount = filteredOrders.filter(
     (o) => o.status === 'VOIDED'
@@ -182,8 +311,10 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
 
   const paidOrderIds = new Set(paidOrders.map((o) => o.id));
   const refundsByOrderId = new Map<string, number>();
+  let refundsCount = 0;
   for (const refund of refunds) {
     if (!paidOrderIds.has(refund.orderId)) continue;
+    refundsCount += 1;
     const prev = refundsByOrderId.get(refund.orderId) ?? 0;
     refundsByOrderId.set(refund.orderId, prev + Math.max(0, refund.amountCents));
   }
@@ -307,11 +438,18 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     ),
   }));
 
-  // Top products & combos without double-counting combo children
+  // Top products, combos, and category breakdown without double-counting combo children
   const catalogProductMap = new Map(
     catalog?.products.map((m) => [m.product.id, m.product]) ?? []
   );
+  const catalogCategoryMap = new Map(
+    catalog?.categories.map((c) => [c.id, c]) ?? []
+  );
   const productAgg = new Map<string, TopProductRow>();
+  const categoryAgg = new Map<
+    string,
+    { categoryId: string; label: string; color: string; amountCents: number; quantitySold: number }
+  >();
 
   for (const order of paidOrders) {
     const activeItems = order.items.filter((i) => i.prepStatus !== 'VOIDED');
@@ -357,8 +495,39 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
           revenueCents: lineRevenueCents,
         });
       }
+
+      const category = catalogProduct?.categoryId
+        ? catalogCategoryMap.get(catalogProduct.categoryId)
+        : undefined;
+      const catId = category?.id ?? 'uncategorized';
+      const catLabel = category?.name ?? 'Sin categoría';
+      const catColor = category?.color ?? '#64748B';
+      const existingCat = categoryAgg.get(catId);
+      if (existingCat) {
+        existingCat.amountCents += lineRevenueCents;
+        existingCat.quantitySold += root.quantity;
+      } else {
+        categoryAgg.set(catId, {
+          categoryId: catId,
+          label: catLabel,
+          color: catColor,
+          amountCents: lineRevenueCents,
+          quantitySold: root.quantity,
+        });
+      }
     }
   }
+
+  const totalCategorySalesCents = Array.from(categoryAgg.values()).reduce(
+    (sum, c) => sum + c.amountCents,
+    0
+  );
+  const byCategory: CategorySalesBreakdown[] = Array.from(categoryAgg.values())
+    .sort((a, b) => b.amountCents - a.amountCents)
+    .map((c) => ({
+      ...c,
+      sharePercent: computeSharePercent(c.amountCents, totalCategorySalesCents),
+    }));
 
   const topProducts = Array.from(productAgg.values())
     .sort((a, b) => {
@@ -372,22 +541,36 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     })
     .slice(0, 10);
 
-  // Peak hours
+  // Peak hours & daily sales series
   const hourlyMap = new Map<number, HourlySalesBucket>();
+  const dailyMap = new Map<string, DailySalesBucket>();
   for (const order of paidOrders) {
-    const ts = new Date(order.closedAt ?? order.createdAt);
-    if (Number.isNaN(ts.getTime())) continue;
-    const hour = ts.getHours();
     const orderNetCents = Math.max(
       0,
       order.subtotalCents -
         order.discountCents -
         (refundsByOrderId.get(order.id) ?? 0)
     );
-    const existing = hourlyMap.get(hour);
-    if (existing) {
-      existing.ordersCount += 1;
-      existing.salesCents += orderNetCents;
+
+    const existingDay = dailyMap.get(order.businessDate);
+    if (existingDay) {
+      existingDay.ordersCount += 1;
+      existingDay.salesCents += orderNetCents;
+    } else {
+      dailyMap.set(order.businessDate, {
+        businessDate: order.businessDate,
+        label: formatShortDayLabel(order.businessDate),
+        ordersCount: 1,
+        salesCents: orderNetCents,
+      });
+    }
+
+    const hour = resolveOrderHour(order);
+    if (hour === null) continue;
+    const existingHour = hourlyMap.get(hour);
+    if (existingHour) {
+      existingHour.ordersCount += 1;
+      existingHour.salesCents += orderNetCents;
     } else {
       hourlyMap.set(hour, {
         hour,
@@ -399,9 +582,55 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
   }
 
   const peakHours = Array.from(hourlyMap.values()).sort((a, b) => a.hour - b.hour);
+  const dailySales = Array.from(dailyMap.values()).sort((a, b) =>
+    a.businessDate.localeCompare(b.businessDate)
+  );
+
+  // Loss-prevention audit summary: voided kitchen items across filtered orders
+  const voidedItemsRows: AuditVoidedItemRow[] = [];
+  let voidedItemsCount = 0;
+  let voidedItemsValueCents = 0;
+
+  for (const order of filteredOrders) {
+    const voidedRootItems = order.items.filter(
+      (item) => item.prepStatus === 'VOIDED' && !item.parentItemId
+    );
+    for (const item of voidedRootItems) {
+      const valueCents = Math.max(0, item.totalCents);
+      voidedItemsCount += item.quantity;
+      voidedItemsValueCents += valueCents;
+      voidedItemsRows.push({
+        orderId: order.id,
+        displayNumber: order.displayNumber,
+        orderName: order.orderName?.trim() || `#${order.displayNumber}`,
+        productName: item.productNameSnapshot,
+        quantity: item.quantity,
+        amountCents: valueCents,
+        reason: item.voidReason?.trim() || 'Sin motivo registrado',
+        voidedAt: item.voidedAt,
+      });
+    }
+  }
+
+  voidedItemsRows.sort((a, b) => {
+    const aTime = a.voidedAt ?? '';
+    const bTime = b.voidedAt ?? '';
+    return bTime.localeCompare(aTime);
+  });
+
+  const auditSummary: SalesAuditSummary = {
+    voidedItemsCount,
+    voidedItemsValueCents,
+    voidedOrdersCount,
+    discountsCents,
+    refundsCount,
+    refundsCents,
+    recentVoidedItems: voidedItemsRows.slice(0, 10),
+  };
 
   return {
     range,
+    hourRange,
     referenceBusinessDate,
     grossSalesCents,
     discountsCents,
@@ -414,7 +643,10 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     averageTicketCents,
     byPaymentMethod,
     byChannel,
+    byCategory,
     topProducts,
     peakHours,
+    dailySales,
+    auditSummary,
   };
 }

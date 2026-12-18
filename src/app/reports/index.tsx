@@ -1,16 +1,15 @@
 import { router } from 'expo-router';
 import {
+  AlertTriangle,
   ArrowLeft,
-  Banknote,
+  BarChart3,
   Clock,
-  CreditCard,
-  History,
-  Landmark,
+  Minus,
   Package,
+  PieChart,
+  Plus,
   ReceiptText,
-  ShoppingBag,
-  Utensils,
-  Wallet,
+  ShieldAlert,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -27,30 +26,69 @@ import {
   buildSalesReport,
   type PaymentMethodBucketType,
   type SalesChannelKey,
+  type SalesReportHourRange,
   type SalesReportRange,
 } from '@/domain/reports/salesReport';
+import {
+  DonutChart,
+  VerticalBarChart,
+  type BarChartDatum,
+  type DonutSlice,
+} from '@/features/reports/ReportCharts';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, getLocalBusinessDate } from '@/utils/format';
 
 const RANGE_OPTIONS: { id: SalesReportRange; label: string }[] = [
   { id: 'TODAY', label: 'Hoy' },
-  { id: 'LAST_7_DAYS', label: 'Últimos 7 días' },
-  { id: 'ALL', label: 'Todo el historial' },
+  { id: 'YESTERDAY', label: 'Ayer' },
+  { id: 'LAST_7_DAYS', label: '7 días' },
+  { id: 'THIS_MONTH', label: 'Este mes' },
+  { id: 'PREV_MONTH', label: 'Mes anterior' },
+  { id: 'ALL', label: 'Todo' },
 ];
 
-const PAYMENT_ICONS: Record<PaymentMethodBucketType, typeof Banknote> = {
-  CASH: Banknote,
-  CARD: CreditCard,
-  TRANSFER: Landmark,
-  OTHER: Wallet,
+type HourPresetId = 'ALL_DAY' | 'MORNING' | 'AFTERNOON' | 'NIGHT' | 'CUSTOM';
+
+const HOUR_PRESETS: {
+  id: HourPresetId;
+  label: string;
+  range: SalesReportHourRange | null;
+}[] = [
+  { id: 'ALL_DAY', label: 'Todo el día', range: null },
+  { id: 'MORNING', label: 'Mañana (7-14h)', range: { startHour: 7, endHour: 14 } },
+  { id: 'AFTERNOON', label: 'Tarde (14-20h)', range: { startHour: 14, endHour: 20 } },
+  { id: 'NIGHT', label: 'Noche (20-03h)', range: { startHour: 20, endHour: 3 } },
+  { id: 'CUSTOM', label: 'Horario exacto', range: null },
+];
+
+const PAYMENT_COLORS: Record<PaymentMethodBucketType, string> = {
+  CASH: '#16A34A',
+  CARD: '#2563EB',
+  TRANSFER: '#7C3AED',
+  OTHER: '#64748B',
 };
 
-const CHANNEL_ICONS: Record<SalesChannelKey, typeof Utensils> = {
-  DINE_IN: Utensils,
-  TAKEOUT: ShoppingBag,
-  DELIVERY: Package,
+const CHANNEL_COLORS: Record<SalesChannelKey, string> = {
+  DINE_IN: '#0F4C5C',
+  TAKEOUT: '#EA580C',
+  DELIVERY: '#2563EB',
 };
+
+function formatCompactPesos(cents: number): string {
+  const pesos = cents / 100;
+  if (pesos >= 10000) {
+    return `$${(pesos / 1000).toFixed(0)}k`;
+  }
+  if (pesos >= 1000) {
+    return `$${(pesos / 1000).toFixed(1)}k`;
+  }
+  return `$${Math.round(pesos)}`;
+}
+
+function formatHour(hour: number): string {
+  return `${String(((hour % 24) + 24) % 24).padStart(2, '0')}:00`;
+}
 
 export default function SalesReportsScreen() {
   const { colors } = useAppTheme();
@@ -69,12 +107,27 @@ export default function SalesReportsScreen() {
   } = usePosStore();
 
   const [range, setRange] = useState<SalesReportRange>('TODAY');
+  const [hourPreset, setHourPreset] = useState<HourPresetId>('ALL_DAY');
+  const [customStartHour, setCustomStartHour] = useState<number>(8);
+  const [customEndHour, setCustomEndHour] = useState<number>(22);
+  const [barModePref, setBarModePref] = useState<'AUTO' | 'HOUR' | 'DAY'>('AUTO');
+  const [secondaryDonutTab, setSecondaryDonutTab] = useState<'CATEGORY' | 'CHANNEL'>(
+    'CATEGORY'
+  );
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
   const referenceBusinessDate = getLocalBusinessDate();
+
+  const activeHourRange: SalesReportHourRange | null = useMemo(() => {
+    if (hourPreset === 'ALL_DAY') return null;
+    if (hourPreset === 'CUSTOM') {
+      return { startHour: customStartHour, endHour: customEndHour };
+    }
+    return HOUR_PRESETS.find((p) => p.id === hourPreset)?.range ?? null;
+  }, [hourPreset, customStartHour, customEndHour]);
 
   const report = useMemo(
     () =>
@@ -85,6 +138,7 @@ export default function SalesReportsScreen() {
         shifts,
         paymentInfoByOrderId,
         range,
+        hourRange: activeHourRange,
         referenceBusinessDate,
       }),
     [
@@ -94,15 +148,96 @@ export default function SalesReportsScreen() {
       shifts,
       paymentInfoByOrderId,
       range,
+      activeHourRange,
       referenceBusinessDate,
     ]
   );
 
-  const maxHourlySalesCents = useMemo(
+  const effectiveBarMode: 'HOUR' | 'DAY' =
+    barModePref === 'AUTO'
+      ? range === 'TODAY' || range === 'YESTERDAY'
+        ? 'HOUR'
+        : 'DAY'
+      : barModePref;
+
+  const paymentSlices = useMemo<DonutSlice[]>(
     () =>
-      report.peakHours.reduce((max, b) => Math.max(max, b.salesCents), 0),
-    [report.peakHours]
+      report.byPaymentMethod.map((row) => ({
+        key: row.methodType,
+        label: row.label,
+        value: row.amountCents,
+        formattedValue: formatCurrencyCents(row.amountCents),
+        sharePercent: row.sharePercent,
+        color: PAYMENT_COLORS[row.methodType],
+        sublabel: `${row.ordersCount} ${row.ordersCount === 1 ? 'ticket' : 'tickets'}`,
+      })),
+    [report.byPaymentMethod]
   );
+
+  const categorySlices = useMemo<DonutSlice[]>(
+    () =>
+      report.byCategory.map((row) => ({
+        key: row.categoryId,
+        label: row.label,
+        value: row.amountCents,
+        formattedValue: formatCurrencyCents(row.amountCents),
+        sharePercent: row.sharePercent,
+        color: row.color,
+        sublabel: `${row.quantitySold} ${row.quantitySold === 1 ? 'unidad' : 'unidades'}`,
+      })),
+    [report.byCategory]
+  );
+
+  const channelSlices = useMemo<DonutSlice[]>(
+    () =>
+      report.byChannel.map((row) => ({
+        key: row.channelKey,
+        label: row.label,
+        value: row.amountCents,
+        formattedValue: formatCurrencyCents(row.amountCents),
+        sharePercent: row.sharePercent,
+        color: CHANNEL_COLORS[row.channelKey],
+        sublabel: `${row.ordersCount} ${row.ordersCount === 1 ? 'ticket' : 'tickets'}`,
+      })),
+    [report.byChannel]
+  );
+
+  const barChartData = useMemo<BarChartDatum[]>(() => {
+    if (effectiveBarMode === 'HOUR') {
+      return report.peakHours.map((b) => ({
+        key: `h-${b.hour}`,
+        label: `${String(b.hour).padStart(2, '0')}h`,
+        value: b.salesCents,
+        formattedShortValue: formatCompactPesos(b.salesCents),
+        sublabel: `${b.ordersCount} tkt`,
+      }));
+    }
+    return report.dailySales.map((d) => ({
+      key: d.businessDate,
+      label: d.label,
+      value: d.salesCents,
+      formattedShortValue: formatCompactPesos(d.salesCents),
+      sublabel: `${d.ordersCount} tkt`,
+    }));
+  }, [effectiveBarMode, report.peakHours, report.dailySales]);
+
+  const paymentDonutTotalCents = useMemo(
+    () => report.byPaymentMethod.reduce((sum, r) => sum + r.amountCents, 0),
+    [report.byPaymentMethod]
+  );
+
+  const categoryDonutTotalCents = useMemo(
+    () => report.byCategory.reduce((sum, r) => sum + r.amountCents, 0),
+    [report.byCategory]
+  );
+
+  const adjustCustomHour = (which: 'start' | 'end', delta: number) => {
+    if (which === 'start') {
+      setCustomStartHour((prev) => (prev + delta + 24) % 24);
+    } else {
+      setCustomEndHour((prev) => (prev + delta + 24) % 24);
+    }
+  };
 
   if (!isReady || !catalog) {
     return (
@@ -133,18 +268,38 @@ export default function SalesReportsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.filterHeaderRow}>
-          <View style={styles.filterPillsRow}>
+        {/* Period + Hour Range Filters */}
+        <View
+          style={[
+            styles.filtersCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View style={styles.filterHeaderRow}>
+            <Text style={[styles.filterCaption, { color: colors.inkSecondary }]}>
+              PERIODO
+            </Text>
+            <Text style={[styles.dateBadgeText, { color: colors.inkMuted }]}>
+              {storeProfile.storeName} · {referenceBusinessDate}
+            </Text>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterPillsRow}>
             {RANGE_OPTIONS.map((opt) => {
               const active = range === opt.id;
               return (
                 <Pressable
                   key={opt.id}
-                  onPress={() => setRange(opt.id)}
+                  onPress={() => {
+                    setRange(opt.id);
+                    setBarModePref('AUTO');
+                  }}
                   style={[
                     styles.filterPill,
                     {
-                      backgroundColor: active ? colors.primary : colors.surface,
+                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                       borderColor: active ? colors.primary : colors.borderStrong,
                     },
                   ]}>
@@ -158,12 +313,118 @@ export default function SalesReportsScreen() {
                 </Pressable>
               );
             })}
+          </ScrollView>
+
+          <View style={[styles.filterDivider, { backgroundColor: colors.border }]} />
+
+          <View style={styles.filterHeaderRow}>
+            <View style={styles.filterCaptionRow}>
+              <Clock size={13} color={colors.inkSecondary} />
+              <Text style={[styles.filterCaption, { color: colors.inkSecondary }]}>
+                RANGO DE HORAS
+              </Text>
+            </View>
+            {activeHourRange ? (
+              <Text style={[styles.activeHourBadge, { color: colors.primary }]}>
+                {formatHour(activeHourRange.startHour)} –{' '}
+                {formatHour(activeHourRange.endHour)}
+              </Text>
+            ) : null}
           </View>
-          <Text style={[styles.dateBadgeText, { color: colors.inkSecondary }]}>
-            {storeProfile.storeName} · {referenceBusinessDate}
-          </Text>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterPillsRow}>
+            {HOUR_PRESETS.map((preset) => {
+              const active = hourPreset === preset.id;
+              return (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => setHourPreset(preset.id)}
+                  style={[
+                    styles.hourPill,
+                    {
+                      backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.hourPillText,
+                      { color: active ? colors.primary : colors.inkSecondary },
+                    ]}>
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {hourPreset === 'CUSTOM' ? (
+            <View
+              style={[
+                styles.customHourBar,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+              ]}>
+              <View style={styles.hourStepperGroup}>
+                <Text style={[styles.hourStepperLabel, { color: colors.inkSecondary }]}>
+                  Desde
+                </Text>
+                <View style={styles.hourStepperControls}>
+                  <Pressable
+                    onPress={() => adjustCustomHour('start', -1)}
+                    style={[
+                      styles.hourStepBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
+                    <Minus size={14} color={colors.ink} />
+                  </Pressable>
+                  <Text style={[styles.hourStepValue, { color: colors.ink }]}>
+                    {formatHour(customStartHour)}
+                  </Text>
+                  <Pressable
+                    onPress={() => adjustCustomHour('start', 1)}
+                    style={[
+                      styles.hourStepBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
+                    <Plus size={14} color={colors.ink} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.hourStepperGroup}>
+                <Text style={[styles.hourStepperLabel, { color: colors.inkSecondary }]}>
+                  Hasta
+                </Text>
+                <View style={styles.hourStepperControls}>
+                  <Pressable
+                    onPress={() => adjustCustomHour('end', -1)}
+                    style={[
+                      styles.hourStepBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
+                    <Minus size={14} color={colors.ink} />
+                  </Pressable>
+                  <Text style={[styles.hourStepValue, { color: colors.ink }]}>
+                    {formatHour(customEndHour)}
+                  </Text>
+                  <Pressable
+                    onPress={() => adjustCustomHour('end', 1)}
+                    style={[
+                      styles.hourStepBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
+                    <Plus size={14} color={colors.ink} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
 
+        {/* KPI Cards */}
         <View style={styles.kpiGrid}>
           <View
             style={[
@@ -193,7 +454,7 @@ export default function SalesReportsScreen() {
               {formatCurrencyCents(report.totalCollectedCents)}
             </Text>
             <Text style={[styles.kpiSub, { color: colors.inkMuted }]}>
-              Incluye propinas
+              Propinas {formatCurrencyCents(report.tipsCents)}
             </Text>
           </View>
 
@@ -228,50 +489,84 @@ export default function SalesReportsScreen() {
               Sobre venta neta
             </Text>
           </View>
-
-          <View
-            style={[
-              styles.kpiCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <Text style={[styles.kpiLabel, { color: colors.inkSecondary }]}>
-              Propinas
-            </Text>
-            <Text style={[styles.kpiValue, { color: colors.ink }]}>
-              {formatCurrencyCents(report.tipsCents)}
-            </Text>
-            <Text style={[styles.kpiSub, { color: colors.inkMuted }]}>
-              Tarjeta / Transferencia
-            </Text>
-          </View>
-
-          <View
-            style={[
-              styles.kpiCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}>
-            <Text style={[styles.kpiLabel, { color: colors.inkSecondary }]}>
-              Descuentos y reembolsos
-            </Text>
-            <Text
-              style={[
-                styles.kpiValue,
-                {
-                  color:
-                    report.discountsCents + report.refundsCents > 0
-                      ? colors.danger
-                      : colors.ink,
-                },
-              ]}>
-              {formatCurrencyCents(report.discountsCents + report.refundsCents)}
-            </Text>
-            <Text style={[styles.kpiSub, { color: colors.inkMuted }]}>
-              Desc. {formatCurrencyCents(report.discountsCents)} · Reemb.{' '}
-              {formatCurrencyCents(report.refundsCents)}
-            </Text>
-          </View>
         </View>
 
+        {/* Sales Trend Vertical Bar Chart (Hourly / Daily) */}
+        <View
+          style={[
+            styles.panel,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
+          <View style={styles.panelHeaderRow}>
+            <View style={styles.panelTitleRow}>
+              <BarChart3 size={17} color={colors.primary} />
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                {effectiveBarMode === 'HOUR'
+                  ? 'Ventas por hora'
+                  : 'Ventas por día'}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.segmentedWrap,
+                { backgroundColor: colors.surfaceMuted },
+              ]}>
+              <Pressable
+                onPress={() => setBarModePref('HOUR')}
+                style={[
+                  styles.segmentedBtn,
+                  effectiveBarMode === 'HOUR' && {
+                    backgroundColor: colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.segmentedText,
+                    {
+                      color:
+                        effectiveBarMode === 'HOUR'
+                          ? colors.primary
+                          : colors.inkSecondary,
+                    },
+                  ]}>
+                  Por hora
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setBarModePref('DAY')}
+                style={[
+                  styles.segmentedBtn,
+                  effectiveBarMode === 'DAY' && {
+                    backgroundColor: colors.surface,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.segmentedText,
+                    {
+                      color:
+                        effectiveBarMode === 'DAY'
+                          ? colors.primary
+                          : colors.inkSecondary,
+                    },
+                  ]}>
+                  Por día
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <VerticalBarChart
+            data={barChartData}
+            emptyText={
+              effectiveBarMode === 'HOUR'
+                ? 'Sin ventas registradas en este rango de horas.'
+                : 'Sin ventas registradas en los días seleccionados.'
+            }
+          />
+        </View>
+
+        {/* Donut Charts Row: Payment Methods + Categories/Channels */}
         <View style={[styles.panelsRow, isWide && styles.panelsRowWide]}>
           <View
             style={[
@@ -279,54 +574,21 @@ export default function SalesReportsScreen() {
               isWide && styles.panelHalf,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
-            <Text style={[styles.panelTitle, { color: colors.ink }]}>
-              Cobros por método de pago
-            </Text>
-            <View style={styles.breakdownList}>
-              {report.byPaymentMethod.map((row) => {
-                const Icon = PAYMENT_ICONS[row.methodType];
-                return (
-                  <View key={row.methodType} style={styles.breakdownItem}>
-                    <View style={styles.breakdownHeader}>
-                      <View style={styles.breakdownLabelRow}>
-                        <Icon size={16} color={colors.primary} />
-                        <Text style={[styles.breakdownLabel, { color: colors.ink }]}>
-                          {row.label}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.breakdownCount,
-                            { color: colors.inkMuted },
-                          ]}>
-                          {row.ordersCount} {row.ordersCount === 1 ? 'ticket' : 'tickets'}
-                        </Text>
-                      </View>
-                      <Text style={[styles.breakdownAmount, { color: colors.ink }]}>
-                        {formatCurrencyCents(row.amountCents)}{' '}
-                        <Text style={[styles.shareText, { color: colors.inkMuted }]}>
-                          ({row.sharePercent}%)
-                        </Text>
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.barTrack,
-                        { backgroundColor: colors.surfaceMuted },
-                      ]}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            backgroundColor: colors.primary,
-                            width: `${row.sharePercent}%`,
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
+            <View style={styles.panelHeaderRow}>
+              <View style={styles.panelTitleRow}>
+                <PieChart size={17} color={colors.primary} />
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  Cobros por método de pago
+                </Text>
+              </View>
             </View>
+
+            <DonutChart
+              slices={paymentSlices}
+              centerValue={formatCurrencyCents(paymentDonutTotalCents)}
+              centerLabel="Cobrado"
+              emptyText="Aún no hay cobros en este periodo."
+            />
           </View>
 
           <View
@@ -335,57 +597,84 @@ export default function SalesReportsScreen() {
               isWide && styles.panelHalf,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
-            <Text style={[styles.panelTitle, { color: colors.ink }]}>
-              Ventas netas por canal
-            </Text>
-            <View style={styles.breakdownList}>
-              {report.byChannel.map((row) => {
-                const Icon = CHANNEL_ICONS[row.channelKey];
-                return (
-                  <View key={row.channelKey} style={styles.breakdownItem}>
-                    <View style={styles.breakdownHeader}>
-                      <View style={styles.breakdownLabelRow}>
-                        <Icon size={16} color={colors.accent} />
-                        <Text style={[styles.breakdownLabel, { color: colors.ink }]}>
-                          {row.label}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.breakdownCount,
-                            { color: colors.inkMuted },
-                          ]}>
-                          {row.ordersCount} {row.ordersCount === 1 ? 'ticket' : 'tickets'}
-                        </Text>
-                      </View>
-                      <Text style={[styles.breakdownAmount, { color: colors.ink }]}>
-                        {formatCurrencyCents(row.amountCents)}{' '}
-                        <Text style={[styles.shareText, { color: colors.inkMuted }]}>
-                          ({row.sharePercent}%)
-                        </Text>
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.barTrack,
-                        { backgroundColor: colors.surfaceMuted },
-                      ]}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            backgroundColor: colors.accent,
-                            width: `${row.sharePercent}%`,
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
-                );
-              })}
+            <View style={styles.panelHeaderRow}>
+              <View style={styles.panelTitleRow}>
+                <PieChart size={17} color={colors.accent} />
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  {secondaryDonutTab === 'CATEGORY'
+                    ? 'Ventas por categoría'
+                    : 'Ventas por canal'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.segmentedWrap,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}>
+                <Pressable
+                  onPress={() => setSecondaryDonutTab('CATEGORY')}
+                  style={[
+                    styles.segmentedBtn,
+                    secondaryDonutTab === 'CATEGORY' && {
+                      backgroundColor: colors.surface,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentedText,
+                      {
+                        color:
+                          secondaryDonutTab === 'CATEGORY'
+                            ? colors.primary
+                            : colors.inkSecondary,
+                      },
+                    ]}>
+                    Categorías
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setSecondaryDonutTab('CHANNEL')}
+                  style={[
+                    styles.segmentedBtn,
+                    secondaryDonutTab === 'CHANNEL' && {
+                      backgroundColor: colors.surface,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentedText,
+                      {
+                        color:
+                          secondaryDonutTab === 'CHANNEL'
+                            ? colors.primary
+                            : colors.inkSecondary,
+                      },
+                    ]}>
+                    Canales
+                  </Text>
+                </Pressable>
+              </View>
             </View>
+
+            {secondaryDonutTab === 'CATEGORY' ? (
+              <DonutChart
+                slices={categorySlices}
+                centerValue={formatCurrencyCents(categoryDonutTotalCents)}
+                centerLabel="Artículos"
+                emptyText="Sin artículos vendidos en este periodo."
+              />
+            ) : (
+              <DonutChart
+                slices={channelSlices}
+                centerValue={formatCurrencyCents(report.netSalesCents)}
+                centerLabel="Venta neta"
+                emptyText="Sin ventas por canal en este periodo."
+              />
+            )}
           </View>
         </View>
 
+        {/* Bottom Row: Top Products + Loss-Prevention Audit */}
         <View style={[styles.panelsRow, isWide && styles.panelsRowWide]}>
           <View
             style={[
@@ -460,7 +749,8 @@ export default function SalesReportsScreen() {
                         ) : null}
                       </View>
                       <Text style={[styles.rankQty, { color: colors.inkMuted }]}>
-                        {prod.quantitySold} {prod.quantitySold === 1 ? 'unidad' : 'unidades'}
+                        {prod.quantitySold}{' '}
+                        {prod.quantitySold === 1 ? 'unidad' : 'unidades'}
                       </Text>
                     </View>
                     <Text style={[styles.rankRevenue, { color: colors.ink }]}>
@@ -479,65 +769,164 @@ export default function SalesReportsScreen() {
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
             <View style={styles.panelHeaderRow}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Ventas por horario
-              </Text>
-              <History size={16} color={colors.inkMuted} />
-            </View>
-
-            {report.peakHours.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Clock size={22} color={colors.inkMuted} />
-                <Text style={[styles.emptyText, { color: colors.inkMuted }]}>
-                  Sin actividad registrada por hora en este periodo.
+              <View style={styles.panelTitleRow}>
+                <ShieldAlert size={17} color={colors.warning} />
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  Control de pérdidas y auditoría
                 </Text>
               </View>
-            ) : (
-              <View style={styles.breakdownList}>
-                {report.peakHours.map((bucket) => {
-                  const pct =
-                    maxHourlySalesCents > 0
-                      ? Math.round((bucket.salesCents / maxHourlySalesCents) * 100)
-                      : 0;
-                  return (
-                    <View key={bucket.hour} style={styles.breakdownItem}>
-                      <View style={styles.breakdownHeader}>
-                        <View style={styles.breakdownLabelRow}>
-                          <Text style={[styles.breakdownLabel, { color: colors.ink }]}>
-                            {bucket.label}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.breakdownCount,
-                              { color: colors.inkMuted },
-                            ]}>
-                            {bucket.ordersCount}{' '}
-                            {bucket.ordersCount === 1 ? 'ticket' : 'tickets'}
-                          </Text>
-                        </View>
-                        <Text style={[styles.breakdownAmount, { color: colors.ink }]}>
-                          {formatCurrencyCents(bucket.salesCents)}
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.barTrack,
-                          { backgroundColor: colors.surfaceMuted },
-                        ]}>
-                        <View
-                          style={[
-                            styles.barFill,
-                            {
-                              backgroundColor: colors.success,
-                              width: `${pct}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  );
-                })}
+            </View>
+
+            <View style={styles.auditStatsGrid}>
+              <View
+                style={[
+                  styles.auditStatBox,
+                  {
+                    backgroundColor:
+                      report.auditSummary.voidedItemsCount > 0
+                        ? colors.dangerSoft
+                        : colors.surfaceSubtle,
+                    borderColor:
+                      report.auditSummary.voidedItemsCount > 0
+                        ? colors.dangerBorder
+                        : colors.border,
+                  },
+                ]}>
+                <Text style={[styles.auditStatLabel, { color: colors.inkSecondary }]}>
+                  Artículos cancelados
+                </Text>
+                <Text
+                  style={[
+                    styles.auditStatVal,
+                    {
+                      color:
+                        report.auditSummary.voidedItemsCount > 0
+                          ? colors.danger
+                          : colors.ink,
+                    },
+                  ]}>
+                  {report.auditSummary.voidedItemsCount}
+                </Text>
+                <Text style={[styles.auditStatSub, { color: colors.inkMuted }]}>
+                  {formatCurrencyCents(report.auditSummary.voidedItemsValueCents)}
+                </Text>
               </View>
+
+              <View
+                style={[
+                  styles.auditStatBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.auditStatLabel, { color: colors.inkSecondary }]}>
+                  Descuentos
+                </Text>
+                <Text
+                  style={[
+                    styles.auditStatVal,
+                    {
+                      color:
+                        report.auditSummary.discountsCents > 0
+                          ? colors.warning
+                          : colors.ink,
+                    },
+                  ]}>
+                  {formatCurrencyCents(report.auditSummary.discountsCents)}
+                </Text>
+                <Text style={[styles.auditStatSub, { color: colors.inkMuted }]}>
+                  En tickets cobrados
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.auditStatBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.auditStatLabel, { color: colors.inkSecondary }]}>
+                  Reembolsos
+                </Text>
+                <Text
+                  style={[
+                    styles.auditStatVal,
+                    {
+                      color:
+                        report.auditSummary.refundsCents > 0
+                          ? colors.danger
+                          : colors.ink,
+                    },
+                  ]}>
+                  {formatCurrencyCents(report.auditSummary.refundsCents)}
+                </Text>
+                <Text style={[styles.auditStatSub, { color: colors.inkMuted }]}>
+                  {report.auditSummary.refundsCount}{' '}
+                  {report.auditSummary.refundsCount === 1 ? 'evento' : 'eventos'}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.auditStatBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.auditStatLabel, { color: colors.inkSecondary }]}>
+                  Cuentas canceladas
+                </Text>
+                <Text style={[styles.auditStatVal, { color: colors.ink }]}>
+                  {report.auditSummary.voidedOrdersCount}
+                </Text>
+                <Text style={[styles.auditStatSub, { color: colors.inkMuted }]}>
+                  Tickets anulados
+                </Text>
+              </View>
+            </View>
+
+            {report.auditSummary.recentVoidedItems.length > 0 ? (
+              <View style={styles.auditVoidList}>
+                <Text style={[styles.auditListTitle, { color: colors.inkSecondary }]}>
+                  Últimos artículos cancelados en cocina
+                </Text>
+                {report.auditSummary.recentVoidedItems.map((row, idx) => (
+                  <View
+                    key={`${row.orderId}-${idx}`}
+                    style={[
+                      styles.auditVoidRow,
+                      { borderBottomColor: colors.border },
+                    ]}>
+                    <AlertTriangle size={14} color={colors.danger} />
+                    <View style={styles.auditVoidInfo}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.auditVoidName, { color: colors.ink }]}>
+                        {row.quantity}× {row.productName}{' '}
+                        <Text style={{ color: colors.inkMuted, fontWeight: '600' }}>
+                          ({row.orderName})
+                        </Text>
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.auditVoidReason, { color: colors.inkSecondary }]}>
+                        Motivo: {row.reason}
+                      </Text>
+                    </View>
+                    <Text style={[styles.auditVoidAmount, { color: colors.danger }]}>
+                      {formatCurrencyCents(row.amountCents)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={[styles.auditCleanNote, { color: colors.success }]}>
+                Sin cancelaciones de cocina registradas en este filtro.
+              </Text>
             )}
 
             <Pressable
@@ -596,22 +985,42 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 16,
-    gap: 16,
+    gap: 14,
     maxWidth: 1180,
     width: '100%',
     alignSelf: 'center',
   },
+  filtersCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 10,
+  },
   filterHeaderRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
+  },
+  filterCaptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  filterCaption: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  activeHourBadge: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   filterPillsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
+    paddingRight: 8,
   },
   filterPill: {
     paddingVertical: 8,
@@ -623,6 +1032,58 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  filterDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 2,
+  },
+  hourPill: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  hourPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  customHourBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: 'space-around',
+  },
+  hourStepperGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  hourStepperLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  hourStepperControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  hourStepBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hourStepValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    minWidth: 48,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
   dateBadgeText: {
     fontSize: 12,
     fontWeight: '600',
@@ -630,11 +1091,11 @@ const styles = StyleSheet.create({
   kpiGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 10,
   },
   kpiCard: {
     flexGrow: 1,
-    flexBasis: 170,
+    flexBasis: 155,
     borderWidth: 1,
     borderRadius: 14,
     padding: 14,
@@ -677,6 +1138,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  panelTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   panelTitle: {
     fontSize: 15,
@@ -686,48 +1154,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  breakdownList: {
-    gap: 12,
-  },
-  breakdownItem: {
-    gap: 6,
-  },
-  breakdownHeader: {
+  segmentedWrap: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
+    borderRadius: 9,
+    padding: 3,
+    gap: 2,
   },
-  breakdownLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flexShrink: 1,
+  segmentedBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
   },
-  breakdownLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  breakdownCount: {
-    fontSize: 11,
-  },
-  breakdownAmount: {
-    fontSize: 13,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  shareText: {
-    fontWeight: '600',
+  segmentedText: {
     fontSize: 12,
-  },
-  barTrack: {
-    height: 8,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 999,
+    fontWeight: '700',
   },
   emptyBox: {
     paddingVertical: 22,
@@ -789,6 +1229,69 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  auditStatsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  auditStatBox: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    borderRadius: 11,
+    borderWidth: 1,
+    padding: 11,
+    gap: 2,
+  },
+  auditStatLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  auditStatVal: {
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  auditStatSub: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  auditVoidList: {
+    gap: 6,
+  },
+  auditListTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  auditVoidRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  auditVoidInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  auditVoidName: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  auditVoidReason: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  auditVoidAmount: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  auditCleanNote: {
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 6,
   },
   receiptsShortcutBtn: {
     flexDirection: 'row',

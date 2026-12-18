@@ -3,7 +3,7 @@ import type { PersistedOrderRecord } from '../../data/repository';
 import { buildTaqueriaSeedData, TAQUERIA_IDS } from '../../data/seed/taqueriaSeed';
 import type { ShiftRecord } from '../shifts/shift';
 import type { OrderItemDraft } from '../types';
-import { buildSalesReport } from './salesReport';
+import { buildSalesReport, isHourInRange } from './salesReport';
 
 function makeOrderItem(overrides: Partial<OrderItemDraft>): OrderItemDraft {
   return {
@@ -377,5 +377,197 @@ describe('buildSalesReport', () => {
     expect(empty.averageTicketCents).toBe(0);
     expect(empty.topProducts).toEqual([]);
     expect(empty.peakHours).toEqual([]);
+    expect(empty.dailySales).toEqual([]);
+    expect(empty.byCategory).toEqual([]);
+    expect(empty.auditSummary.voidedItemsCount).toBe(0);
+  });
+
+  it('filters YESTERDAY, THIS_MONTH, and PREV_MONTH including January year rollover', () => {
+    const orders: PersistedOrderRecord[] = [
+      makeOrder({ id: 'o-today', businessDate: '2026-01-15', subtotalCents: 4000, totalCents: 4000, paidCents: 4000 }),
+      makeOrder({ id: 'o-yesterday', businessDate: '2026-01-14', subtotalCents: 6000, totalCents: 6000, paidCents: 6000 }),
+      makeOrder({ id: 'o-early-jan', businessDate: '2026-01-02', subtotalCents: 3000, totalCents: 3000, paidCents: 3000 }),
+      makeOrder({ id: 'o-prev-dec', businessDate: '2025-12-28', subtotalCents: 9000, totalCents: 9000, paidCents: 9000 }),
+      makeOrder({ id: 'o-older-nov', businessDate: '2025-11-30', subtotalCents: 5000, totalCents: 5000, paidCents: 5000 }),
+    ];
+
+    const yesterday = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'YESTERDAY',
+      referenceBusinessDate: '2026-01-15',
+    });
+    expect(yesterday.paidOrdersCount).toBe(1);
+    expect(yesterday.netSalesCents).toBe(6000);
+
+    const thisMonth = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'THIS_MONTH',
+      referenceBusinessDate: '2026-01-15',
+    });
+    expect(thisMonth.paidOrdersCount).toBe(3);
+    expect(thisMonth.netSalesCents).toBe(13000);
+    expect(thisMonth.dailySales.map((d) => d.businessDate)).toEqual([
+      '2026-01-02',
+      '2026-01-14',
+      '2026-01-15',
+    ]);
+
+    const prevMonth = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'PREV_MONTH',
+      referenceBusinessDate: '2026-01-15',
+    });
+    expect(prevMonth.paidOrdersCount).toBe(1);
+    expect(prevMonth.netSalesCents).toBe(9000);
+    expect(prevMonth.dailySales[0]?.label).toBe('28 dic');
+  });
+
+  it('filters daytime and overnight hour ranges accurately', () => {
+    expect(isHourInRange(10, { startHour: 7, endHour: 14 })).toBe(true);
+    expect(isHourInRange(15, { startHour: 7, endHour: 14 })).toBe(false);
+    expect(isHourInRange(22, { startHour: 20, endHour: 3 })).toBe(true);
+    expect(isHourInRange(1, { startHour: 20, endHour: 3 })).toBe(true);
+    expect(isHourInRange(14, { startHour: 20, endHour: 3 })).toBe(false);
+
+    const orders: PersistedOrderRecord[] = [
+      makeOrder({
+        id: 'o-morning',
+        subtotalCents: 4500,
+        totalCents: 4500,
+        paidCents: 4500,
+        closedAt: '2026-12-14T09:30:00.000',
+      }),
+      makeOrder({
+        id: 'o-evening',
+        subtotalCents: 8000,
+        totalCents: 8000,
+        paidCents: 8000,
+        closedAt: '2026-12-14T21:45:00.000',
+      }),
+      makeOrder({
+        id: 'o-late-night',
+        subtotalCents: 3500,
+        totalCents: 3500,
+        paidCents: 3500,
+        closedAt: '2026-12-14T01:15:00.000',
+      }),
+    ];
+
+    const morning = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'TODAY',
+      hourRange: { startHour: 7, endHour: 14 },
+      referenceBusinessDate: '2026-12-14',
+    });
+    expect(morning.paidOrdersCount).toBe(1);
+    expect(morning.netSalesCents).toBe(4500);
+
+    const night = buildSalesReport({
+      orders,
+      refunds: [],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'TODAY',
+      hourRange: { startHour: 20, endHour: 3 },
+      referenceBusinessDate: '2026-12-14',
+    });
+    expect(night.paidOrdersCount).toBe(2);
+    expect(night.netSalesCents).toBe(11500);
+  });
+
+  it('aggregates category shares and loss-prevention audit metrics', () => {
+    const orders: PersistedOrderRecord[] = [
+      makeOrder({
+        id: 'o-cat-1',
+        displayNumber: 'A010',
+        orderName: 'Mesa 4',
+        subtotalCents: 11000,
+        discountCents: 1000,
+        totalCents: 10000,
+        paidCents: 10000,
+        items: [
+          makeOrderItem({
+            id: 'i-tacos',
+            orderId: 'o-cat-1',
+            productId: TAQUERIA_IDS.prodTaco,
+            productNameSnapshot: 'Taco',
+            quantity: 3,
+            totalCents: 7500,
+          }),
+          makeOrderItem({
+            id: 'i-agua',
+            orderId: 'o-cat-1',
+            productId: TAQUERIA_IDS.prodAgua,
+            productNameSnapshot: 'Agua Fresca',
+            quantity: 1,
+            totalCents: 3500,
+          }),
+          makeOrderItem({
+            id: 'i-voided',
+            orderId: 'o-cat-1',
+            productId: TAQUERIA_IDS.prodQuesadilla,
+            productNameSnapshot: 'Quesadilla',
+            quantity: 2,
+            totalCents: 9000,
+            prepStatus: 'VOIDED',
+            voidReason: 'Cliente cambió de opinión',
+            voidedAt: '2026-12-14T14:22:00.000',
+          }),
+        ],
+      }),
+    ];
+
+    const report = buildSalesReport({
+      orders,
+      refunds: [
+        {
+          id: 'r-1',
+          orderId: 'o-cat-1',
+          orderDisplayNumber: 'A010',
+          amountCents: 2000,
+          reason: 'Corte parcial',
+          itemIds: [],
+          methodType: 'CASH',
+          createdAt: '2026-12-14T15:00:00.000',
+        },
+      ],
+      catalog,
+      shifts: [],
+      paymentInfoByOrderId: {},
+      range: 'TODAY',
+      referenceBusinessDate: '2026-12-14',
+    });
+
+    expect(report.byCategory.length).toBe(2);
+    expect(report.byCategory[0]?.label).toBe('Tacos');
+    expect(report.byCategory[0]?.amountCents).toBe(7500);
+    expect(report.byCategory[0]?.sharePercent).toBe(68);
+    expect(report.byCategory[1]?.label).toBe('Bebidas');
+    expect(report.byCategory[1]?.amountCents).toBe(3500);
+
+    expect(report.auditSummary.voidedItemsCount).toBe(2);
+    expect(report.auditSummary.voidedItemsValueCents).toBe(9000);
+    expect(report.auditSummary.discountsCents).toBe(1000);
+    expect(report.auditSummary.refundsCount).toBe(1);
+    expect(report.auditSummary.refundsCents).toBe(2000);
+    expect(report.auditSummary.recentVoidedItems).toHaveLength(1);
+    expect(report.auditSummary.recentVoidedItems[0]?.reason).toBe('Cliente cambió de opinión');
   });
 });
