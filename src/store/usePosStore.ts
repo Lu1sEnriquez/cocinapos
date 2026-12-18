@@ -57,7 +57,7 @@ import type {
   TableShape,
   TaqueriaCatalogSnapshot,
 } from '@/data/seed/taqueriaSeed';
-import type { BrandThemeId } from '@/ui/theme';
+import type { BrandThemeId, ColorSchemeMode } from '@/ui/theme';
 import {
   buildComboOrderItems,
   resolveEffectiveModifiers,
@@ -235,6 +235,7 @@ interface PosStoreState {
   posViewMode: PosViewMode;
   kdsMode: KdsMode;
   brandThemeId: BrandThemeId;
+  colorSchemeMode: ColorSchemeMode;
   showProductImages: boolean;
   storeProfile: StoreProfile;
   posLayoutPrefs: PosLayoutPrefs;
@@ -336,6 +337,7 @@ interface PosStoreState {
   setPosViewMode: (mode: PosViewMode) => void;
   setKdsMode: (mode: KdsMode) => void;
   setBrandTheme: (brandThemeId: BrandThemeId) => void;
+  setColorSchemeMode: (colorSchemeMode: ColorSchemeMode) => void;
   setShowProductImages: (show: boolean) => void;
   updateStoreProfile: (patch: Partial<StoreProfile>) => void;
   updatePosLayoutPrefs: (patch: Partial<PosLayoutPrefs>) => void;
@@ -592,6 +594,7 @@ function buildDefaultLanConfig(): LanDeviceConfig {
 interface StoredUiPrefs {
   catalogUpdatedAt?: string | null;
   brandThemeId?: BrandThemeId;
+  colorSchemeMode?: ColorSchemeMode;
   showProductImages?: boolean;
   posViewMode?: PosViewMode;
   lockedDeviceMode?: DeviceMode | null;
@@ -941,6 +944,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
   function persistUiPrefs(): void {
     const {
       brandThemeId,
+      colorSchemeMode,
       showProductImages,
       posViewMode,
       lockedDeviceMode,
@@ -962,6 +966,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     const payload: StoredUiPrefs = {
       catalogUpdatedAt,
       brandThemeId,
+      colorSchemeMode,
       showProductImages,
       posViewMode,
       lockedDeviceMode,
@@ -1008,6 +1013,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     posViewMode: 'GRID',
     kdsMode: 'ONE_TAP',
     brandThemeId: 'PETROL',
+    colorSchemeMode: 'SYSTEM',
     showProductImages: true,
     storeProfile: {
       organizationName: 'Taquería El Buen Sabor',
@@ -1314,6 +1320,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           draftOrderName: '',
           draftNotes: '',
           brandThemeId: prefs.brandThemeId ?? 'PETROL',
+          colorSchemeMode: prefs.colorSchemeMode ?? 'SYSTEM',
           showProductImages: prefs.showProductImages ?? true,
           posPages: pages,
           activePageId: pages[0]?.id ?? 'ALL',
@@ -1387,6 +1394,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     setBrandTheme: (brandThemeId) => {
       set({ brandThemeId });
+      persistUiPrefs();
+    },
+
+    setColorSchemeMode: (colorSchemeMode) => {
+      set({ colorSchemeMode });
       persistUiPrefs();
     },
 

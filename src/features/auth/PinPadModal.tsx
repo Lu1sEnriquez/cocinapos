@@ -10,6 +10,7 @@ import {
   type StaffMember,
 } from '@/domain/auth/pinAuth';
 import { AppBrandLogo } from '@/ui/AppBrandLogo';
+import { useAppTheme } from '@/ui/useAppTheme';
 
 interface PinPadModalProps {
   visible: boolean;
@@ -28,8 +29,6 @@ const KEYPAD_ROWS = [
   ['EMPTY', '0', 'BACK'],
 ] as const;
 
-const ACCENT_GREEN = '#4ADE80';
-
 function PinPadModalContent({
   title,
   subtitle,
@@ -38,6 +37,7 @@ function PinPadModalContent({
   onClose,
   onAuthorized,
 }: Omit<PinPadModalProps, 'visible'>) {
+  const { colors, isDark } = useAppTheme();
   const [pinInput, setPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -47,6 +47,7 @@ function PinPadModalContent({
     4
   );
   const dotCount = Math.max(4, Math.min(6, Math.max(pinInput.length, 4)));
+  const accentColor = isDark ? colors.accent : colors.primary;
 
   const evaluateCandidate = (candidatePin: string) => {
     const result = authenticateByPin(staffMembers, candidatePin, requiredAction);
@@ -101,30 +102,35 @@ function PinPadModalContent({
   const showDemoHint = hasDefaultDemoPins(staffMembers);
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.canvas }]}>
       {/* Top close action */}
       <View style={styles.topRow}>
         <Pressable
           onPress={onClose}
           style={({ pressed }) => [
             styles.closeBtn,
-            pressed && { backgroundColor: 'rgba(255,255,255,0.14)' },
+            pressed && { backgroundColor: colors.surfaceMuted },
           ]}
           hitSlop={10}>
-          <X size={22} color="rgba(255,255,255,0.82)" />
+          <X size={22} color={colors.inkSecondary} />
         </Pressable>
       </View>
 
       {/* Upper brand & PIN indicator section */}
       <View style={styles.heroArea}>
-        <AppBrandLogo variant="dark" accentColor={ACCENT_GREEN} />
+        <AppBrandLogo
+          variant={isDark ? 'dark' : 'light'}
+          accentColor={accentColor}
+        />
 
         <View style={styles.promptWrap}>
-          <Text style={styles.promptTitle}>
+          <Text style={[styles.promptTitle, { color: colors.ink }]}>
             {title || 'Introduzca el PIN'}
           </Text>
           {subtitle ? (
-            <Text style={styles.promptSub} numberOfLines={2}>
+            <Text
+              style={[styles.promptSub, { color: colors.inkSecondary }]}
+              numberOfLines={2}>
               {subtitle}
             </Text>
           ) : null}
@@ -139,8 +145,8 @@ function PinPadModalContent({
                 style={[
                   styles.dot,
                   {
-                    borderColor: errorMsg ? '#F87171' : ACCENT_GREEN,
-                    backgroundColor: filled ? ACCENT_GREEN : 'transparent',
+                    borderColor: errorMsg ? colors.danger : accentColor,
+                    backgroundColor: filled ? accentColor : 'transparent',
                   },
                 ]}
               />
@@ -150,9 +156,11 @@ function PinPadModalContent({
 
         <View style={styles.feedbackSlot}>
           {errorMsg ? (
-            <Text style={styles.errorText}>{errorMsg}</Text>
+            <Text style={[styles.errorText, { color: colors.danger }]}>
+              {errorMsg}
+            </Text>
           ) : showDemoHint ? (
-            <Text style={styles.demoHintText}>
+            <Text style={[styles.demoHintText, { color: colors.inkMuted }]}>
               Admin 1234 · Caja 1111 · Mesero 2222 · Cocina 3333
             </Text>
           ) : null}
@@ -160,8 +168,16 @@ function PinPadModalContent({
       </View>
 
       {/* Edge-to-edge full-height numeric keypad grid */}
-      <View style={styles.keypadWrap}>
-        <View style={styles.keypadGrid}>
+      <View
+        style={[
+          styles.keypadWrap,
+          { borderTopColor: colors.border },
+        ]}>
+        <View
+          style={[
+            styles.keypadGrid,
+            { backgroundColor: colors.surface },
+          ]}>
           {KEYPAD_ROWS.map((row, rIdx) => (
             <View key={rIdx} style={styles.keyRow}>
               {row.map((key, cIdx) => {
@@ -182,17 +198,28 @@ function PinPadModalContent({
                     onPress={() => handleKeyPress(key)}
                     style={({ pressed }) => [
                       styles.keyCell,
-                      cIdx < 2 && styles.keyCellRightBorder,
-                      rIdx < KEYPAD_ROWS.length - 1 && styles.keyCellBottomBorder,
+                      cIdx < 2 && {
+                        borderRightWidth: StyleSheet.hairlineWidth,
+                        borderRightColor: colors.border,
+                      },
+                      rIdx < KEYPAD_ROWS.length - 1 && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: colors.border,
+                      },
                       pressed &&
-                        !(isEmptySlot && pinInput.length === 0) &&
-                        styles.keyCellPressed,
+                        !(isEmptySlot && pinInput.length === 0) && {
+                          backgroundColor: colors.surfaceMuted,
+                        },
                     ]}>
                     {label ? (
                       <Text
                         style={[
                           styles.keyLabel,
-                          (isBack || isEmptySlot) && styles.keyActionLabel,
+                          { color: colors.ink },
+                          (isBack || isEmptySlot) && [
+                            styles.keyActionLabel,
+                            { color: colors.inkSecondary },
+                          ],
                         ]}>
                         {label}
                       </Text>
@@ -224,7 +251,6 @@ export function PinPadModal({ visible, ...rest }: PinPadModalProps) {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#222426',
   },
   topRow: {
     flexDirection: 'row',
@@ -252,13 +278,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   promptTitle: {
-    color: '#FFFFFF',
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: '700',
     textAlign: 'center',
   },
   promptSub: {
-    color: 'rgba(255,255,255,0.62)',
     fontSize: 12,
     textAlign: 'center',
     maxWidth: 320,
@@ -282,13 +306,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   errorText: {
-    color: '#FCA5A5',
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
   },
   demoHintText: {
-    color: 'rgba(255,255,255,0.42)',
     fontSize: 11,
     fontWeight: '600',
     textAlign: 'center',
@@ -299,11 +321,9 @@ const styles = StyleSheet.create({
     maxWidth: 540,
     alignSelf: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.10)',
   },
   keypadGrid: {
     flex: 1,
-    backgroundColor: '#292C2F',
   },
   keyRow: {
     flex: 1,
@@ -314,26 +334,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  keyCellRightBorder: {
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: 'rgba(255,255,255,0.08)',
-  },
-  keyCellBottomBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255,255,255,0.08)',
-  },
-  keyCellPressed: {
-    backgroundColor: 'rgba(255,255,255,0.10)',
-  },
   keyLabel: {
-    color: '#FFFFFF',
     fontSize: 30,
     fontWeight: '400',
     fontVariant: ['tabular-nums'],
   },
   keyActionLabel: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: 'rgba(255,255,255,0.88)',
+    fontSize: 19,
+    fontWeight: '700',
   },
 });

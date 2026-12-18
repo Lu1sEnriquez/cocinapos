@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-export const APP_BRAND_NAME = 'ComandaPOS';
+export const APP_BRAND_NAME = 'CocinaPOS';
 export const APP_BRAND_SUBTITLE = 'PUNTO DE VENTA';
 
 interface AppBrandMarkProps {
@@ -11,8 +11,8 @@ interface AppBrandMarkProps {
 }
 
 /**
- * Clean geometric ComandaPOS emblem: order-ticket silhouette with a stylized
- * check/flame mark representing unified POS + Kitchen (KDS) flow.
+ * Clean geometric CocinaPOS emblem: order-ticket silhouette with a stylized
+ * check mark representing unified POS + Kitchen (KDS) flow.
  */
 export function AppBrandMark({
   size = 44,
@@ -88,7 +88,7 @@ export function AppBrandLogo({
             compact && styles.wordmarkCompact,
             { color: resolvedBrandColor },
           ]}>
-          COMANDA
+          COCINA
           <Text style={{ color: isDark ? '#FFFFFF' : '#181B1F' }}>POS</Text>
         </Text>
         <Text

@@ -11,12 +11,15 @@ import {
   LayoutGrid,
   List,
   Lock,
+  Moon,
   Package,
   Palette,
   Plus,
   Printer,
   RefreshCw,
+  Smartphone,
   Store,
+  Sun,
   Trash2,
   Utensils,
 } from 'lucide-react-native';
@@ -46,7 +49,7 @@ import {
   type TileVisualStyle,
 } from '@/store/usePosStore';
 
-import { BRAND_PALETTE_LIST } from '@/ui/theme';
+import { BRAND_PALETTE_LIST, type ColorSchemeMode } from '@/ui/theme';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { playPosSound } from '@/utils/posSounds';
@@ -77,6 +80,7 @@ export default function StoreSettingsScreen() {
     isReady,
     catalog,
     brandThemeId,
+    colorSchemeMode,
     showProductImages,
     posViewMode,
     kdsMode,
@@ -99,6 +103,7 @@ export default function StoreSettingsScreen() {
     autoPrintKitchenOnSend,
     bootstrap,
     setBrandTheme,
+    setColorSchemeMode,
     setShowProductImages,
     setPosViewMode,
     setKdsMode,
@@ -799,6 +804,86 @@ export default function StoreSettingsScreen() {
               </View>
             </View>
 
+            {/* Light / Dark / System Theme Mode */}
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Tema claro / oscuro
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Elige si CocinaPOS (incluyendo la pantalla de PIN y KDS) sigue el modo del
+                dispositivo o se mantiene en claro u oscuro.
+              </Text>
+
+              <View style={styles.choiceRow}>
+                {(
+                  [
+                    {
+                      id: 'SYSTEM',
+                      label: 'Automático',
+                      desc: 'Según el dispositivo',
+                      icon: Smartphone,
+                    },
+                    {
+                      id: 'LIGHT',
+                      label: 'Claro',
+                      desc: 'Fondo blanco limpio',
+                      icon: Sun,
+                    },
+                    {
+                      id: 'DARK',
+                      label: 'Oscuro',
+                      desc: 'Ideal en turnos nocturnos',
+                      icon: Moon,
+                    },
+                  ] as {
+                    id: ColorSchemeMode;
+                    label: string;
+                    desc: string;
+                    icon: typeof Sun;
+                  }[]
+                ).map((opt) => {
+                  const active = colorSchemeMode === opt.id;
+                  const ModeIcon = opt.icon;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        setColorSchemeMode(opt.id);
+                        setToast(`Tema: ${opt.label}`);
+                      }}
+                      style={[
+                        styles.choiceCard,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <ModeIcon
+                        size={18}
+                        color={active ? colors.primary : colors.inkSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.choiceTitle,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                      <Text style={[styles.choiceDesc, { color: colors.inkSecondary }]}>
+                        {opt.desc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
             {/* Brand palette */}
             <View
               style={[
@@ -826,9 +911,9 @@ export default function StoreSettingsScreen() {
                       style={[
                         styles.paletteCard,
                         {
-                          borderColor: active ? preset.primary : colors.border,
+                          borderColor: active ? colors.primary : colors.border,
                           backgroundColor: active
-                            ? preset.primarySoft
+                            ? colors.primarySoft
                             : colors.surfaceSubtle,
                         },
                       ]}>
