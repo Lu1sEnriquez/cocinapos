@@ -1,7 +1,31 @@
 import { Image } from 'expo-image';
-import { Check, ImagePlus, Package, Plus, Trash2, X } from 'lucide-react-native';
+import {
+  Beef,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CupSoda,
+  Droplets,
+  Eye,
+  Flame,
+  ImagePlus,
+  Leaf,
+  Package,
+  Palette,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Snowflake,
+  Sparkles,
+  Tag,
+  Trash2,
+  Wheat,
+  X,
+} from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,6 +40,7 @@ import {
 import { Switch } from 'react-native-paper';
 import type {
   ProductTileForm,
+  SeedProductMeta,
   TaqueriaCatalogSnapshot,
 } from '@/data/seed/taqueriaSeed';
 import { formatBpsPercent } from '@/domain/pricing/channelFees';
@@ -24,7 +49,8 @@ import {
   getProductTaxRuleStatus,
   type TaxChargeRule,
 } from '@/domain/pricing/taxCharges';
-import type { PricingType } from '@/domain/types';
+import type { Modifier, ModifierGroup, PricingType } from '@/domain/types';
+import { ProductTile } from '@/features/pos/ProductTile';
 import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
 import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
@@ -41,6 +67,104 @@ const TILE_FORM_OPTIONS: { id: ProductTileForm; label: string }[] = [
   { id: 'HEXAGON', label: 'Hexágono' },
   { id: 'STAR', label: 'Estrella' },
 ];
+
+const CUSTOM_EXTENDED_SWATCHES = [
+  '#DC2626',
+  '#E11D48',
+  '#EA580C',
+  '#D97706',
+  '#CA8A04',
+  '#65A30D',
+  '#16A34A',
+  '#059669',
+  '#0D9488',
+  '#0891B2',
+  '#0284C7',
+  '#2563EB',
+  '#4F46E5',
+  '#7C3AED',
+  '#9333EA',
+  '#C026D3',
+  '#475569',
+  '#1E293B',
+  '#F5ECE0',
+  '#E7F2F5',
+];
+
+function normalizeHexColor(raw: string): string | null {
+  const clean = raw.trim().replace(/^#/, '');
+  if (/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return `#${clean.toUpperCase()}`;
+  }
+  if (/^[0-9A-Fa-f]{3}$/.test(clean)) {
+    return `#${clean
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toUpperCase()}`;
+  }
+  return null;
+}
+
+function isLightHex(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return true;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65;
+}
+
+function getGroupVisual(groupId: string, modifiers: readonly Modifier[]) {
+  const groupMods = modifiers
+    .filter((m) => m.groupId === groupId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const firstWithPhoto = groupMods.find((m) => Boolean(m.imageUrl));
+  const iconKey =
+    groupMods.find((m) => m.iconName && m.iconName !== 'auto')?.iconName ?? null;
+  return {
+    imageUrl: firstWithPhoto?.imageUrl ?? null,
+    iconKey,
+    optionsCount: groupMods.length,
+    previewText: groupMods
+      .slice(0, 4)
+      .map((m) => m.name)
+      .join(', '),
+  };
+}
+
+function renderGroupIcon(iconKey: string | null) {
+  switch (iconKey) {
+    case 'beef':
+      return Beef;
+    case 'flame':
+      return Flame;
+    case 'wheat':
+      return Wheat;
+    case 'leaf':
+      return Leaf;
+    case 'cup':
+      return CupSoda;
+    case 'snowflake':
+      return Snowflake;
+    case 'droplets':
+      return Droplets;
+    case 'sparkles':
+      return Sparkles;
+    default:
+      return SlidersHorizontal;
+  }
+}
+
+function formatGroupMeta(group: ModifierGroup, count: number): string {
+  const kind =
+    group.maxSelect === 1
+      ? group.minSelect >= 1
+        ? 'Única · Oblig.'
+        : 'Única · Opc.'
+      : `Múltiple (${group.minSelect}-${group.maxSelect === 0 ? '∞' : group.maxSelect})`;
+  return `${kind} · ${count} ${count === 1 ? 'opción' : 'opciones'}`;
+}
 
 interface ProductEditorModalProps {
   visible: boolean;
@@ -110,7 +234,8 @@ function ProductEditorForm({
   const isFullScreen = width < 780;
 
   const existingMeta = useMemo(
-    () => (productId ? catalog.products.find((p) => p.product.id === productId) ?? null : null),
+    () =>
+      productId ? catalog.products.find((p) => p.product.id === productId) ?? null : null,
     [catalog.products, productId]
   );
   const existingProduct = existingMeta?.product ?? null;
@@ -147,12 +272,14 @@ function ProductEditorForm({
   );
   const [stationId, setStationId] = useState<string | null>(() => {
     if (existingProduct) {
-      return initialOverride ? initialOverride.stationId : catalog.stations[0]?.id ?? null;
+      return initialOverride
+        ? initialOverride.stationId
+        : catalog.stations[0]?.id ?? null;
     }
     return catalog.stations[0]?.id ?? null;
   });
   const [tileColor, setTileColor] = useState(
-    () => existingMeta?.tileColor ?? tileSwatches[0] ?? '#E7F2F5'
+    () => existingMeta?.tileColor ?? tileSwatches[0] ?? '#0F4C5C'
   );
   const [tileForm, setTileForm] = useState<ProductTileForm>(
     () => existingMeta?.tileForm ?? 'SQUARE'
@@ -170,6 +297,21 @@ function ProductEditorForm({
   const [newVarLabel, setNewVarLabel] = useState('');
   const [newVarPrice, setNewVarPrice] = useState('');
 
+  // Level-2 sub-sheets / dialogs
+  const [categorySheetOpen, setCategorySheetOpen] = useState(false);
+  const [categorySearch, setCategorySearch] = useState('');
+
+  const [modSheetOpen, setModSheetOpen] = useState(false);
+  const [modSearch, setModSearch] = useState('');
+  const [draftModGroupIds, setDraftModGroupIds] = useState<string[]>([]);
+  const [showConditionalGroupsInPicker, setShowConditionalGroupsInPicker] =
+    useState(false);
+
+  const [customColorSheetOpen, setCustomColorSheetOpen] = useState(false);
+  const [hexDraft, setHexDraft] = useState(tileColor);
+
+  const [previewSheetOpen, setPreviewSheetOpen] = useState(false);
+
   // Identify groups that are purely conditional sub-groups (triggered by another modifier)
   const triggeredGroupIds = useMemo(
     () =>
@@ -179,6 +321,75 @@ function ProductEditorForm({
           .filter((id): id is string => Boolean(id))
       ),
     [catalog.modifiers]
+  );
+
+  const selectedCategory = useMemo(
+    () => catalog.categories.find((c) => c.id === categoryId) ?? null,
+    [catalog.categories, categoryId]
+  );
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return catalog.categories;
+    return catalog.categories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [catalog.categories, categorySearch]);
+
+  const attachedGroups = useMemo(
+    () =>
+      modGroupIds
+        .map((id) => catalog.modifierGroups.find((g) => g.id === id))
+        .filter((g): g is ModifierGroup => Boolean(g)),
+    [catalog.modifierGroups, modGroupIds]
+  );
+
+  const filteredModifierGroups = useMemo(() => {
+    const q = modSearch.trim().toLowerCase();
+    const matches = catalog.modifierGroups.filter((g) => {
+      if (!q) return true;
+      if (g.name.toLowerCase().includes(q)) return true;
+      return catalog.modifiers.some(
+        (m) => m.groupId === g.id && m.name.toLowerCase().includes(q)
+      );
+    });
+    return {
+      direct: matches.filter((g) => !triggeredGroupIds.has(g.id)),
+      conditional: matches.filter((g) => triggeredGroupIds.has(g.id)),
+    };
+  }, [catalog.modifierGroups, catalog.modifiers, modSearch, triggeredGroupIds]);
+
+  const parsedPriceCents = useMemo(() => {
+    const parsed = Number.parseFloat(priceInput.replace(',', '.'));
+    return !variablePrice && Number.isFinite(parsed) && parsed >= 0
+      ? Math.round(parsed * 100)
+      : 0;
+  }, [priceInput, variablePrice]);
+
+  const previewMeta: SeedProductMeta = useMemo(
+    () => ({
+      product: {
+        id: existingProduct?.id ?? 'preview-product',
+        organizationId: catalog.organizationId,
+        categoryId,
+        name: name.trim() || 'Nombre del producto',
+        productType: existingProduct?.productType ?? 'SINGLE',
+        prepMinutes: existingProduct?.prepMinutes ?? 5,
+        sellStandalone: true,
+      },
+      tileColor,
+      tileForm,
+      imageUrl: imageUrl.trim() || null,
+    }),
+    [
+      catalog.organizationId,
+      categoryId,
+      existingProduct?.id,
+      existingProduct?.prepMinutes,
+      existingProduct?.productType,
+      imageUrl,
+      name,
+      tileColor,
+      tileForm,
+    ]
   );
 
   const handlePickPhoto = async () => {
@@ -193,11 +404,33 @@ function ProductEditorForm({
     }
   };
 
-  const toggleModGroup = (gid: string) => {
-    setModGroupIds((prev) =>
+  const openCategorySheet = () => {
+    Keyboard.dismiss();
+    setCategorySearch('');
+    setCategorySheetOpen(true);
+  };
+
+  const openModifierSheet = () => {
+    Keyboard.dismiss();
+    setDraftModGroupIds([...modGroupIds]);
+    setModSearch('');
+    setShowConditionalGroupsInPicker(false);
+    setModSheetOpen(true);
+  };
+
+  const toggleDraftModGroup = (gid: string) => {
+    setDraftModGroupIds((prev) =>
       prev.includes(gid) ? prev.filter((id) => id !== gid) : [...prev, gid]
     );
   };
+
+  const openCustomColorSheet = () => {
+    Keyboard.dismiss();
+    setHexDraft(tileColor);
+    setCustomColorSheetOpen(true);
+  };
+
+  const normalizedCustomHex = normalizeHexColor(hexDraft);
 
   const handleSubmit = () => {
     const trimmed = name.trim();
@@ -206,12 +439,11 @@ function ProductEditorForm({
       return;
     }
     const parsed = Number.parseFloat(priceInput.replace(',', '.'));
-    const priceCents =
-      variablePrice
-        ? 0
-        : Number.isFinite(parsed) && parsed >= 0
-          ? Math.round(parsed * 100)
-          : 0;
+    const priceCents = variablePrice
+      ? 0
+      : Number.isFinite(parsed) && parsed >= 0
+        ? Math.round(parsed * 100)
+        : 0;
     if (!variablePrice && (!Number.isFinite(parsed) || parsed < 0)) {
       onToast('Ingresa un precio válido');
       return;
@@ -248,6 +480,86 @@ function ProductEditorForm({
     });
     onToast('Producto creado');
     onClose();
+  };
+
+  const isCustomColorActive = !tileSwatches.some(
+    (s) => s.toUpperCase() === tileColor.toUpperCase()
+  );
+
+  const renderGroupVisualBadge = (groupId: string) => {
+    const vis = getGroupVisual(groupId, catalog.modifiers);
+    if (vis.imageUrl) {
+      return (
+        <Image
+          source={resolveProductImageSource(vis.imageUrl)}
+          style={styles.modThumbImg}
+          contentFit="cover"
+        />
+      );
+    }
+    const IconComp = renderGroupIcon(vis.iconKey);
+    return (
+      <View
+        style={[
+          styles.modIconBadge,
+          { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+        ]}>
+        <IconComp size={16} color={colors.primary} />
+      </View>
+    );
+  };
+
+  const renderModifierPickerRow = (g: ModifierGroup, isConditional: boolean) => {
+    const checked = draftModGroupIds.includes(g.id);
+    const vis = getGroupVisual(g.id, catalog.modifiers);
+    return (
+      <Pressable
+        key={g.id}
+        onPress={() => toggleDraftModGroup(g.id)}
+        style={[
+          styles.pickerRow,
+          {
+            borderColor: checked ? colors.primary : colors.border,
+            backgroundColor: checked ? colors.primarySoft : colors.surfaceSubtle,
+          },
+        ]}>
+        {renderGroupVisualBadge(g.id)}
+        <View style={styles.pickerRowInfo}>
+          <View style={styles.pickerTitleLine}>
+            <Text style={[styles.pickerTitle, { color: colors.ink }]} numberOfLines={1}>
+              {g.name}
+            </Text>
+            {isConditional ? (
+              <Text
+                style={[
+                  styles.miniTag,
+                  { backgroundColor: colors.warningSoft, color: colors.warning },
+                ]}>
+                Subgrupo
+              </Text>
+            ) : null}
+          </View>
+          <Text style={[styles.subText, { color: colors.inkSecondary }]} numberOfLines={1}>
+            {formatGroupMeta(g, vis.optionsCount)}
+          </Text>
+          {vis.previewText ? (
+            <Text style={[styles.subText, { color: colors.inkMuted }]} numberOfLines={1}>
+              {vis.previewText}
+            </Text>
+          ) : null}
+        </View>
+        <View
+          style={[
+            styles.pickerCheck,
+            {
+              borderColor: checked ? colors.primary : colors.borderStrong,
+              backgroundColor: checked ? colors.primary : colors.surface,
+            },
+          ]}>
+          {checked ? <Check size={12} color="#FFFFFF" strokeWidth={3} /> : null}
+        </View>
+      </Pressable>
+    );
   };
 
   const content = (
@@ -295,7 +607,11 @@ function ProductEditorForm({
               style={[
                 styles.photoPreview,
                 {
-                  backgroundColor: imageUrl ? '#FFFFFF' : tileColor,
+                  backgroundColor: imageUrl
+                    ? '#FFFFFF'
+                    : tileForm === 'SQUARE'
+                      ? tileColor
+                      : colors.surfaceSubtle,
                   borderColor: colors.borderStrong,
                 },
               ]}>
@@ -305,8 +621,13 @@ function ProductEditorForm({
                   style={styles.fillImg}
                   contentFit="cover"
                 />
+              ) : tileForm === 'SQUARE' ? (
+                <Package
+                  size={24}
+                  color={isLightHex(tileColor) ? '#181B1F' : '#FFFFFF'}
+                />
               ) : (
-                <TileShapeGraphic form={tileForm} color={colors.primary} size={34} />
+                <TileShapeGraphic form={tileForm} color={tileColor} size={42} />
               )}
             </View>
             <View style={styles.photoActions}>
@@ -397,33 +718,43 @@ function ProductEditorForm({
             </>
           ) : null}
 
+          {/* Clean Category Selector Button */}
           <Text style={[styles.label, { color: colors.ink }]}>Categoría</Text>
-          <View style={styles.chipsWrap}>
-            {catalog.categories.map((cat) => {
-              const active = categoryId === cat.id;
-              return (
-                <Pressable
-                  key={cat.id}
-                  onPress={() => setCategoryId(cat.id)}
-                  style={[
-                    styles.chip,
-                    {
-                      borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <View style={[styles.catDot, { backgroundColor: cat.color }]} />
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: active ? colors.primary : colors.ink },
-                    ]}>
-                    {cat.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Pressable
+            onPress={openCategorySheet}
+            style={({ pressed }) => [
+              styles.selectorRow,
+              {
+                borderColor: colors.borderStrong,
+                backgroundColor: colors.surfaceSubtle,
+              },
+              pressed && { opacity: 0.85 },
+            ]}>
+            {selectedCategory?.imageUrl ? (
+              <Image
+                source={resolveProductImageSource(selectedCategory.imageUrl)}
+                style={styles.selectorThumb}
+                contentFit="cover"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.selectorColorBox,
+                  { backgroundColor: selectedCategory?.color ?? colors.primary },
+                ]}>
+                <Tag size={15} color="#FFFFFF" />
+              </View>
+            )}
+            <View style={styles.selectorInfo}>
+              <Text style={[styles.selectorTitle, { color: colors.ink }]}>
+                {selectedCategory?.name ?? 'Seleccionar categoría'}
+              </Text>
+              <Text style={[styles.subText, { color: colors.inkSecondary }]}>
+                Toca para elegir categoría
+              </Text>
+            </View>
+            <ChevronRight size={18} color={colors.inkMuted} />
+          </Pressable>
 
           {existingProduct?.productType !== 'COMBO' ? (
             <>
@@ -436,7 +767,8 @@ function ProductEditorForm({
                   style={[
                     styles.chip,
                     {
-                      borderColor: stationId === null ? colors.primary : colors.borderStrong,
+                      borderColor:
+                        stationId === null ? colors.primary : colors.borderStrong,
                       backgroundColor:
                         stationId === null ? colors.primarySoft : colors.surfaceSubtle,
                     },
@@ -595,53 +927,80 @@ function ProductEditorForm({
           </View>
         ) : null}
 
-        {/* Attached Modifiers */}
+        {/* Clean Attached Modifiers Section */}
         {existingProduct?.productType !== 'COMBO' && catalog.modifierGroups.length > 0 ? (
           <View
             style={[
               styles.card,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}>
-            <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-              Modificadores asignados
-            </Text>
-            <View style={styles.chipsWrap}>
-              {catalog.modifierGroups.map((g) => {
-                const checked = modGroupIds.includes(g.id);
-                const isSubGroup = triggeredGroupIds.has(g.id);
-                return (
-                  <Pressable
-                    key={g.id}
-                    onPress={() => toggleModGroup(g.id)}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: checked ? colors.primary : colors.borderStrong,
-                        backgroundColor: checked ? colors.primarySoft : colors.surfaceSubtle,
-                      },
-                    ]}>
+            <View style={styles.sectionHeaderInline}>
+              <Text style={[styles.sectionTitle, { color: colors.ink }]}>
+                Modificadores ({attachedGroups.length})
+              </Text>
+              <Pressable
+                onPress={openModifierSheet}
+                style={[
+                  styles.headerPillBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <Search size={13} color={colors.primary} />
+                <Text style={[styles.headerPillText, { color: colors.primary }]}>
+                  Elegir / buscar
+                </Text>
+              </Pressable>
+            </View>
+
+            {attachedGroups.length === 0 ? (
+              <Text style={[styles.subText, { color: colors.inkMuted }]}>
+                Sin modificadores asignados. Toca “Elegir / buscar” para agregar grupos.
+              </Text>
+            ) : (
+              <View style={styles.attachedList}>
+                {attachedGroups.map((g) => {
+                  const vis = getGroupVisual(g.id, catalog.modifiers);
+                  return (
                     <View
+                      key={g.id}
                       style={[
-                        styles.tinyCheck,
+                        styles.attachedModRow,
                         {
-                          borderColor: checked ? colors.primary : colors.borderStrong,
-                          backgroundColor: checked ? colors.primary : colors.surface,
+                          borderColor: colors.border,
+                          backgroundColor: colors.surfaceSubtle,
                         },
                       ]}>
-                      {checked ? <Check size={10} color="#FFFFFF" strokeWidth={3} /> : null}
+                      {renderGroupVisualBadge(g.id)}
+                      <View style={styles.attachedModInfo}>
+                        <Text
+                          style={[styles.variantName, { color: colors.ink }]}
+                          numberOfLines={1}>
+                          {g.name}
+                        </Text>
+                        <Text
+                          style={[styles.subText, { color: colors.inkSecondary }]}
+                          numberOfLines={1}>
+                          {formatGroupMeta(g, vis.optionsCount)}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() =>
+                          setModGroupIds((prev) => prev.filter((id) => id !== g.id))
+                        }
+                        hitSlop={6}
+                        style={[
+                          styles.removeIconBtn,
+                          { backgroundColor: colors.dangerSoft },
+                        ]}>
+                        <X size={14} color={colors.danger} />
+                      </Pressable>
                     </View>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: checked ? colors.primary : colors.ink },
-                      ]}>
-                      {g.name}
-                      {isSubGroup ? ' (Subgrupo)' : ''}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         ) : null}
 
@@ -694,31 +1053,99 @@ function ProductEditorForm({
           </View>
         ) : null}
 
-        {/* Appearance without photo */}
+        {/* Appearance in POS (Rich Swatches + Custom Color + Shape + Live Preview button) */}
         <View
           style={[
             styles.card,
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
-          <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-            Apariencia sin foto (color y figura)
-          </Text>
-          <View style={styles.swatchRow}>
-            {tileSwatches.map((hex) => (
-              <Pressable
-                key={hex}
-                onPress={() => setTileColor(hex)}
-                style={[
-                  styles.colorDot,
-                  { backgroundColor: hex, borderColor: colors.borderStrong },
-                  tileColor === hex && {
-                    borderWidth: 3,
-                    borderColor: colors.primary,
-                  },
-                ]}
-              />
-            ))}
+          <View style={styles.sectionHeaderInline}>
+            <Text style={[styles.sectionTitle, { color: colors.ink }]}>
+              Apariencia en el TPV
+            </Text>
+            <Pressable
+              onPress={() => {
+                Keyboard.dismiss();
+                setPreviewSheetOpen(true);
+              }}
+              style={[
+                styles.headerPillBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}>
+              <Eye size={13} color={colors.primary} />
+              <Text style={[styles.headerPillText, { color: colors.primary }]}>
+                Vista previa
+              </Text>
+            </Pressable>
           </View>
+
+          <Text style={[styles.label, { color: colors.ink }]}>Color de tarjeta</Text>
+          <View style={styles.swatchRow}>
+            {tileSwatches.map((hex) => {
+              const selected = tileColor.toUpperCase() === hex.toUpperCase();
+              return (
+                <Pressable
+                  key={hex}
+                  onPress={() => setTileColor(hex)}
+                  style={[
+                    styles.colorDot,
+                    {
+                      backgroundColor: hex,
+                      borderColor: selected ? colors.primary : colors.borderStrong,
+                    },
+                    selected && styles.colorDotSelected,
+                  ]}>
+                  {selected ? (
+                    <Check
+                      size={14}
+                      color={isLightHex(hex) ? '#181B1F' : '#FFFFFF'}
+                      strokeWidth={3}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={openCustomColorSheet}
+              style={[
+                styles.customColorBtn,
+                {
+                  borderColor: isCustomColorActive ? colors.primary : colors.borderStrong,
+                  backgroundColor: isCustomColorActive
+                    ? tileColor
+                    : colors.surfaceSubtle,
+                },
+              ]}>
+              <Palette
+                size={14}
+                color={
+                  isCustomColorActive
+                    ? isLightHex(tileColor)
+                      ? '#181B1F'
+                      : '#FFFFFF'
+                    : colors.primary
+                }
+              />
+              <Text
+                style={[
+                  styles.customColorText,
+                  {
+                    color: isCustomColorActive
+                      ? isLightHex(tileColor)
+                        ? '#181B1F'
+                        : '#FFFFFF'
+                      : colors.ink,
+                  },
+                ]}>
+                {isCustomColorActive ? tileColor : 'Personalizado'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <Text style={[styles.label, { color: colors.ink }]}>Figura (sin foto)</Text>
           <View style={styles.chipsWrap}>
             {TILE_FORM_OPTIONS.map((opt) => {
               const active = tileForm === opt.id;
@@ -730,7 +1157,9 @@ function ProductEditorForm({
                     styles.chip,
                     {
                       borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                      backgroundColor: active
+                        ? colors.primarySoft
+                        : colors.surfaceSubtle,
                     },
                   ]}>
                   <TileShapeGraphic
@@ -774,6 +1203,432 @@ function ProductEditorForm({
           </Text>
         </Pressable>
       </View>
+
+      {/* Level-2 Category Picker Sheet / Dialog */}
+      {categorySheetOpen ? (
+        <View
+          style={[
+            styles.subOverlay,
+            !isFullScreen && styles.subOverlayCentered,
+          ]}>
+          <Pressable
+            style={styles.subDismiss}
+            onPress={() => setCategorySheetOpen(false)}
+          />
+          <View
+            style={[
+              styles.subCard,
+              !isFullScreen && styles.subCardWide,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ]}>
+            <View style={[styles.subHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.subTitle, { color: colors.ink }]}>
+                Seleccionar categoría
+              </Text>
+              <Pressable
+                onPress={() => setCategorySheetOpen(false)}
+                hitSlop={8}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+            <View style={styles.subSearchWrap}>
+              <View
+                style={[
+                  styles.subSearchBar,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}>
+                <Search size={15} color={colors.inkMuted} />
+                <TextInput
+                  value={categorySearch}
+                  onChangeText={setCategorySearch}
+                  placeholder="Buscar categoría..."
+                  placeholderTextColor={colors.inkMuted}
+                  returnKeyType="done"
+                  style={[styles.subSearchInput, { color: colors.ink }]}
+                />
+                {categorySearch ? (
+                  <Pressable onPress={() => setCategorySearch('')} hitSlop={8}>
+                    <X size={15} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+            <ScrollView
+              style={styles.subList}
+              contentContainerStyle={styles.subListContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
+              {filteredCategories.map((cat) => {
+                const active = cat.id === categoryId;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    onPress={() => {
+                      setCategoryId(cat.id);
+                      setCategorySheetOpen(false);
+                    }}
+                    style={[
+                      styles.pickerRow,
+                      {
+                        borderColor: active ? colors.primary : colors.border,
+                        backgroundColor: active
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    {cat.imageUrl ? (
+                      <Image
+                        source={resolveProductImageSource(cat.imageUrl)}
+                        style={styles.selectorThumb}
+                        contentFit="cover"
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.selectorColorBox,
+                          { backgroundColor: cat.color },
+                        ]}>
+                        <Tag size={15} color="#FFFFFF" />
+                      </View>
+                    )}
+                    <View style={styles.pickerRowInfo}>
+                      <Text
+                        style={[
+                          styles.pickerTitle,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {cat.name}
+                      </Text>
+                    </View>
+                    {active ? <Check size={17} color={colors.primary} strokeWidth={3} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Level-2 Modifier Group Picker Sheet / Dialog */}
+      {modSheetOpen ? (
+        <View
+          style={[
+            styles.subOverlay,
+            !isFullScreen && styles.subOverlayCentered,
+          ]}>
+          <Pressable style={styles.subDismiss} onPress={() => setModSheetOpen(false)} />
+          <View
+            style={[
+              styles.subCard,
+              !isFullScreen && styles.subCardWide,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ]}>
+            <View style={[styles.subHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.subTitle, { color: colors.ink }]}>
+                Elegir modificadores
+              </Text>
+              <Pressable
+                onPress={() => setModSheetOpen(false)}
+                hitSlop={8}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+            <View style={styles.subSearchWrap}>
+              <View
+                style={[
+                  styles.subSearchBar,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}>
+                <Search size={15} color={colors.inkMuted} />
+                <TextInput
+                  value={modSearch}
+                  onChangeText={setModSearch}
+                  placeholder="Buscar grupo u opción (ej. Carne, Mixta, Queso)..."
+                  placeholderTextColor={colors.inkMuted}
+                  returnKeyType="done"
+                  style={[styles.subSearchInput, { color: colors.ink }]}
+                />
+                {modSearch ? (
+                  <Pressable onPress={() => setModSearch('')} hitSlop={8}>
+                    <X size={15} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+            <ScrollView
+              style={styles.subList}
+              contentContainerStyle={styles.subListContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
+              {filteredModifierGroups.direct.map((g) =>
+                renderModifierPickerRow(g, false)
+              )}
+
+              {filteredModifierGroups.conditional.length > 0 ? (
+                <View style={styles.conditionalSection}>
+                  <Pressable
+                    onPress={() => setShowConditionalGroupsInPicker((v) => !v)}
+                    style={styles.conditionalHeaderBtn}>
+                    <Text style={[styles.subText, { color: colors.inkSecondary, fontWeight: '700' }]}>
+                      Subgrupos condicionales ({filteredModifierGroups.conditional.length})
+                    </Text>
+                    {showConditionalGroupsInPicker ? (
+                      <ChevronUp size={15} color={colors.inkSecondary} />
+                    ) : (
+                      <ChevronDown size={15} color={colors.inkSecondary} />
+                    )}
+                  </Pressable>
+                  {showConditionalGroupsInPicker || modSearch.trim().length > 0
+                    ? filteredModifierGroups.conditional.map((g) =>
+                        renderModifierPickerRow(g, true)
+                      )
+                    : null}
+                </View>
+              ) : null}
+
+              {filteredModifierGroups.direct.length === 0 &&
+              filteredModifierGroups.conditional.length === 0 ? (
+                <Text style={[styles.subText, { color: colors.inkMuted }]}>
+                  No se encontraron modificadores con ese filtro.
+                </Text>
+              ) : null}
+            </ScrollView>
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              <Pressable
+                onPress={() => setModSheetOpen(false)}
+                style={[
+                  styles.cancelBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>
+                  Cancelar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setModGroupIds(draftModGroupIds);
+                  setModSheetOpen(false);
+                }}
+                style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.saveText}>
+                  Aplicar ({draftModGroupIds.length})
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Level-2 Custom Color Picker Sheet / Dialog */}
+      {customColorSheetOpen ? (
+        <View
+          style={[
+            styles.subOverlay,
+            !isFullScreen && styles.subOverlayCentered,
+          ]}>
+          <Pressable
+            style={styles.subDismiss}
+            onPress={() => setCustomColorSheetOpen(false)}
+          />
+          <View
+            style={[
+              styles.subCard,
+              !isFullScreen && styles.subCardWide,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ]}>
+            <View style={[styles.subHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.subTitle, { color: colors.ink }]}>
+                Color personalizado
+              </Text>
+              <Pressable
+                onPress={() => setCustomColorSheetOpen(false)}
+                hitSlop={8}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView
+              style={styles.subList}
+              contentContainerStyle={styles.subListContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
+              <View style={styles.hexInputRow}>
+                <View
+                  style={[
+                    styles.hexPreviewDot,
+                    {
+                      backgroundColor: normalizedCustomHex ?? tileColor,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={hexDraft}
+                  onChangeText={setHexDraft}
+                  placeholder="#FF5722"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="characters"
+                  returnKeyType="done"
+                  style={[
+                    styles.input,
+                    styles.flexInput,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.extendedSwatchesGrid}>
+                {CUSTOM_EXTENDED_SWATCHES.map((hex) => {
+                  const selected =
+                    (normalizedCustomHex ?? '').toUpperCase() === hex.toUpperCase();
+                  return (
+                    <Pressable
+                      key={hex}
+                      onPress={() => setHexDraft(hex)}
+                      style={[
+                        styles.colorDot,
+                        {
+                          backgroundColor: hex,
+                          borderColor: selected ? colors.primary : colors.borderStrong,
+                        },
+                        selected && styles.colorDotSelected,
+                      ]}>
+                      {selected ? (
+                        <Check
+                          size={14}
+                          color={
+                            hex === '#F5ECE0' || hex === '#E7F2F5' ? '#181B1F' : '#FFFFFF'
+                          }
+                          strokeWidth={3}
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              <Pressable
+                onPress={() => setCustomColorSheetOpen(false)}
+                style={[
+                  styles.cancelBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>
+                  Cancelar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (!normalizedCustomHex) {
+                    onToast('Escribe un color HEX válido (ej. #EA580C)');
+                    return;
+                  }
+                  setTileColor(normalizedCustomHex);
+                  setCustomColorSheetOpen(false);
+                }}
+                style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.saveText}>Usar color</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Level-2 Live POS Tile Preview Sheet / Dialog */}
+      {previewSheetOpen ? (
+        <View
+          style={[
+            styles.subOverlay,
+            !isFullScreen && styles.subOverlayCentered,
+          ]}>
+          <Pressable
+            style={styles.subDismiss}
+            onPress={() => setPreviewSheetOpen(false)}
+          />
+          <View
+            style={[
+              styles.subCard,
+              !isFullScreen && styles.subCardWide,
+              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+            ]}>
+            <View style={[styles.subHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.subTitle, { color: colors.ink }]}>
+                Vista previa en el TPV
+              </Text>
+              <Pressable
+                onPress={() => setPreviewSheetOpen(false)}
+                hitSlop={8}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                <X size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+            <View style={styles.previewBody}>
+              <View style={styles.previewCol}>
+                <Text style={[styles.subText, { color: colors.inkSecondary, fontWeight: '700' }]}>
+                  {imageUrl ? 'Con foto (Moderno)' : 'Sin foto (Moderno)'}
+                </Text>
+                <ProductTile
+                  meta={previewMeta}
+                  priceCents={parsedPriceCents}
+                  isVariablePrice={variablePrice}
+                  isAvailable
+                  showImage={Boolean(imageUrl)}
+                  showPrice
+                  viewMode="GRID"
+                  tileStyle="MODERN_PHOTO"
+                  tileWidth={144}
+                  onPress={() => {}}
+                />
+              </View>
+              <View style={styles.previewCol}>
+                <Text style={[styles.subText, { color: colors.inkSecondary, fontWeight: '700' }]}>
+                  Sin foto (Color y figura)
+                </Text>
+                <ProductTile
+                  meta={{ ...previewMeta, imageUrl: null }}
+                  priceCents={parsedPriceCents}
+                  isVariablePrice={variablePrice}
+                  isAvailable
+                  showImage={false}
+                  showPrice
+                  viewMode="GRID"
+                  tileStyle="MODERN_PHOTO"
+                  tileWidth={144}
+                  onPress={() => {}}
+                />
+              </View>
+            </View>
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              <Pressable
+                onPress={() => setPreviewSheetOpen(false)}
+                style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.saveText}>Listo</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -886,6 +1741,25 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '800',
   },
+  sectionHeaderInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  headerPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  headerPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
   label: {
     fontSize: 13,
     fontWeight: '700',
@@ -936,6 +1810,36 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  selectorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  selectorThumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: '#FFFFFF',
+  },
+  selectorColorBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectorInfo: {
+    flex: 1,
+    gap: 1,
+  },
+  selectorTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -964,16 +1868,39 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
   },
-  catDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 999,
+  attachedList: {
+    gap: 7,
   },
-  tinyCheck: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
-    borderWidth: 1.5,
+  attachedModRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  attachedModInfo: {
+    flex: 1,
+    gap: 1,
+  },
+  modThumbImg: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  modIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1027,13 +1954,32 @@ const styles = StyleSheet.create({
   swatchRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    alignItems: 'center',
+    gap: 9,
   },
   colorDot: {
     width: 32,
     height: 32,
     borderRadius: 999,
-    borderWidth: 1,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colorDotSelected: {
+    borderWidth: 3,
+  },
+  customColorBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1.5,
+  },
+  customColorText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   footer: {
     flexDirection: 'row',
@@ -1066,5 +2012,152 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  subOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  subOverlayCentered: {
+    justifyContent: 'center',
+    padding: 20,
+  },
+  subDismiss: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  subCard: {
+    width: '100%',
+    maxHeight: '84%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  subCardWide: {
+    maxWidth: 480,
+    borderRadius: 18,
+  },
+  subHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+  },
+  subTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+  },
+  subSearchWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+  },
+  subSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  subSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    paddingVertical: 2,
+  },
+  subList: {
+    maxHeight: 370,
+  },
+  subListContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 9,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  pickerRowInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  pickerTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pickerTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  miniTag: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  pickerCheck: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  conditionalSection: {
+    marginTop: 6,
+    gap: 8,
+  },
+  conditionalHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  hexInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  hexPreviewDot: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1.5,
+  },
+  extendedSwatchesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingTop: 4,
+  },
+  previewBody: {
+    flexDirection: 'row',
+    justifyContent: 'space-evenly',
+    alignItems: 'flex-start',
+    paddingVertical: 20,
+    paddingHorizontal: 14,
+    gap: 12,
+  },
+  previewCol: {
+    alignItems: 'center',
+    gap: 8,
   },
 });

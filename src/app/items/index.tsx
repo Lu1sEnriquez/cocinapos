@@ -50,14 +50,16 @@ const CATEGORY_SWATCHES = [
 ];
 
 const TILE_SWATCHES = [
+  '#0F4C5C',
+  '#DC2626',
+  '#EA580C',
+  '#D97706',
+  '#16A34A',
+  '#2563EB',
+  '#7C3AED',
+  '#334155',
   '#E7F2F5',
   '#F5ECE0',
-  '#F2EFE6',
-  '#E8F1F6',
-  '#ECEEF3',
-  '#F8E7E7',
-  '#E9F4EC',
-  '#F3E8FF',
 ];
 
 function formatModifierGroupRule(group: ModifierGroup): string {

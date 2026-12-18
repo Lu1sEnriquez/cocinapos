@@ -370,6 +370,9 @@ export function ProductTile({
               {
                 color: isLightColorHex(meta.tileColor) ? '#181B1F' : '#FFFFFF',
               },
+              !isLightColorHex(meta.tileColor) &&
+                meta.tileForm !== 'SQUARE' &&
+                styles.shapeDarkTextShadow,
             ]}
             numberOfLines={3}>
             {p.name}
@@ -381,8 +384,11 @@ export function ProductTile({
                 {
                   color: isLightColorHex(meta.tileColor)
                     ? '#475569'
-                    : 'rgba(255,255,255,0.9)',
+                    : 'rgba(255,255,255,0.92)',
                 },
+                !isLightColorHex(meta.tileColor) &&
+                  meta.tileForm !== 'SQUARE' &&
+                  styles.shapeDarkTextShadow,
               ]}>
               {priceLabel}
             </Text>
@@ -645,5 +651,10 @@ const styles = StyleSheet.create({
     left: 0,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  shapeDarkTextShadow: {
+    textShadowColor: 'rgba(0, 0, 0, 0.55)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
 });
