@@ -4,14 +4,13 @@ import {
   Banknote,
   Check,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
   Eye,
   Landmark,
   Minus,
   Plus,
   Printer,
-  RefreshCw,
-  Settings,
   Trash2,
   Users,
   Wallet,
@@ -46,6 +45,7 @@ import {
   type TaxChargeRule,
 } from '@/domain/pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
+import { PrintFailureSheet } from '@/features/printing/PrintFailureSheet';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -213,8 +213,9 @@ function CheckoutModalContent({
     | { kind: 'IDLE' }
     | { kind: 'PRINTING'; printerName: string }
     | { kind: 'SUCCESS'; printerName: string }
-    | { kind: 'ERROR'; message: string }
+    | { kind: 'ERROR'; printerName: string; message: string }
   >({ kind: 'IDLE' });
+  const [errorSheetOpen, setErrorSheetOpen] = useState(false);
 
   const triggerDirectReceiptPrint = async (
     paidOrder: PersistedOrderRecord,
@@ -243,6 +244,7 @@ function CheckoutModalContent({
         forceReprint,
       });
       if (res.ok) {
+        setErrorSheetOpen(false);
         setPrintStatus({
           kind: 'SUCCESS',
           printerName: res.printerName ?? target.name,
@@ -250,17 +252,21 @@ function CheckoutModalContent({
       } else {
         setPrintStatus({
           kind: 'ERROR',
+          printerName: target.name,
           message: res.error ?? 'No se pudo imprimir el ticket en la tiquetera.',
         });
+        setErrorSheetOpen(true);
       }
     } catch (err: unknown) {
       setPrintStatus({
         kind: 'ERROR',
+        printerName: target.name,
         message:
           err instanceof Error
             ? err.message
             : 'No se pudo imprimir el ticket en la tiquetera.',
       });
+      setErrorSheetOpen(true);
     }
   };
 
@@ -726,62 +732,47 @@ function CheckoutModalContent({
               </Text>
             </View>
           ) : printStatus.kind === 'ERROR' ? (
-            <View
-              style={[
-                styles.printErrorBox,
+            <Pressable
+              onPress={() => setErrorSheetOpen(true)}
+              style={({ pressed }) => [
+                styles.printBanner,
                 {
-                  backgroundColor: colors.dangerSoft,
-                  borderColor: colors.dangerBorder,
+                  backgroundColor: colors.warningSoft,
+                  borderColor: colors.warningBorder,
+                  opacity: pressed ? 0.85 : 1,
                 },
               ]}>
-              <View style={styles.printErrorTop}>
-                <AlertTriangle size={16} color={colors.danger} />
-                <Text style={[styles.printBannerText, { color: colors.danger }]}>
-                  No se imprimió: {printStatus.message}
-                </Text>
-                <Pressable
-                  onPress={() => setPrintStatus({ kind: 'IDLE' })}
-                  hitSlop={8}>
-                  <X size={16} color={colors.danger} />
-                </Pressable>
-              </View>
-              <View style={styles.printErrorActions}>
-                <Pressable
-                  onPress={() =>
-                    void triggerDirectReceiptPrint(
-                      receiptFeedback.paidOrder,
-                      receiptFeedback.paymentInfo,
-                      true
-                    )
-                  }
-                  style={[
-                    styles.printErrorBtn,
-                    { backgroundColor: colors.danger },
-                  ]}>
-                  <RefreshCw size={13} color="#FFFFFF" />
-                  <Text style={styles.printErrorBtnWhite}>Reintentar</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    onClose();
-                    router.push('/admin?tab=PRINTERS' as Href);
-                  }}
-                  style={[
-                    styles.printErrorBtn,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.dangerBorder,
-                      borderWidth: 1,
-                    },
-                  ]}>
-                  <Settings size={13} color={colors.danger} />
-                  <Text style={[styles.printErrorBtnText, { color: colors.danger }]}>
-                    Ir a Impresoras
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
+              <AlertTriangle size={15} color={colors.warning} />
+              <Text style={[styles.printBannerText, { color: colors.warning }]}>
+                Ticket sin imprimir · Tocar para revisar
+              </Text>
+              <ChevronRight size={15} color={colors.warning} />
+            </Pressable>
           ) : null}
+
+          <PrintFailureSheet
+            visible={errorSheetOpen && printStatus.kind === 'ERROR'}
+            printerName={
+              printStatus.kind === 'ERROR' ? printStatus.printerName : null
+            }
+            rawError={printStatus.kind === 'ERROR' ? printStatus.message : null}
+            paymentSaved
+            retrying={printStatus.kind === 'PRINTING'}
+            onRetry={() => {
+              setErrorSheetOpen(false);
+              void triggerDirectReceiptPrint(
+                receiptFeedback.paidOrder,
+                receiptFeedback.paymentInfo,
+                true
+              );
+            }}
+            onOpenPrinters={() => {
+              setErrorSheetOpen(false);
+              onClose();
+              router.push('/admin?tab=PRINTERS' as Href);
+            }}
+            onClose={() => setErrorSheetOpen(false)}
+          />
 
           <View style={styles.successActions}>
             {!receiptFeedback.closed ? (
@@ -1990,43 +1981,5 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     lineHeight: 17,
-  },
-  printErrorBox: {
-    width: '100%',
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10,
-    marginBottom: 10,
-  },
-  printErrorTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  printErrorActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  printErrorBtn: {
-    flex: 1,
-    minWidth: 120,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 9,
-  },
-  printErrorBtnWhite: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  printErrorBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
   },
 });
