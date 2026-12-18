@@ -12,7 +12,9 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,9 +30,12 @@ import type {
   ComboSlotDraftInput,
   SaveComboProductInput,
 } from '@/domain/combos/comboCatalog';
+import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
+
+const COMBO_PRICE_ACCESSORY_ID = 'cocina-combo-price-kb-done';
 
 interface ComboCatalogPanelProps {
   catalog: TaqueriaCatalogSnapshot;
@@ -336,8 +341,10 @@ export function ComboCatalogPanel({
           style={[
             styles.modalRoot,
             { backgroundColor: isFullScreen ? colors.surface : 'rgba(15, 23, 42, 0.56)' },
-            !isFullScreen && styles.modalBackdropCenter,
           ]}>
+          <KeyboardAvoidingView
+            style={[styles.modalRoot, !isFullScreen && styles.modalBackdropCenter]}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View
             style={[
               styles.modalSheet,
@@ -369,7 +376,8 @@ export function ComboCatalogPanel({
 
             <ScrollView
               contentContainerStyle={styles.modalBody}
-              keyboardShouldPersistTaps="handled">
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
               <View
                 style={[
                   styles.panel,
@@ -394,6 +402,7 @@ export function ComboCatalogPanel({
               placeholder="Precio ($)"
               placeholderTextColor={colors.inkMuted}
               keyboardType="decimal-pad"
+              inputAccessoryViewID={COMBO_PRICE_ACCESSORY_ID}
               style={[
                 styles.input,
                 styles.flex1,
@@ -646,6 +655,7 @@ export function ComboCatalogPanel({
                           placeholder="+$0"
                           placeholderTextColor={colors.inkMuted}
                           keyboardType="decimal-pad"
+                          inputAccessoryViewID={COMBO_PRICE_ACCESSORY_ID}
                           style={[
                             styles.deltaInput,
                             { borderColor: colors.borderStrong, color: colors.ink },
@@ -713,6 +723,8 @@ export function ComboCatalogPanel({
               </Pressable>
             </View>
           </View>
+          </KeyboardAvoidingView>
+          <NumericKeyboardAccessory nativeID={COMBO_PRICE_ACCESSORY_ID} />
         </SafeAreaView>
       </Modal>
 

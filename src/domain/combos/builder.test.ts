@@ -3,6 +3,7 @@ import {
   buildComboOrderItems,
   canQuickAddProduct,
   resolveEffectiveModifiers,
+  wouldCreateModifierCycle,
 } from './builder';
 import { calculateOrderTotals } from '../pricing/calculator';
 import type {
@@ -626,6 +627,53 @@ describe('resolveEffectiveModifiers nested triggers', () => {
     expect(resolved[0].modifierNameSnapshot).toBe('Limón');
     expect(resolved[1].modifierNameSnapshot).toBe('Con azúcar');
     expect(resolved[1].parentItemModifierId).toBe(resolved[0].id);
+  });
+
+  it('detects 1-hop and multi-hop modifier cycles while allowing shared DAG targets', () => {
+    const mods = [
+      { groupId: 'g-carne', triggersGroupId: 'g-mixta' },
+      { groupId: 'g-mixta', triggersGroupId: 'g-termino' },
+      { groupId: 'g-sabor', triggersGroupId: 'g-hielo' },
+    ];
+    // Direct self-loop
+    expect(wouldCreateModifierCycle(mods, 'g-carne', 'g-carne')).toBe(true);
+    // 2-hop cycle: g-mixta -> g-carne (when g-carne -> g-mixta exists)
+    expect(wouldCreateModifierCycle(mods, 'g-mixta', 'g-carne')).toBe(true);
+    // 3-hop cycle: g-termino -> g-carne (g-carne -> g-mixta -> g-termino -> g-carne)
+    expect(wouldCreateModifierCycle(mods, 'g-termino', 'g-carne')).toBe(true);
+    // Multiple parents pointing to same leaf (diamond DAG) is valid
+    expect(wouldCreateModifierCycle(mods, 'g-otro', 'g-hielo')).toBe(false);
+    expect(wouldCreateModifierCycle(mods, 'g-sabor', 'g-hielo')).toBe(false);
+  });
+
+  it('throws a clear error instead of overflowing if persisted modifiers contain a cycle', () => {
+    const f = createTaqueriaFixture();
+    const cyclicModifiers: Modifier[] = f.modifiers.map((m) =>
+      m.id === 'mod-azucar-normal'
+        ? { ...m, triggersGroupId: 'grp-sabor-agua' }
+        : m
+    );
+    expect(() =>
+      resolveEffectiveModifiers({
+        orderItemId: 'item-agua',
+        itemQuantity: 1,
+        attachedGroupIds: ['grp-sabor-agua'],
+        modifierGroups: f.modifierGroups,
+        modifiers: cyclicModifiers,
+        groupInputs: [
+          {
+            groupId: 'grp-sabor-agua',
+            selections: [
+              {
+                modifierId: 'mod-limon',
+                nestedSelections: [{ modifierId: 'mod-azucar-normal' }],
+              },
+            ],
+          },
+        ],
+        idGenerator: createSeqIdGenerator('m'),
+      })
+    ).toThrow(/circular/i);
   });
 });
 

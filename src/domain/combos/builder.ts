@@ -44,6 +44,51 @@ export interface ResolveModifiersParams {
   idGenerator: () => string;
 }
 
+/**
+ * Returns true if linking a modifier in `sourceGroupId` to trigger `targetGroupId`
+ * would introduce a cycle in the modifier-group DAG (1-hop self-loop or N-hop cycle).
+ * Multiple distinct parents pointing to the same target (diamond DAG) are allowed.
+ */
+export function wouldCreateModifierCycle(
+  modifiers: readonly Pick<Modifier, 'groupId' | 'triggersGroupId'>[],
+  sourceGroupId: string,
+  targetGroupId: string | null | undefined
+): boolean {
+  if (!targetGroupId) return false;
+  if (sourceGroupId === targetGroupId) return true;
+
+  const outgoingByGroup = new Map<string, string[]>();
+  for (const mod of modifiers) {
+    if (!mod.triggersGroupId) continue;
+    const list = outgoingByGroup.get(mod.groupId);
+    if (list) {
+      list.push(mod.triggersGroupId);
+    } else {
+      outgoingByGroup.set(mod.groupId, [mod.triggersGroupId]);
+    }
+  }
+
+  const visited = new Set<string>([targetGroupId]);
+  const queue: string[] = [targetGroupId];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const neighbors = outgoingByGroup.get(current);
+    if (!neighbors) continue;
+    for (const next of neighbors) {
+      if (next === sourceGroupId) {
+        return true;
+      }
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+
+  return false;
+}
+
 function validateAndBuildGroupModifiers(
   group: ModifierGroup,
   groupModifiers: readonly Modifier[],
@@ -54,8 +99,16 @@ function validateAndBuildGroupModifiers(
   itemQuantity: number,
   parentItemModifierId: string | null,
   idGenerator: () => string,
-  allInputsByGroupId: ReadonlyMap<string, GroupModifierInput>
+  allInputsByGroupId: ReadonlyMap<string, GroupModifierInput>,
+  visitedGroupIds: ReadonlySet<string> = new Set()
 ): OrderItemModifierDraft[] {
+  if (visitedGroupIds.has(group.id)) {
+    throw new Error(
+      `Se detectó una referencia circular en el grupo de modificadores "${group.name}".`
+    );
+  }
+  const nextVisited = new Set(visitedGroupIds);
+  nextVisited.add(group.id);
   const removedSet = new Set(input?.removedDefaultModifierIds ?? []);
   const explicitSelections = input?.selections ?? [];
 
@@ -165,7 +218,8 @@ function validateAndBuildGroupModifiers(
         itemQuantity,
         draftId,
         idGenerator,
-        allInputsByGroupId
+        allInputsByGroupId,
+        nextVisited
       );
       results.push(...nestedDrafts);
     }

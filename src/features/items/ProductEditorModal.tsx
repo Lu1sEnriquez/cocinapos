@@ -2,7 +2,9 @@ import { Image } from 'expo-image';
 import { Check, ImagePlus, Package, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,10 +27,13 @@ import {
 } from '@/domain/pricing/taxCharges';
 import type { PricingType } from '@/domain/types';
 import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
+import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
+
+const PRODUCT_PRICE_ACCESSORY_ID = 'cocina-product-price-kb-done';
 
 const TILE_FORM_OPTIONS: { id: ProductTileForm; label: string }[] = [
   { id: 'SQUARE', label: 'Cuadrado' },
@@ -277,7 +282,8 @@ function ProductEditorForm({
 
       <ScrollView
         contentContainerStyle={styles.body}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
         {/* Basic Info + Photo */}
         <View
           style={[
@@ -342,6 +348,7 @@ function ProductEditorForm({
             onChangeText={setName}
             placeholder="Ej. Burro Tradicional, Agua de Horchata..."
             placeholderTextColor={colors.inkMuted}
+            returnKeyType="done"
             style={[
               styles.input,
               {
@@ -377,6 +384,7 @@ function ProductEditorForm({
                 placeholder="0.00"
                 placeholderTextColor={colors.inkMuted}
                 keyboardType="decimal-pad"
+                inputAccessoryViewID={PRODUCT_PRICE_ACCESSORY_ID}
                 style={[
                   styles.input,
                   {
@@ -537,6 +545,7 @@ function ProductEditorForm({
                 onChangeText={setNewVarLabel}
                 placeholder="Ej. Litro 1L, Sazonadas..."
                 placeholderTextColor={colors.inkMuted}
+                returnKeyType="done"
                 style={[
                   styles.input,
                   styles.flexInput,
@@ -553,6 +562,7 @@ function ProductEditorForm({
                 placeholder="$0.00"
                 placeholderTextColor={colors.inkMuted}
                 keyboardType="decimal-pad"
+                inputAccessoryViewID={PRODUCT_PRICE_ACCESSORY_ID}
                 style={[
                   styles.input,
                   styles.priceInput,
@@ -770,12 +780,24 @@ function ProductEditorForm({
   if (isFullScreen) {
     return (
       <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        {content}
+        <KeyboardAvoidingView
+          style={styles.fullRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {content}
+        </KeyboardAvoidingView>
+        <NumericKeyboardAccessory nativeID={PRODUCT_PRICE_ACCESSORY_ID} />
       </SafeAreaView>
     );
   }
 
-  return <View style={styles.backdrop}>{content}</View>;
+  return (
+    <KeyboardAvoidingView
+      style={styles.backdrop}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {content}
+      <NumericKeyboardAccessory nativeID={PRODUCT_PRICE_ACCESSORY_ID} />
+    </KeyboardAvoidingView>
+  );
 }
 
 export function ProductEditorModal(props: ProductEditorModalProps) {

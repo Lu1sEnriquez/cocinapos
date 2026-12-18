@@ -2,7 +2,9 @@ import { Image } from 'expo-image';
 import { Check, ImagePlus, Tag, X } from 'lucide-react-native';
 import { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -105,7 +107,8 @@ function CategoryEditorForm({
 
       <ScrollView
         contentContainerStyle={styles.body}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
         <View
           style={[
             styles.card,
@@ -117,6 +120,7 @@ function CategoryEditorForm({
             onChangeText={setName}
             placeholder="Ej. Tacos, Burros, Bebidas, Postres..."
             placeholderTextColor={colors.inkMuted}
+            returnKeyType="done"
             style={[
               styles.input,
               {
@@ -228,12 +232,22 @@ function CategoryEditorForm({
   if (isFullScreen) {
     return (
       <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        {cardBody}
+        <KeyboardAvoidingView
+          style={styles.fullRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {cardBody}
+        </KeyboardAvoidingView>
       </SafeAreaView>
     );
   }
 
-  return <View style={styles.backdrop}>{cardBody}</View>;
+  return (
+    <KeyboardAvoidingView
+      style={styles.backdrop}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {cardBody}
+    </KeyboardAvoidingView>
+  );
 }
 
 export function CategoryEditorModal({

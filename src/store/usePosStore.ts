@@ -65,6 +65,7 @@ import type { BrandThemeId, ColorSchemeMode } from '@/ui/theme';
 import {
   buildComboOrderItems,
   resolveEffectiveModifiers,
+  wouldCreateModifierCycle,
   type ComboSlotSelection,
   type GroupModifierInput,
 } from '@/domain/combos/builder';
@@ -4499,7 +4500,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (!catalog || !trimmed) return;
       const groupMods = catalog.modifiers.filter((m) => m.groupId === groupId);
       const safeTriggersGroupId =
-        triggersGroupId && triggersGroupId !== groupId ? triggersGroupId : null;
+        triggersGroupId &&
+        !wouldCreateModifierCycle(catalog.modifiers, groupId, triggersGroupId)
+          ? triggersGroupId
+          : null;
       const newMod: Modifier = {
         id: createUuid(),
         groupId,
@@ -4548,7 +4552,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                     patch.imageUrl !== undefined ? patch.imageUrl : m.imageUrl,
                   triggersGroupId:
                     patch.triggersGroupId !== undefined
-                      ? patch.triggersGroupId && patch.triggersGroupId !== m.groupId
+                      ? patch.triggersGroupId &&
+                        !wouldCreateModifierCycle(
+                          catalog.modifiers.filter((other) => other.id !== m.id),
+                          m.groupId,
+                          patch.triggersGroupId
+                        )
                         ? patch.triggersGroupId
                         : null
                       : m.triggersGroupId,
@@ -4576,23 +4585,27 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const catalog = get().catalog;
       if (!catalog) return;
       const selectedSet = new Set(parentModifierIds);
+      const updatedModifiers = catalog.modifiers.map((m) => {
+        if (m.groupId === groupId) {
+          return m;
+        }
+        if (selectedSet.has(m.id)) {
+          if (wouldCreateModifierCycle(catalog.modifiers, m.groupId, groupId)) {
+            return m;
+          }
+          return m.triggersGroupId === groupId
+            ? m
+            : { ...m, triggersGroupId: groupId };
+        }
+        if (m.triggersGroupId === groupId) {
+          return { ...m, triggersGroupId: null };
+        }
+        return m;
+      });
       set({
         catalog: {
           ...catalog,
-          modifiers: catalog.modifiers.map((m) => {
-            if (m.groupId === groupId) {
-              return m;
-            }
-            if (selectedSet.has(m.id)) {
-              return m.triggersGroupId === groupId
-                ? m
-                : { ...m, triggersGroupId: groupId };
-            }
-            if (m.triggersGroupId === groupId) {
-              return { ...m, triggersGroupId: null };
-            }
-            return m;
-          }),
+          modifiers: updatedModifiers,
         },
       });
       broadcastSharedCatalogUpdate();

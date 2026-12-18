@@ -26,7 +26,10 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -37,12 +40,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
+import { wouldCreateModifierCycle } from '@/domain/combos/builder';
 import type { Modifier, ModifierGroup } from '@/domain/types';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
+import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
+
+const MOD_OPT_PRICE_ACCESSORY_ID = 'cocina-mod-opt-price-kb-done';
 
 interface DraftOption {
   tempId: string;
@@ -222,10 +229,15 @@ function ModifierGroupEditorForm({
     [catalog.modifierGroups, existingGroup?.id]
   );
 
-  // Candidate parent groups & options that can trigger this group
+  // Candidate parent groups & options that can trigger this group without introducing a cycle
   const candidateParentGroups = useMemo(() => {
     const groupsById = new Map(catalog.modifierGroups.map((g) => [g.id, g]));
     return otherGroups
+      .filter((g) =>
+        existingGroup
+          ? !wouldCreateModifierCycle(catalog.modifiers, g.id, existingGroup.id)
+          : true
+      )
       .map((g) => ({
         group: g,
         options: catalog.modifiers
@@ -240,7 +252,31 @@ function ModifierGroupEditorForm({
           })),
       }))
       .filter((entry) => entry.options.length > 0);
-  }, [catalog.modifierGroups, catalog.modifiers, otherGroups, existingGroup?.id]);
+  }, [catalog.modifierGroups, catalog.modifiers, otherGroups, existingGroup]);
+
+  // Valid child sub-groups that an option inside this group can trigger without creating a cycle
+  const validChildTargetGroups = useMemo(() => {
+    const pendingParentGroupIds = new Set(
+      activationMode === 'CONDITIONAL'
+        ? catalog.modifiers
+            .filter((m) => selectedParentModIds.includes(m.id))
+            .map((m) => m.groupId)
+        : []
+    );
+    return otherGroups.filter((og) => {
+      if (pendingParentGroupIds.has(og.id)) return false;
+      if (existingGroup) {
+        return !wouldCreateModifierCycle(catalog.modifiers, existingGroup.id, og.id);
+      }
+      return true;
+    });
+  }, [
+    activationMode,
+    catalog.modifiers,
+    existingGroup,
+    otherGroups,
+    selectedParentModIds,
+  ]);
 
   const selectedParentSummary = useMemo(() => {
     if (selectedParentModIds.length === 0) return [];
@@ -252,6 +288,7 @@ function ModifierGroupEditorForm({
   }, [catalog.modifierGroups, catalog.modifiers, selectedParentModIds]);
 
   const openParentPickerSheet = () => {
+    Keyboard.dismiss();
     setDraftParentModIds([...selectedParentModIds]);
     setParentSearch('');
     setParentSheetOpen(true);
@@ -289,6 +326,7 @@ function ModifierGroupEditorForm({
   }, [catalog.productModifierGroups, catalog.products, existingGroup]);
 
   const resetOptionForm = () => {
+    Keyboard.dismiss();
     setOptionSheetOpen(false);
     setEditingModId(null);
     setOptName('');
@@ -302,6 +340,7 @@ function ModifierGroupEditorForm({
   };
 
   const openNewOptionSheet = () => {
+    Keyboard.dismiss();
     setEditingModId(null);
     setOptName('');
     setOptPrice('');
@@ -547,7 +586,8 @@ function ModifierGroupEditorForm({
 
       <ScrollView
         contentContainerStyle={styles.body}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
         {/* Group Rules Card */}
         <View
           style={[
@@ -560,6 +600,7 @@ function ModifierGroupEditorForm({
             onChangeText={setName}
             placeholder="Ej. Carne, Carnes mixtas, Extras, Endulzante..."
             placeholderTextColor={colors.inkMuted}
+            returnKeyType="done"
             style={[
               styles.input,
               {
@@ -1135,13 +1176,15 @@ function ModifierGroupEditorForm({
             <ScrollView
               style={styles.subSheetList}
               contentContainerStyle={styles.subSheetFormContent}
-              keyboardShouldPersistTaps="handled">
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
               <View style={styles.inlineInputs}>
                 <TextInput
                   value={optName}
                   onChangeText={setOptName}
                   placeholder="Nombre (ej. Asada, Mixta, Queso extra)"
                   placeholderTextColor={colors.inkMuted}
+                  returnKeyType="done"
                   style={[
                     styles.input,
                     styles.flexInput,
@@ -1158,6 +1201,7 @@ function ModifierGroupEditorForm({
                   placeholder="+$0.00"
                   placeholderTextColor={colors.inkMuted}
                   keyboardType="decimal-pad"
+                  inputAccessoryViewID={MOD_OPT_PRICE_ACCESSORY_ID}
                   style={[
                     styles.input,
                     styles.priceInput,
@@ -1279,7 +1323,7 @@ function ModifierGroupEditorForm({
                 ) : null}
               </View>
 
-              {otherGroups.length > 0 ? (
+              {validChildTargetGroups.length > 0 ? (
                 <View style={styles.triggerBlock}>
                   <Pressable
                     onPress={() => setShowAdvancedOptionTrigger((v) => !v)}
@@ -1291,8 +1335,8 @@ function ModifierGroupEditorForm({
                       ]}>
                       {optTriggersGroupId
                         ? `Abre subgrupo: ${
-                            otherGroups.find((g) => g.id === optTriggersGroupId)?.name ??
-                            'Asignado'
+                            validChildTargetGroups.find((g) => g.id === optTriggersGroupId)
+                              ?.name ?? 'Asignado'
                           }`
                         : 'Avanzado: hacer que esta opción abra un subgrupo'}
                     </Text>
@@ -1329,7 +1373,7 @@ function ModifierGroupEditorForm({
                           Ninguno
                         </Text>
                       </Pressable>
-                      {otherGroups.map((og) => {
+                      {validChildTargetGroups.map((og) => {
                         const active = optTriggersGroupId === og.id;
                         return (
                           <Pressable
@@ -1447,6 +1491,7 @@ function ModifierGroupEditorForm({
                   onChangeText={setParentSearch}
                   placeholder="Buscar grupo u opción (ej. Mixta, Limón...)"
                   placeholderTextColor={colors.inkMuted}
+                  returnKeyType="done"
                   style={[styles.subSheetSearchInput, { color: colors.ink }]}
                 />
                 {parentSearch ? (
@@ -1460,7 +1505,8 @@ function ModifierGroupEditorForm({
             <ScrollView
               style={styles.subSheetList}
               contentContainerStyle={styles.subSheetListContent}
-              keyboardShouldPersistTaps="handled">
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag">
               {filteredParentGroups.length === 0 ? (
                 <Text style={[styles.emptyHint, { color: colors.inkMuted }]}>
                   No se encontraron opciones con ese filtro.
@@ -1575,12 +1621,24 @@ function ModifierGroupEditorForm({
   if (isFullScreen) {
     return (
       <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
-        {content}
+        <KeyboardAvoidingView
+          style={styles.fullRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {content}
+        </KeyboardAvoidingView>
+        <NumericKeyboardAccessory nativeID={MOD_OPT_PRICE_ACCESSORY_ID} />
       </SafeAreaView>
     );
   }
 
-  return <View style={styles.backdrop}>{content}</View>;
+  return (
+    <KeyboardAvoidingView
+      style={styles.backdrop}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {content}
+      <NumericKeyboardAccessory nativeID={MOD_OPT_PRICE_ACCESSORY_ID} />
+    </KeyboardAvoidingView>
+  );
 }
 
 export function ModifierGroupEditorModal(props: ModifierGroupEditorModalProps) {
