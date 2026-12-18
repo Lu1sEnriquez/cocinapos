@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import type { OrderItemDraft } from '@/domain/types';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 
@@ -385,7 +386,9 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <EditOrderItemContent
           key={`${props.item.id}:${props.item.quantity}:${props.item.discountCents}:${props.item.seatNumber}`}
           item={props.item}
@@ -396,7 +399,7 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
           onRemoveDraft={props.onRemoveDraft}
           onVoidSent={props.onVoidSent}
         />
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

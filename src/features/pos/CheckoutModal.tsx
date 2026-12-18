@@ -47,6 +47,7 @@ import {
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
 import { PrintFailureSheet } from '@/features/printing/PrintFailureSheet';
 import { usePosStore } from '@/store/usePosStore';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { playPosSound } from '@/utils/posSounds';
@@ -1612,7 +1613,9 @@ export function CheckoutModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <CheckoutModalContent
           key={`${order.id}:${order.totalCents}:${order.paidCents}`}
           order={order}
@@ -1623,7 +1626,7 @@ export function CheckoutModal({
           onOpenTicketPreview={onOpenTicketPreview}
           onPay={onPay}
         />
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

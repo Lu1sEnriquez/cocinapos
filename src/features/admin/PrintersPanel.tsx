@@ -27,7 +27,7 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import type { PrinterConfig } from '@/data/device-config/schemas';
 import type {
   NativeBluetoothListResult,
@@ -105,7 +105,7 @@ function PrinterModelPickerModal({
       animationType="slide"
       presentationStyle="fullScreen"
       onRequestClose={onClose}>
-      <SafeAreaView style={[styles.modalScreen, { backgroundColor: colors.canvas }]}>
+      <ModalSafeAreaView style={[styles.modalScreen, { backgroundColor: colors.canvas }]}>
         <View style={[styles.modalHeader, { backgroundColor: colors.primary }]}>
           <Pressable onPress={onClose} style={styles.modalCloseBtn} hitSlop={8}>
             <X size={20} color="#FFFFFF" />
@@ -195,7 +195,7 @@ function PrinterModelPickerModal({
             );
           }}
         />
-      </SafeAreaView>
+      </ModalSafeAreaView>
     </Modal>
   );
 }
@@ -786,7 +786,7 @@ export function PrintersPanel({
         animationType="slide"
         presentationStyle="fullScreen"
         onRequestClose={() => setFormOpen(false)}>
-        <SafeAreaView style={[styles.modalScreen, { backgroundColor: colors.canvas }]}>
+        <ModalSafeAreaView style={[styles.modalScreen, { backgroundColor: colors.canvas }]}>
           <View style={[styles.modalHeader, { backgroundColor: colors.primary }]}>
             <Pressable
               onPress={() => setFormOpen(false)}
@@ -1412,7 +1412,7 @@ export function PrintersPanel({
               {renderTicketPaper(paperWidthMm)}
             </View>
           </ScrollView>
-        </SafeAreaView>
+        </ModalSafeAreaView>
       </Modal>
 
       {/* Quick Standalone Ticket Preview Modal */}

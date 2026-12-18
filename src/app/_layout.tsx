@@ -3,6 +3,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { Appearance, Platform } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+} from 'react-native-safe-area-context';
 import { usePosStore } from '@/store/usePosStore';
 import { AppAlertHost } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -24,10 +28,12 @@ export default function RootLayout() {
   }, [colorSchemeMode]);
 
   return (
-    <PaperProvider theme={theme.paper}>
-      <StatusBar style={theme.isDark ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false }} />
-      <AppAlertHost />
-    </PaperProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <PaperProvider theme={theme.paper}>
+        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <Stack screenOptions={{ headerShown: false }} />
+        <AppAlertHost />
+      </PaperProvider>
+    </SafeAreaProvider>
   );
 }

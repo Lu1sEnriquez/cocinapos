@@ -24,12 +24,12 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import type {
   ComboSlotDraftInput,
   SaveComboProductInput,
 } from '@/domain/combos/comboCatalog';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -333,11 +333,12 @@ export function ComboCatalogPanel({
 
       <Modal
         visible={isFormOpen}
-        animationType="slide"
-        transparent={false}
-        presentationStyle="pageSheet"
+        animationType={isFullScreen ? 'slide' : 'fade'}
+        transparent={!isFullScreen}
+        presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
         onRequestClose={() => setIsFormOpen(false)}>
-        <SafeAreaView
+        <ModalSafeAreaView
+          edges={isFullScreen ? ['top', 'bottom', 'left', 'right'] : []}
           style={[
             styles.modalRoot,
             { backgroundColor: isFullScreen ? colors.surface : 'rgba(15, 23, 42, 0.56)' },
@@ -725,7 +726,7 @@ export function ComboCatalogPanel({
           </View>
           </KeyboardAvoidingView>
           <NumericKeyboardAccessory nativeID={COMBO_PRICE_ACCESSORY_ID} />
-        </SafeAreaView>
+        </ModalSafeAreaView>
       </Modal>
 
       {/* Combo Cards List */}

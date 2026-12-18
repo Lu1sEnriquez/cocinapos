@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedCustomer, SeedDiningTable } from '@/data/seed/taqueriaSeed';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import {
@@ -501,7 +502,9 @@ export function SaveTicketModal(props: SaveTicketModalProps) {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
             styles.sheet,
@@ -526,7 +529,7 @@ export function SaveTicketModal(props: SaveTicketModalProps) {
             onConfirm={props.onConfirm}
           />
         </View>
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

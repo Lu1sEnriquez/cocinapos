@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 
@@ -70,7 +71,9 @@ export function MoveTableModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={handleClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
             styles.sheet,
@@ -244,7 +247,7 @@ export function MoveTableModal({
             })}
           </ScrollView>
         </View>
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

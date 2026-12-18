@@ -27,6 +27,7 @@ import type {
 } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import type { ModifierControlStyle } from '@/store/usePosStore';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import {
@@ -795,7 +796,9 @@ export function ComboBuilderModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <ComboBuilderContent
           key={`${comboProductId}:${defaultSeatNumber}`}
           comboProductId={comboProductId}
@@ -808,7 +811,7 @@ export function ComboBuilderModal({
           onClose={onClose}
           onConfirm={onConfirm}
         />
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

@@ -23,6 +23,7 @@ import {
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
 
@@ -193,7 +194,9 @@ export function OpenOrdersModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
             styles.sheet,
@@ -630,7 +633,7 @@ export function OpenOrdersModal({
             )}
           </ScrollView>
         </View>
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

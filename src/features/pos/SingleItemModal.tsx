@@ -17,6 +17,7 @@ import type { GroupModifierInput } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
 import type { ModifierControlStyle } from '@/store/usePosStore';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import {
@@ -481,7 +482,9 @@ export function SingleItemModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <SingleItemModalContent
           key={`${productId}:${defaultSeatNumber}`}
           productId={productId}
@@ -494,7 +497,7 @@ export function SingleItemModal({
           onClose={onClose}
           onConfirm={onConfirm}
         />
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

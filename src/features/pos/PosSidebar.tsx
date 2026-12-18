@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LanSyncConnectionState } from '@/domain/sync/lanSync';
 import { APP_BRAND_NAME, AppBrandMark } from '@/ui/AppBrandLogo';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -63,6 +64,7 @@ export function PosSidebar({
 }: PosSidebarProps) {
   const theme = useAppTheme();
   const { colors } = theme;
+  const insets = useSafeAreaInsets();
 
   const isLanConnected = lanConnectionState === 'CONNECTED';
   const syncTitleLabel = isLanConnected
@@ -147,9 +149,20 @@ export function PosSidebar({
         <View
           style={[
             styles.drawer,
-            { backgroundColor: colors.surface, borderRightColor: colors.border },
+            {
+              backgroundColor: colors.surface,
+              borderRightColor: colors.border,
+              paddingBottom: insets.bottom,
+            },
           ]}>
-          <View style={[styles.brandHeader, { backgroundColor: colors.primary }]}>
+          <View
+            style={[
+              styles.brandHeader,
+              {
+                backgroundColor: colors.primary,
+                paddingTop: Math.max(20, insets.top + 12),
+              },
+            ]}>
             <View style={styles.brandHeaderTop}>
               <View style={styles.brandIconWrap}>
                 {logoUrl ? (

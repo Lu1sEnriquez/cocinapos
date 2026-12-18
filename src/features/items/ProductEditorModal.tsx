@@ -14,7 +14,6 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type {
   ProductTileForm,
   TaqueriaCatalogSnapshot,
@@ -27,6 +26,7 @@ import {
 } from '@/domain/pricing/taxCharges';
 import type { PricingType } from '@/domain/types';
 import { TileShapeGraphic } from '@/features/pos/TileShapeGraphic';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -779,14 +779,14 @@ function ProductEditorForm({
 
   if (isFullScreen) {
     return (
-      <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
         <KeyboardAvoidingView
           style={styles.fullRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {content}
         </KeyboardAvoidingView>
         <NumericKeyboardAccessory nativeID={PRODUCT_PRICE_ACCESSORY_ID} />
-      </SafeAreaView>
+      </ModalSafeAreaView>
     );
   }
 
@@ -801,13 +801,15 @@ function ProductEditorForm({
 }
 
 export function ProductEditorModal(props: ProductEditorModalProps) {
+  const { width } = useWindowDimensions();
+  const isFullScreen = width < 780;
   if (!props.visible) return null;
   return (
     <Modal
       visible={props.visible}
-      animationType="slide"
-      transparent={false}
-      presentationStyle="pageSheet"
+      animationType={isFullScreen ? 'slide' : 'fade'}
+      transparent={!isFullScreen}
+      presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
       onRequestClose={props.onClose}>
       <ProductEditorForm
         key={props.productId ?? 'new-product'}

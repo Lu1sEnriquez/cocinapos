@@ -13,8 +13,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { SeedCategory } from '@/data/seed/taqueriaSeed';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { pickImageAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
@@ -231,13 +231,13 @@ function CategoryEditorForm({
 
   if (isFullScreen) {
     return (
-      <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
         <KeyboardAvoidingView
           style={styles.fullRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {cardBody}
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </ModalSafeAreaView>
     );
   }
 
@@ -258,13 +258,15 @@ export function CategoryEditorModal({
   onSave,
   onToast,
 }: CategoryEditorModalProps) {
+  const { width } = useWindowDimensions();
+  const isFullScreen = width < 780;
   if (!visible) return null;
   return (
     <Modal
       visible={visible}
-      animationType="slide"
-      transparent={false}
-      presentationStyle="pageSheet"
+      animationType={isFullScreen ? 'slide' : 'fade'}
+      transparent={!isFullScreen}
+      presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
       onRequestClose={onClose}>
       <CategoryEditorForm
         key={category?.id ?? 'new-category'}

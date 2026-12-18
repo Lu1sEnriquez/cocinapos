@@ -22,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import type { SeedCustomer } from '@/data/seed/taqueriaSeed';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 export interface CreateCustomerInput {
@@ -482,7 +483,9 @@ export function CustomerModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
             styles.sheet,
@@ -498,7 +501,7 @@ export function CustomerModal({
             onCreateCustomer={onCreateCustomer}
           />
         </View>
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

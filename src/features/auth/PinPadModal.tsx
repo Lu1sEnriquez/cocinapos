@@ -1,7 +1,7 @@
 import { X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import {
   authenticateByPin,
   hasDefaultDemoPins,
@@ -102,7 +102,7 @@ function PinPadModalContent({
   const showDemoHint = hasDefaultDemoPins(staffMembers);
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: colors.canvas }]}>
+    <ModalSafeAreaView style={[styles.screen, { backgroundColor: colors.canvas }]}>
       {/* Top close action */}
       <View style={styles.topRow}>
         <Pressable
@@ -231,7 +231,7 @@ function PinPadModalContent({
           ))}
         </View>
       </View>
-    </SafeAreaView>
+    </ModalSafeAreaView>
   );
 }
 

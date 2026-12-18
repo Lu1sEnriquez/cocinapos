@@ -18,7 +18,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import type {
   SeedCategory,
   SeedProductMeta,
@@ -484,11 +484,11 @@ export function StationsManagerPanel({
             </Pressable>
           </Pressable>
         ) : (
-          <SafeAreaView
+          <ModalSafeAreaView
             style={[styles.phoneContainer, { backgroundColor: colors.canvas }]}
-            edges={['top', 'bottom']}>
+            edges={['top', 'bottom', 'left', 'right']}>
             {renderModalBody()}
-          </SafeAreaView>
+          </ModalSafeAreaView>
         )}
       </Modal>
 

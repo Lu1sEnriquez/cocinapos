@@ -17,7 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import type {
   SeedCategory,
   SeedProductMeta,
@@ -145,7 +145,7 @@ function CatalogSelectionModalContent({
         : 'seleccionados';
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: colors.canvas }]}>
+    <ModalSafeAreaView style={[styles.screen, { backgroundColor: colors.canvas }]}>
       {/* Top Bar */}
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
         <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
@@ -486,7 +486,7 @@ function CatalogSelectionModalContent({
           <Text style={styles.applyBtnText}>{confirmLabel}</Text>
         </Pressable>
       </View>
-    </SafeAreaView>
+    </ModalSafeAreaView>
   );
 }
 

@@ -22,6 +22,7 @@ import {
 } from '@/domain/printing/escpos';
 import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import { usePosStore, type StoreProfile } from '@/store/usePosStore';
+import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 
@@ -390,7 +391,9 @@ export function ThermalTicketModal({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+      <ModalSafeBackdrop
+        isFullScreen={isFullScreen}
+        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <View
           style={[
             styles.sheet,
@@ -683,7 +686,7 @@ export function ThermalTicketModal({
             )}
           </View>
         </View>
-      </View>
+      </ModalSafeBackdrop>
     </Modal>
   );
 }

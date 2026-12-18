@@ -38,11 +38,11 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import { wouldCreateModifierCycle } from '@/domain/combos/builder';
 import type { Modifier, ModifierGroup } from '@/domain/types';
 import { MODIFIER_ICON_OPTIONS } from '@/features/pos/ModifierSelectorPanel';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { NumericKeyboardAccessory } from '@/ui/NumericKeyboardAccessory';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -1620,14 +1620,14 @@ function ModifierGroupEditorForm({
 
   if (isFullScreen) {
     return (
-      <SafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
+      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.surface }]}>
         <KeyboardAvoidingView
           style={styles.fullRoot}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {content}
         </KeyboardAvoidingView>
         <NumericKeyboardAccessory nativeID={MOD_OPT_PRICE_ACCESSORY_ID} />
-      </SafeAreaView>
+      </ModalSafeAreaView>
     );
   }
 
@@ -1642,13 +1642,15 @@ function ModifierGroupEditorForm({
 }
 
 export function ModifierGroupEditorModal(props: ModifierGroupEditorModalProps) {
+  const { width } = useWindowDimensions();
+  const isFullScreen = width < 780;
   if (!props.visible) return null;
   return (
     <Modal
       visible={props.visible}
-      animationType="slide"
-      transparent={false}
-      presentationStyle="pageSheet"
+      animationType={isFullScreen ? 'slide' : 'fade'}
+      transparent={!isFullScreen}
+      presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
       onRequestClose={props.onClose}>
       <ModifierGroupEditorForm
         key={props.groupId ?? 'new-mod-group'}
