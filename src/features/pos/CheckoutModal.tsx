@@ -1,4 +1,17 @@
-import { Check, CheckCircle2, Minus, Plus, Printer, Trash2, Users, X } from 'lucide-react-native';
+import {
+  Banknote,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Landmark,
+  Minus,
+  Plus,
+  Printer,
+  Trash2,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Animated,
@@ -68,6 +81,19 @@ interface CheckoutModalContentProps {
   onClose: () => void;
   onOpenTicketPreview?: CheckoutModalProps['onOpenTicketPreview'];
   onPay: CheckoutModalProps['onPay'];
+}
+
+function getPaymentMethodIcon(methodType: SeedPaymentMethod['methodType']) {
+  switch (methodType) {
+    case 'CASH':
+      return Banknote;
+    case 'CARD':
+      return CreditCard;
+    case 'TRANSFER':
+      return Landmark;
+    default:
+      return Wallet;
+  }
 }
 
 function getOrderDisplayTitle(order: PersistedOrderRecord): string {
@@ -624,6 +650,7 @@ function CheckoutModalContent({
                 <View style={styles.rowWrap}>
                   {paymentMethods.map((pm) => {
                     const active = row.methodId === pm.id;
+                    const MethodIcon = getPaymentMethodIcon(pm.methodType);
                     return (
                       <Pressable
                         key={pm.id}
@@ -649,6 +676,10 @@ function CheckoutModalContent({
                           },
                           row.paid && { opacity: 0.7 },
                         ]}>
+                        <MethodIcon
+                          size={14}
+                          color={active ? colors.primary : colors.inkSecondary}
+                        />
                         <Text
                           style={[
                             styles.splitMethodText,
@@ -722,28 +753,31 @@ function CheckoutModalContent({
           <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
             <View
               style={[
-                styles.summaryRow,
+                styles.heroBalanceCard,
                 {
                   backgroundColor: colors.surfaceSubtle,
                   borderColor: colors.border,
                 },
               ]}>
-              <View>
-                <Text style={[styles.summaryLabel, { color: colors.inkMuted }]}>
-                  Total cuenta
-                </Text>
-                <Text style={[styles.summaryValue, { color: colors.ink }]}>
-                  {formatCurrencyCents(currentOrder.totalCents)}
-                </Text>
-              </View>
-              <View style={styles.rightAlign}>
-                <Text style={[styles.summaryLabel, { color: colors.inkMuted }]}>
-                  Por cobrar
-                </Text>
-                <Text style={[styles.balanceValue, { color: colors.primary }]}>
-                  {formatCurrencyCents(balanceDueCents)}
-                </Text>
-              </View>
+              <Text style={[styles.heroBalanceLabel, { color: colors.inkSecondary }]}>
+                POR COBRAR
+              </Text>
+              <Text style={[styles.heroBalanceValue, { color: colors.primary }]}>
+                {formatCurrencyCents(balanceDueCents)}
+              </Text>
+              {currentOrder.paidCents > 0 ? (
+                <View style={styles.heroMetaRow}>
+                  <Text style={[styles.heroMetaText, { color: colors.inkMuted }]}>
+                    Total {formatCurrencyCents(currentOrder.totalCents)}
+                  </Text>
+                  <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
+                    •
+                  </Text>
+                  <Text style={[styles.heroMetaText, { color: colors.success }]}>
+                    Pagado {formatCurrencyCents(currentOrder.paidCents)}
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             {/* Seat quick-split chips (shown ONLY when 2+ seats/plates exist) */}
@@ -816,9 +850,10 @@ function CheckoutModalContent({
               <Text style={[styles.sectionLabel, { color: colors.ink }]}>
                 Método de pago
               </Text>
-              <View style={styles.rowWrap}>
+              <View style={styles.methodGrid}>
                 {paymentMethods.map((pm) => {
                   const active = pm.id === selectedMethodId;
+                  const MethodIcon = getPaymentMethodIcon(pm.methodType);
                   return (
                     <Pressable
                       key={pm.id}
@@ -829,16 +864,23 @@ function CheckoutModalContent({
                           setCustomTipInput('');
                         }
                       }}
-                      style={[
-                        styles.methodChip,
+                      style={({ pressed }) => [
+                        styles.methodCard,
                         {
+                          flexBasis: paymentMethods.length <= 3 ? '30%' : '46%',
                           borderColor: active ? colors.primary : colors.borderStrong,
                           backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                         },
+                        pressed && { opacity: 0.88 },
                       ]}>
+                      <MethodIcon
+                        size={22}
+                        color={active ? '#FFFFFF' : colors.primary}
+                      />
                       <Text
+                        numberOfLines={1}
                         style={[
-                          styles.methodText,
+                          styles.methodCardText,
                           { color: active ? '#FFFFFF' : colors.ink },
                         ]}>
                         {pm.name}
@@ -853,54 +895,83 @@ function CheckoutModalContent({
               <Text style={[styles.sectionLabel, { color: colors.ink }]}>
                 {isCash ? 'Efectivo recibido' : 'Monto a aplicar'}
               </Text>
-              <TextInput
-                value={amountInput}
-                onChangeText={(txt) => {
-                  setSelectedSeat('FULL');
-                  setAmountInput(txt);
-                }}
-                keyboardType="decimal-pad"
+              <View
                 style={[
-                  styles.amountInput,
+                  styles.amountInputWrap,
                   {
                     borderColor: colors.borderStrong,
                     backgroundColor: colors.surfaceSubtle,
-                    color: colors.ink,
                   },
-                ]}
-              />
+                ]}>
+                <Text style={[styles.amountPrefix, { color: colors.inkMuted }]}>$</Text>
+                <TextInput
+                  value={amountInput}
+                  onChangeText={(txt) => {
+                    setSelectedSeat('FULL');
+                    setAmountInput(txt);
+                  }}
+                  keyboardType="decimal-pad"
+                  style={[styles.amountInputField, { color: colors.ink }]}
+                />
+              </View>
 
               {isCash ? (
-                <View style={styles.rowWrap}>
-                  <Pressable
-                    onPress={() => setAmountInput((balanceDueCents / 100).toFixed(2))}
-                    style={[
-                      styles.quickBill,
-                      {
-                        borderColor: colors.primaryBorder,
-                        backgroundColor: colors.primarySoft,
-                      },
-                    ]}>
-                    <Text style={[styles.quickBillText, { color: colors.primary }]}>
-                      Exacto
-                    </Text>
-                  </Pressable>
-                  {smartCashBills.map((bill) => (
-                    <Pressable
-                      key={bill}
-                      onPress={() => setAmountInput((bill / 100).toFixed(2))}
-                      style={[
-                        styles.quickBill,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text style={[styles.quickBillText, { color: colors.ink }]}>
-                        {formatCurrencyCents(bill)}
-                      </Text>
-                    </Pressable>
-                  ))}
+                <View style={styles.quickBillsGrid}>
+                  {(() => {
+                    const exactActive = baseTenderedCents === balanceDueCents;
+                    return (
+                      <Pressable
+                        onPress={() =>
+                          setAmountInput((balanceDueCents / 100).toFixed(2))
+                        }
+                        style={[
+                          styles.quickBillBtn,
+                          {
+                            borderColor: exactActive
+                              ? colors.primary
+                              : colors.primaryBorder,
+                            backgroundColor: exactActive
+                              ? colors.primary
+                              : colors.primarySoft,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.quickBillText,
+                            { color: exactActive ? '#FFFFFF' : colors.primary },
+                          ]}>
+                          Exacto
+                        </Text>
+                      </Pressable>
+                    );
+                  })()}
+                  {smartCashBills.map((bill) => {
+                    const billActive = baseTenderedCents === bill;
+                    return (
+                      <Pressable
+                        key={bill}
+                        onPress={() => setAmountInput((bill / 100).toFixed(2))}
+                        style={[
+                          styles.quickBillBtn,
+                          {
+                            borderColor: billActive
+                              ? colors.primary
+                              : colors.borderStrong,
+                            backgroundColor: billActive
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.quickBillText,
+                            { color: billActive ? colors.primary : colors.ink },
+                          ]}>
+                          {formatCurrencyCents(bill)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               ) : null}
             </View>
@@ -911,7 +982,7 @@ function CheckoutModalContent({
                 <Text style={[styles.sectionLabel, { color: colors.ink }]}>
                   Propina opcional (solo {activeMethod?.name})
                 </Text>
-                <View style={styles.rowWrap}>
+                <View style={styles.tipOptionsGrid}>
                   {(
                     [
                       { id: 'NONE', label: 'Sin propina' },
@@ -926,7 +997,7 @@ function CheckoutModalContent({
                         key={opt.id}
                         onPress={() => setTipMode(opt.id)}
                         style={[
-                          styles.quickBill,
+                          styles.tipOptionBtn,
                           {
                             borderColor: active ? colors.primary : colors.borderStrong,
                             backgroundColor: active
@@ -935,6 +1006,7 @@ function CheckoutModalContent({
                           },
                         ]}>
                         <Text
+                          numberOfLines={1}
                           style={[
                             styles.quickBillText,
                             { color: active ? colors.primary : colors.ink },
@@ -977,14 +1049,45 @@ function CheckoutModalContent({
                 style={[
                   styles.changePreview,
                   {
-                    backgroundColor: colors.primarySoft,
-                    borderColor: colors.primaryBorder,
+                    backgroundColor:
+                      previewChange.changeCents > 0
+                        ? colors.successSoft
+                        : colors.primarySoft,
+                    borderColor:
+                      previewChange.changeCents > 0
+                        ? colors.successBorder
+                        : colors.primaryBorder,
                   },
                 ]}>
-                <Text style={[styles.changeLabel, { color: colors.primary }]}>
-                  Cambio al cliente
-                </Text>
-                <Text style={[styles.changeValue, { color: colors.primary }]}>
+                <View>
+                  <Text
+                    style={[
+                      styles.changeLabel,
+                      {
+                        color:
+                          previewChange.changeCents > 0
+                            ? colors.success
+                            : colors.primary,
+                      },
+                    ]}>
+                    Cambio al cliente
+                  </Text>
+                  <Text style={[styles.changeSubLabel, { color: colors.inkSecondary }]}>
+                    {previewChange.changeCents > 0
+                      ? 'Entrega este cambio al finalizar'
+                      : 'Pago exacto sin cambio'}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.changeValue,
+                    {
+                      color:
+                        previewChange.changeCents > 0
+                          ? colors.success
+                          : colors.primary,
+                    },
+                  ]}>
                   {formatCurrencyCents(previewChange.changeCents)}
                 </Text>
               </View>
@@ -1180,9 +1283,12 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   splitMethodChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: 9,
     borderWidth: 1,
   },
   splitMethodText: {
@@ -1221,26 +1327,37 @@ const styles = StyleSheet.create({
     padding: 18,
     gap: 16,
   },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    padding: 14,
-    borderRadius: 12,
+  heroBalanceCard: {
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    borderRadius: 14,
     borderWidth: 1,
+    gap: 4,
   },
-  rightAlign: {
-    alignItems: 'flex-end',
+  heroBalanceLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
   },
-  summaryLabel: {
+  heroBalanceValue: {
+    fontSize: 34,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  heroMetaText: {
     fontSize: 12,
-    fontWeight: '600',
-  },
-  summaryValue: {
-    fontSize: 18,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  balanceValue: {
-    fontSize: 22,
+  heroMetaDot: {
+    fontSize: 12,
     fontWeight: '800',
   },
   section: {
@@ -1270,33 +1387,81 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  methodChip: {
+  methodGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  methodCard: {
+    flexGrow: 1,
+    minHeight: 76,
+    borderRadius: 14,
+    borderWidth: 1.5,
     paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    borderWidth: 1,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
   },
-  methodText: {
-    fontSize: 14,
-    fontWeight: '700',
+  methodCardText: {
+    fontSize: 13,
+    fontWeight: '800',
+    textAlign: 'center',
   },
-  amountInput: {
-    borderWidth: 1,
-    borderRadius: 12,
+  amountInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    minHeight: 58,
+    gap: 6,
+  },
+  amountPrefix: {
     fontSize: 24,
     fontWeight: '800',
   },
-  quickBill: {
-    paddingVertical: 9,
-    paddingHorizontal: 13,
-    borderRadius: 9,
-    borderWidth: 1,
+  amountInputField: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 28,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  quickBillsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  quickBillBtn: {
+    flexGrow: 1,
+    flexBasis: '22%',
+    minWidth: 74,
+    minHeight: 46,
+    borderRadius: 11,
+    borderWidth: 1.25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
   },
   quickBillText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  tipOptionsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  tipOptionBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 10,
+    borderWidth: 1.25,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
   customTipInput: {
     borderWidth: 1,
@@ -1314,17 +1479,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    gap: 12,
   },
   changeLabel: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  changeSubLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 1,
   },
   changeValue: {
-    fontSize: 20,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   errorText: {
     fontSize: 13,
