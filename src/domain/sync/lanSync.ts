@@ -9,6 +9,7 @@ import type {
   SeedProductMeta,
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
+import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
 import type {
   ComboSlot,
   ComboSlotOption,
@@ -65,6 +66,7 @@ export interface SharedCatalogOverlay {
   autoPrintKitchenOnSend?: boolean;
   /** Maps KDS deviceCode (e.g. "K1") -> assigned stationIds (empty = all stations) */
   kdsStationAssignments?: Record<string, string[]>;
+  taxChargeRules?: TaxChargeRule[];
 }
 
 export interface LanSyncEnvelope {

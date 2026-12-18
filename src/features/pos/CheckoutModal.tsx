@@ -27,17 +27,19 @@ import {
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedPaymentMethod } from '@/data/seed/taqueriaSeed';
 import { calculateCashChange } from '@/domain/pricing/calculator';
-import {
-  calculatePaymentSurchargeCents,
-  formatBpsPercent,
-} from '@/domain/pricing/channelFees';
+import { formatBpsPercent } from '@/domain/pricing/channelFees';
 import {
   buildEqualSplitAmountsCents,
   buildSeatBreakdown,
   buildSmartCashBillsCents,
   computeOptionalTipCents,
 } from '@/domain/pricing/seatSplit';
+import {
+  evaluatePaymentTriggeredRules,
+  type TaxChargeRule,
+} from '@/domain/pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
+import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
 import { playPosSound } from '@/utils/posSounds';
@@ -59,6 +61,12 @@ interface CheckoutModalProps {
     tenderedCents: number;
     tipCents: number;
     surchargeCents?: number;
+    chargeLines?: readonly {
+      ruleId: string;
+      name: string;
+      rateBps: number;
+      amountCents: number;
+    }[];
   }) => Promise<{
     changeCents: number;
     closed: boolean;
@@ -125,6 +133,19 @@ function CheckoutModalContent({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
+  const taxChargeRules: readonly TaxChargeRule[] = usePosStore(
+    (s) => s.taxChargeRules
+  );
+  const catalogProducts = usePosStore((s) => s.catalog?.products);
+  const productCategoryById = useMemo(() => {
+    const map: Record<string, string | null> = {};
+    if (catalogProducts) {
+      for (const meta of catalogProducts) {
+        map[meta.product.id] = meta.product.categoryId;
+      }
+    }
+    return map;
+  }, [catalogProducts]);
 
   const [currentOrder, setCurrentOrder] = useState<PersistedOrderRecord>(order);
   const balanceDueCents = Math.max(
@@ -148,8 +169,14 @@ function CheckoutModalContent({
   );
   const [amountInput, setAmountInput] = useState<string>(() => {
     const first = visiblePaymentMethods[0];
-    const initialSurcharge = calculatePaymentSurchargeCents(balanceDueCents, first);
-    return ((balanceDueCents + initialSurcharge) / 100).toFixed(2);
+    const initialCharges = evaluatePaymentTriggeredRules({
+      items: order.items,
+      rules: taxChargeRules,
+      productCategoryById,
+      diningOptionId: order.diningOptionId,
+      paymentMethodId: first?.id,
+    });
+    return ((balanceDueCents + initialCharges.totalAddedCents) / 100).toFixed(2);
   });
   const [tipMode, setTipMode] = useState<TipSelectionMode>('NONE');
   const [customTipInput, setCustomTipInput] = useState<string>('');
@@ -192,10 +219,31 @@ function CheckoutModalContent({
     visiblePaymentMethods[0];
   const isCash = activeMethod?.methodType === 'CASH';
   const showTipControls = enableCardTips && !isCash;
-  const activeSurchargeCents = calculatePaymentSurchargeCents(
-    balanceDueCents,
-    activeMethod
+  const activePaymentCharges = useMemo(
+    () =>
+      evaluatePaymentTriggeredRules({
+        items: currentOrder.items,
+        rules: taxChargeRules,
+        productCategoryById,
+        diningOptionId: currentOrder.diningOptionId,
+        paymentMethodId: activeMethod?.id,
+      }),
+    [
+      currentOrder.items,
+      currentOrder.diningOptionId,
+      taxChargeRules,
+      productCategoryById,
+      activeMethod?.id,
+    ]
   );
+  const activeAddedChargeLines = useMemo(
+    () =>
+      activePaymentCharges.lines.filter(
+        (l) => l.taxType === 'ADDED' && l.amountCents > 0
+      ),
+    [activePaymentCharges.lines]
+  );
+  const activeSurchargeCents = activePaymentCharges.totalAddedCents;
   const payableBalanceCents = balanceDueCents + activeSurchargeCents;
   const smartCashBills = useMemo(
     () => buildSmartCashBillsCents(payableBalanceCents),
@@ -273,14 +321,31 @@ function CheckoutModalContent({
     setErrorMsg(null);
     setChargingRowId(row.id);
     try {
-      const rowMethod = visiblePaymentMethods.find((m) => m.id === row.methodId);
-      const rowSurchargeCents = calculatePaymentSurchargeCents(cents, rowMethod);
+      const fullRowCharges = evaluatePaymentTriggeredRules({
+        items: currentOrder.items,
+        rules: taxChargeRules,
+        productCategoryById,
+        diningOptionId: currentOrder.diningOptionId,
+        paymentMethodId: row.methodId,
+      });
+      const ratio =
+        balanceDueCents > 0 ? Math.min(1, cents / balanceDueCents) : 0;
+      const rowChargeLines = fullRowCharges.lines
+        .filter((l) => l.taxType === 'ADDED')
+        .map((l) => ({
+          ruleId: l.ruleId,
+          name: l.name,
+          rateBps: l.rateBps,
+          amountCents: Math.round(l.amountCents * ratio),
+        }))
+        .filter((l) => l.amountCents > 0);
+      const rowAddedCents = rowChargeLines.reduce((sum, l) => sum + l.amountCents, 0);
       const result = await onPay({
         orderId: currentOrder.id,
         paymentMethodId: row.methodId,
-        tenderedCents: cents + rowSurchargeCents,
+        tenderedCents: cents + rowAddedCents,
         tipCents: 0,
-        surchargeCents: rowSurchargeCents,
+        chargeLines: rowChargeLines,
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
 
@@ -363,11 +428,20 @@ function CheckoutModalContent({
 
   const handleSelectSeat = (seat: 'FULL' | number, cents: number) => {
     setSelectedSeat(seat);
-    const seatSurcharge =
+    const targetItems =
       seat === 'FULL'
-        ? activeSurchargeCents
-        : calculatePaymentSurchargeCents(Math.max(0, cents), activeMethod);
-    setAmountInput(((Math.max(0, cents) + seatSurcharge) / 100).toFixed(2));
+        ? currentOrder.items
+        : currentOrder.items.filter((i) => i.seatNumber === seat);
+    const seatCharges = evaluatePaymentTriggeredRules({
+      items: targetItems,
+      rules: taxChargeRules,
+      productCategoryById,
+      diningOptionId: currentOrder.diningOptionId,
+      paymentMethodId: activeMethod?.id,
+    });
+    setAmountInput(
+      ((Math.max(0, cents) + seatCharges.totalAddedCents) / 100).toFixed(2)
+    );
   };
 
   const handleConfirmPayment = async () => {
@@ -379,19 +453,31 @@ function CheckoutModalContent({
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const effectiveSurchargeCents =
+      const targetItems =
         selectedSeat === 'FULL'
-          ? activeSurchargeCents
-          : calculatePaymentSurchargeCents(
-              Math.min(balanceDueCents, baseTenderedCents),
-              activeMethod
-            );
+          ? currentOrder.items
+          : currentOrder.items.filter((i) => i.seatNumber === selectedSeat);
+      const evaluatedCharges = evaluatePaymentTriggeredRules({
+        items: targetItems,
+        rules: taxChargeRules,
+        productCategoryById,
+        diningOptionId: currentOrder.diningOptionId,
+        paymentMethodId: activeMethod.id,
+      });
+      const chargeLines = evaluatedCharges.lines
+        .filter((l) => l.taxType === 'ADDED' && l.amountCents > 0)
+        .map((l) => ({
+          ruleId: l.ruleId,
+          name: l.name,
+          rateBps: l.rateBps,
+          amountCents: l.amountCents,
+        }));
       const result = await onPay({
         orderId: currentOrder.id,
         paymentMethodId: activeMethod.id,
         tenderedCents: effectiveTenderedCents,
         tipCents: effectiveTipCents,
-        surchargeCents: effectiveSurchargeCents,
+        chargeLines,
       });
       playPosSound('PAYMENT_SUCCESS', enableSounds);
       setReceiptFeedback(result);
@@ -798,32 +884,23 @@ function CheckoutModalContent({
               <Text style={[styles.heroBalanceValue, { color: colors.primary }]}>
                 {formatCurrencyCents(payableBalanceCents)}
               </Text>
-              {currentOrder.paidCents > 0 || activeSurchargeCents > 0 ? (
+              {currentOrder.paidCents > 0 || activeAddedChargeLines.length > 0 ? (
                 <View style={styles.heroMetaRow}>
                   <Text style={[styles.heroMetaText, { color: colors.inkMuted }]}>
                     Cuenta {formatCurrencyCents(balanceDueCents)}
                   </Text>
-                  {activeSurchargeCents > 0 ? (
-                    <>
-                      <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
-                        •
-                      </Text>
-                      <Text style={[styles.heroMetaText, { color: colors.warning }]}>
-                        Cargo {activeMethod?.name} (+
-                        {formatBpsPercent(activeMethod?.surchargeBps)}): +
-                        {formatCurrencyCents(activeSurchargeCents)}
-                      </Text>
-                    </>
-                  ) : null}
+                  {activeAddedChargeLines.map((line) => (
+                    <Text
+                      key={line.ruleId}
+                      style={[styles.heroMetaText, { color: colors.warning }]}>
+                      • {line.name} ({formatBpsPercent(line.rateBps)}): +
+                      {formatCurrencyCents(line.amountCents)}
+                    </Text>
+                  ))}
                   {currentOrder.paidCents > 0 ? (
-                    <>
-                      <Text style={[styles.heroMetaDot, { color: colors.borderStrong }]}>
-                        •
-                      </Text>
-                      <Text style={[styles.heroMetaText, { color: colors.success }]}>
-                        Pagado {formatCurrencyCents(currentOrder.paidCents)}
-                      </Text>
-                    </>
+                    <Text style={[styles.heroMetaText, { color: colors.success }]}>
+                      • Pagado {formatCurrencyCents(currentOrder.paidCents)}
+                    </Text>
                   ) : null}
                 </View>
               ) : null}
@@ -903,19 +980,28 @@ function CheckoutModalContent({
                 {visiblePaymentMethods.map((pm) => {
                   const active = pm.id === selectedMethodId;
                   const MethodIcon = getPaymentMethodIcon(pm.methodType);
-                  const hasCustomerFee =
-                    Boolean(pm.passFeeToCustomer) && (pm.surchargeBps ?? 0) > 0;
+                  const methodCharges = evaluatePaymentTriggeredRules({
+                    items: currentOrder.items,
+                    rules: taxChargeRules,
+                    productCategoryById,
+                    diningOptionId: currentOrder.diningOptionId,
+                    paymentMethodId: pm.id,
+                  });
+                  const methodRateBpsSum = methodCharges.lines
+                    .filter((l) => l.taxType === 'ADDED')
+                    .reduce((sum, l) => sum + l.rateBps, 0);
                   return (
                     <Pressable
                       key={pm.id}
                       onPress={() => {
                         setSelectedMethodId(pm.id);
                         if (selectedSeat === 'FULL') {
-                          const nextFee = calculatePaymentSurchargeCents(
-                            balanceDueCents,
-                            pm
+                          setAmountInput(
+                            (
+                              (balanceDueCents + methodCharges.totalAddedCents) /
+                              100
+                            ).toFixed(2)
                           );
-                          setAmountInput(((balanceDueCents + nextFee) / 100).toFixed(2));
                         }
                         if (pm.methodType === 'CASH') {
                           setTipMode('NONE');
@@ -943,7 +1029,7 @@ function CheckoutModalContent({
                         ]}>
                         {pm.name}
                       </Text>
-                      {hasCustomerFee ? (
+                      {methodCharges.totalAddedCents > 0 ? (
                         <Text
                           style={[
                             styles.methodFeeTag,
@@ -953,7 +1039,7 @@ function CheckoutModalContent({
                                 : colors.warning,
                             },
                           ]}>
-                          +{formatBpsPercent(pm.surchargeBps)}
+                          +{formatBpsPercent(methodRateBpsSum)}
                         </Text>
                       ) : null}
                     </Pressable>
@@ -1418,8 +1504,10 @@ const styles = StyleSheet.create({
   },
   heroMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 6,
     marginTop: 2,
   },
   heroMetaText: {

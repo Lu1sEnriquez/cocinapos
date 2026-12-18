@@ -1,10 +1,8 @@
 import type { PersistedOrderRecord } from '../../data/repository';
 import type { TaqueriaCatalogSnapshot } from '../../data/seed/taqueriaSeed';
 import type { RefundRecord } from '../../store/usePosStore';
-import {
-  calculateCommissionCents,
-  SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
-} from '../pricing/channelFees';
+import { calculateCommissionCents } from '../pricing/channelFees';
+import { isSystemChargeItem } from '../pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '../printing/escpos';
 import type { ShiftRecord } from '../shifts/shift';
 
@@ -562,7 +560,7 @@ export function buildSalesReport(input: BuildSalesReportInput): SalesReportSumma
     }
 
     for (const root of rootItems) {
-      if (root.productId === SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID) {
+      if (isSystemChargeItem(root.productId)) {
         continue;
       }
       const children = childrenByParentId.get(root.id) ?? [];

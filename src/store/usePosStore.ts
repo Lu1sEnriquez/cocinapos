@@ -90,6 +90,11 @@ import {
   SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
 } from '@/domain/pricing/channelFees';
 import {
+  buildOrderItemTaxesMap,
+  SYSTEM_CHARGE_RULE_PRODUCT_PREFIX,
+  type TaxChargeRule,
+} from '@/domain/pricing/taxCharges';
+import {
   buildEscPosPayload,
   buildThermalTicketLines,
   encodeEscPosPayloadBase64,
@@ -217,12 +222,20 @@ interface AddComboItemParams {
   courseNumber?: number;
 }
 
+interface PayOrderChargeLineInput {
+  ruleId: string;
+  name: string;
+  rateBps: number;
+  amountCents: number;
+}
+
 interface PayOrderParams {
   orderId: string;
   paymentMethodId: string;
   tenderedCents: number;
   tipCents?: number;
   surchargeCents?: number;
+  chargeLines?: readonly PayOrderChargeLineInput[];
 }
 
 interface PosStoreState {
@@ -253,6 +266,7 @@ interface PosStoreState {
   nativeHostError: string | null;
   connectedDevices: ConnectedLanDevice[];
   kdsStationAssignments: Record<string, string[]>;
+  taxChargeRules: TaxChargeRule[];
   customers: SeedCustomer[];
   staffMembers: StaffMember[];
   activeStaffId: string | null;
@@ -543,6 +557,12 @@ interface PosStoreState {
     >
   ) => void;
   deletePaymentMethod: (paymentMethodId: string) => void;
+  addTaxChargeRule: (rule: Omit<TaxChargeRule, 'id'>) => TaxChargeRule;
+  updateTaxChargeRule: (
+    ruleId: string,
+    patch: Partial<Omit<TaxChargeRule, 'id'>>
+  ) => void;
+  deleteTaxChargeRule: (ruleId: string) => void;
   sendActiveOrderToKitchen: () => Promise<void>;
   sendWaiterRoundToKitchen: (orderId: string) => Promise<{
     batchNumber: number;
@@ -607,6 +627,7 @@ interface StoredUiPrefs {
   printers?: PrinterConfig[];
   autoPrintKitchenOnSend?: boolean;
   kdsStationAssignments?: Record<string, string[]>;
+  taxChargeRules?: TaxChargeRule[];
   shifts?: ShiftRecord[];
   refunds?: RefundRecord[];
   paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
@@ -648,31 +669,49 @@ function saveStoredUiPrefs(prefs: StoredUiPrefs): void {
   }
 }
 
-function recomputeOrderRecord(
-  order: PersistedOrderRecord,
-  items: OrderItemDraft[],
-  tipCents: number = order.tipCents,
-  paidCents: number = order.paidCents
-): PersistedOrderRecord {
-  const totals = calculateOrderTotals({
-    items,
-    tipCents,
-    paidCents,
-  });
-  return {
-    ...order,
-    items,
-    subtotalCents: totals.subtotalCents,
-    discountCents: totals.discountCents,
-    taxCents: totals.taxCents,
-    tipCents: totals.tipCents,
-    totalCents: totals.totalCents,
-    paidCents,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
 export const usePosStore = create<PosStoreState>((set, get) => {
+  function buildProductCategoryMap(
+    catalog: TaqueriaCatalogSnapshot | null
+  ): Record<string, string | null> {
+    if (!catalog) return {};
+    const map: Record<string, string | null> = {};
+    for (const meta of catalog.products) {
+      map[meta.product.id] = meta.product.categoryId;
+    }
+    return map;
+  }
+
+  function recomputeOrderRecord(
+    order: PersistedOrderRecord,
+    items: OrderItemDraft[],
+    tipCents: number = order.tipCents,
+    paidCents: number = order.paidCents
+  ): PersistedOrderRecord {
+    const state = get();
+    const itemTaxesByItemId = buildOrderItemTaxesMap({
+      items,
+      rules: state.taxChargeRules,
+      productCategoryById: buildProductCategoryMap(state.catalog),
+      diningOptionId: order.diningOptionId,
+    });
+    const totals = calculateOrderTotals({
+      items,
+      itemTaxesByItemId,
+      tipCents,
+      paidCents,
+    });
+    return {
+      ...order,
+      items,
+      subtotalCents: totals.subtotalCents,
+      discountCents: totals.discountCents,
+      taxCents: totals.taxCents,
+      tipCents: totals.tipCents,
+      totalCents: totals.totalCents,
+      paidCents,
+      updatedAt: new Date().toISOString(),
+    };
+  }
   async function ensureActiveOrder(): Promise<PersistedOrderRecord> {
     const state = get();
     const catalog = state.catalog;
@@ -784,6 +823,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       printers: state.printers,
       autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
       kdsStationAssignments: state.kdsStationAssignments,
+      taxChargeRules: state.taxChargeRules,
     };
   }
 
@@ -880,6 +920,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             overlay.autoPrintKitchenOnSend ?? get().autoPrintKitchenOnSend,
           kdsStationAssignments:
             overlay.kdsStationAssignments ?? get().kdsStationAssignments,
+          taxChargeRules: overlay.taxChargeRules ?? get().taxChargeRules,
           catalogUpdatedAt: overlay.updatedAt,
           lastSyncedAt: new Date().toISOString(),
         });
@@ -957,6 +998,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       printers,
       autoPrintKitchenOnSend,
       kdsStationAssignments,
+      taxChargeRules,
       catalogUpdatedAt,
       shifts,
       refunds,
@@ -979,6 +1021,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       printers,
       autoPrintKitchenOnSend,
       kdsStationAssignments,
+      taxChargeRules,
       shifts,
       refunds,
       paymentInfoByOrderId,
@@ -1038,6 +1081,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     nativeHostError: null,
     connectedDevices: [],
     kdsStationAssignments: {},
+    taxChargeRules: [],
     customers: [],
     staffMembers: buildDefaultStaffMembers(),
     activeStaffId: null,
@@ -1327,6 +1371,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           lastSyncedAt: new Date().toISOString(),
           catalogUpdatedAt: prefs.catalogUpdatedAt ?? null,
           kdsStationAssignments: prefs.kdsStationAssignments ?? {},
+          taxChargeRules: prefs.taxChargeRules ?? [],
           lanConfig,
           nativeHostSupported: isNativeLanModuleAvailable(),
           isReady: true,
@@ -3206,6 +3251,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       tenderedCents,
       tipCents = 0,
       surchargeCents = 0,
+      chargeLines = [],
     }) => {
       const { catalog, kdsMode, orders } = get();
       if (!catalog) throw new Error('Catálogo no disponible.');
@@ -3284,11 +3330,69 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
+      // Payment-triggered tax/charge rule lines (non-kitchen, shown on receipt with user-defined name)
+      const validChargeLines = chargeLines.filter(
+        (l) => Math.round(l.amountCents) > 0
+      );
+      if (validChargeLines.length > 0) {
+        const addedRuleItems: OrderItemDraft[] = validChargeLines.map((line) => {
+          const amt = Math.round(line.amountCents);
+          const label =
+            line.rateBps > 0
+              ? `${line.name} (${formatBpsPercent(line.rateBps)})`
+              : line.name;
+          return {
+            id: createUuid(),
+            orderId,
+            kitchenBatchId: null,
+            parentItemId: null,
+            comboSlotId: null,
+            productId: `${SYSTEM_CHARGE_RULE_PRODUCT_PREFIX}${line.ruleId}`,
+            variantId: `${SYSTEM_CHARGE_RULE_PRODUCT_PREFIX}${line.ruleId}`,
+            stationId: null,
+            productNameSnapshot: label,
+            variantNameSnapshot: null,
+            seatNumber: 0,
+            courseNumber: 1,
+            quantity: 1,
+            unitPriceCents: amt,
+            allocatedPriceCents: amt,
+            unitCostCents: 0,
+            discountCents: 0,
+            taxCents: 0,
+            totalCents: amt,
+            prepMinutes: 0,
+            prepStatus: 'SERVED',
+            fireAt: nowIso,
+            startedAt: null,
+            readyAt: nowIso,
+            servedAt: nowIso,
+            notes: null,
+            hasAllergy: false,
+            voidReason: null,
+            voidedBy: null,
+            voidedAt: null,
+            modifiers: [],
+          };
+        });
+        order = {
+          ...order,
+          items: [...order.items, ...addedRuleItems],
+        };
+      }
+
       const additionalTipCents = Math.max(0, Math.round(tipCents));
       const cumulativeTipCents = order.tipCents + additionalTipCents;
+      const itemTaxesByItemId = buildOrderItemTaxesMap({
+        items: order.items,
+        rules: get().taxChargeRules,
+        productCategoryById: buildProductCategoryMap(catalog),
+        diningOptionId: order.diningOptionId,
+      });
 
       const totalsBeforePay = calculateOrderTotals({
         items: order.items,
+        itemTaxesByItemId,
         tipCents: cumulativeTipCents,
         paidCents: order.paidCents,
       });
@@ -4371,6 +4475,93 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set({
         catalog: { ...catalog, paymentMethods: remaining },
       });
+      broadcastSharedCatalogUpdate();
+    },
+
+    addTaxChargeRule: (input) => {
+      const created: TaxChargeRule = {
+        ...input,
+        id: createUuid(),
+        name: input.name.trim() || 'Cargo',
+        rateBps: Math.max(0, Math.min(10_000, Math.round(input.rateBps))),
+        categoryIds: [...new Set(input.categoryIds)],
+        productIds: [...new Set(input.productIds)],
+        excludedProductIds: [...new Set(input.excludedProductIds)],
+        paymentMethodIds: [...new Set(input.paymentMethodIds)],
+        diningOptionIds: [...new Set(input.diningOptionIds)],
+      };
+      set((prev) => ({
+        taxChargeRules: [...prev.taxChargeRules, created],
+      }));
+      const openOrders = get().orders.filter((o) => o.status === 'OPEN');
+      if (openOrders.length > 0) {
+        const updatedMap = new Map(
+          openOrders.map((o) => [o.id, recomputeOrderRecord(o, o.items)])
+        );
+        set((prev) => ({
+          orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+      }
+      broadcastSharedCatalogUpdate();
+      return created;
+    },
+
+    updateTaxChargeRule: (ruleId, patch) => {
+      set((prev) => ({
+        taxChargeRules: prev.taxChargeRules.map((rule) => {
+          if (rule.id !== ruleId) return rule;
+          return {
+            ...rule,
+            ...patch,
+            name:
+              patch.name !== undefined ? patch.name.trim() || rule.name : rule.name,
+            rateBps:
+              patch.rateBps !== undefined
+                ? Math.max(0, Math.min(10_000, Math.round(patch.rateBps)))
+                : rule.rateBps,
+            categoryIds: patch.categoryIds
+              ? [...new Set(patch.categoryIds)]
+              : rule.categoryIds,
+            productIds: patch.productIds
+              ? [...new Set(patch.productIds)]
+              : rule.productIds,
+            excludedProductIds: patch.excludedProductIds
+              ? [...new Set(patch.excludedProductIds)]
+              : rule.excludedProductIds,
+            paymentMethodIds: patch.paymentMethodIds
+              ? [...new Set(patch.paymentMethodIds)]
+              : rule.paymentMethodIds,
+            diningOptionIds: patch.diningOptionIds
+              ? [...new Set(patch.diningOptionIds)]
+              : rule.diningOptionIds,
+          };
+        }),
+      }));
+      const openOrders = get().orders.filter((o) => o.status === 'OPEN');
+      if (openOrders.length > 0) {
+        const updatedMap = new Map(
+          openOrders.map((o) => [o.id, recomputeOrderRecord(o, o.items)])
+        );
+        set((prev) => ({
+          orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+      }
+      broadcastSharedCatalogUpdate();
+    },
+
+    deleteTaxChargeRule: (ruleId) => {
+      set((prev) => ({
+        taxChargeRules: prev.taxChargeRules.filter((r) => r.id !== ruleId),
+      }));
+      const openOrders = get().orders.filter((o) => o.status === 'OPEN');
+      if (openOrders.length > 0) {
+        const updatedMap = new Map(
+          openOrders.map((o) => [o.id, recomputeOrderRecord(o, o.items)])
+        );
+        set((prev) => ({
+          orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
+        }));
+      }
       broadcastSharedCatalogUpdate();
     },
   };

@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronUp,
   CreditCard,
-  Info,
   Landmark,
   Percent,
   Plus,
@@ -87,16 +86,6 @@ const CHANNEL_TEMPLATES: {
   { name: 'En línea', code: 'TAKEOUT', priceMarkupBps: 0, commissionBps: 0 },
 ];
 
-const PAYMENT_TEMPLATES: {
-  name: string;
-  methodType: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
-  commissionBps: number;
-}[] = [
-  { name: 'Clip', methodType: 'CARD', commissionBps: 360 },
-  { name: 'MercadoPago', methodType: 'CARD', commissionBps: 350 },
-  { name: 'Vales', methodType: 'OTHER', commissionBps: 400 },
-];
-
 const CHANNEL_CODE_LABELS: Record<'DINE_IN' | 'TAKEOUT' | 'DELIVERY', string> = {
   DINE_IN: 'En local',
   TAKEOUT: 'Para llevar',
@@ -178,8 +167,6 @@ export function OrderAndPaymentConfigPanel({
     'CASH' | 'CARD' | 'TRANSFER' | 'OTHER'
   >('CARD');
   const [editPaymentCommission, setEditPaymentCommission] = useState('0');
-  const [editPaymentPassFee, setEditPaymentPassFee] = useState(false);
-  const [editPaymentSurcharge, setEditPaymentSurcharge] = useState('0');
 
   const openChannelEditor = (opt: SeedDiningOption) => {
     if (editingChannelId === opt.id) {
@@ -202,8 +189,6 @@ export function OrderAndPaymentConfigPanel({
     setEditPaymentName(pm.name);
     setEditPaymentType(pm.methodType);
     setEditPaymentCommission(bpsToInput(pm.commissionBps));
-    setEditPaymentPassFee(Boolean(pm.passFeeToCustomer));
-    setEditPaymentSurcharge(bpsToInput(pm.surchargeBps));
   };
 
   const handleSafeUpdateChannel = (
@@ -710,11 +695,11 @@ export function OrderAndPaymentConfigPanel({
         <View style={styles.cardHeaderRow}>
           <View style={styles.cardTitleCol}>
             <Text style={[styles.cardTitle, { color: colors.ink }]}>
-              Métodos de pago y comisiones
+              Métodos de pago
             </Text>
             <Text style={[styles.cardSub, { color: colors.inkSecondary }]}>
-              Configura qué formas de pago aparecen al cobrar, el % de comisión de tu
-              terminal para reportes y si deseas aplicar un % extra opcional.
+              Activa o agrega las formas de pago disponibles al cobrar. Para impuestos o
+              cargos por método de pago, configúralos en Impuestos y cargos.
             </Text>
           </View>
           <Pressable
@@ -723,48 +708,6 @@ export function OrderAndPaymentConfigPanel({
             <Plus size={15} color="#FFFFFF" />
             <Text style={styles.addBtnText}>Agregar</Text>
           </Pressable>
-        </View>
-
-        <View style={styles.quickTemplatesRow}>
-          {PAYMENT_TEMPLATES.map((tpl) => {
-            const exists = paymentMethods.some(
-              (m) => m.name.trim().toLowerCase() === tpl.name.toLowerCase()
-            );
-            return (
-              <Pressable
-                key={tpl.name}
-                disabled={exists}
-                onPress={() => {
-                  onAddPaymentMethod({
-                    name: tpl.name,
-                    methodType: tpl.methodType,
-                    commissionBps: tpl.commissionBps,
-                    surchargeBps: 0,
-                    passFeeToCustomer: false,
-                  });
-                  onToast(`${tpl.name} agregado`);
-                }}
-                style={[
-                  styles.templateChip,
-                  {
-                    borderColor: exists ? colors.border : colors.primaryBorder,
-                    backgroundColor: exists
-                      ? colors.surfaceMuted
-                      : colors.primarySoft,
-                    opacity: exists ? 0.55 : 1,
-                  },
-                ]}>
-                <Plus size={12} color={exists ? colors.inkMuted : colors.primary} />
-                <Text
-                  style={[
-                    styles.templateChipText,
-                    { color: exists ? colors.inkMuted : colors.primary },
-                  ]}>
-                  {tpl.name} ({formatBpsPercent(tpl.commissionBps)})
-                </Text>
-              </Pressable>
-            );
-          })}
         </View>
 
         {showNewPayment ? (
@@ -779,7 +722,7 @@ export function OrderAndPaymentConfigPanel({
             <TextInput
               value={newPaymentName}
               onChangeText={setNewPaymentName}
-              placeholder="Ej. Clip, Terminal BBVA, Vales"
+              placeholder="Ej. Tarjeta débito, Cheque, Otros"
               placeholderTextColor={colors.inkMuted}
               style={[
                 styles.input,
@@ -1023,77 +966,6 @@ export function OrderAndPaymentConfigPanel({
                       </View>
                     </View>
 
-                    <View
-                      style={[
-                        styles.passFeeBox,
-                        {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.border,
-                        },
-                      ]}>
-                      <View style={styles.passFeeHeader}>
-                        <View style={styles.passFeeTitleCol}>
-                          <Text style={[styles.passFeeTitle, { color: colors.ink }]}>
-                            Cobrar % extra al cliente al elegir este método
-                          </Text>
-                          <Text style={[styles.passFeeHint, { color: colors.inkMuted }]}>
-                            Apagado por defecto. Se suma al total en el modal de cobro.
-                          </Text>
-                        </View>
-                        <Switch
-                          value={editPaymentPassFee}
-                          onValueChange={(v) => {
-                            setEditPaymentPassFee(v);
-                            if (v && parsePercentToBps(editPaymentSurcharge) === 0) {
-                              setEditPaymentSurcharge(editPaymentCommission || '3.6');
-                            }
-                          }}
-                          color={colors.primary}
-                        />
-                      </View>
-
-                      {editPaymentPassFee ? (
-                        <View style={styles.passFeeExtra}>
-                          <View style={styles.fieldCol}>
-                            <Text
-                              style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
-                              % extra a sumar al ticket
-                            </Text>
-                            <View
-                              style={[
-                                styles.percentInputWrap,
-                                {
-                                  borderColor: colors.borderStrong,
-                                  backgroundColor: colors.surfaceSubtle,
-                                },
-                              ]}>
-                              <TextInput
-                                value={editPaymentSurcharge}
-                                onChangeText={setEditPaymentSurcharge}
-                                keyboardType="decimal-pad"
-                                style={[styles.percentInput, { color: colors.ink }]}
-                              />
-                              <Percent size={14} color={colors.inkMuted} />
-                            </View>
-                          </View>
-                          <View
-                            style={[
-                              styles.legalNotice,
-                              {
-                                backgroundColor: colors.warningSoft,
-                                borderColor: colors.warningBorder,
-                              },
-                            ]}>
-                            <Info size={14} color={colors.warning} />
-                            <Text style={[styles.legalNoticeText, { color: colors.warning }]}>
-                              En México, cobrar recargo adicional por pago con tarjeta está
-                              prohibido por la LFPC (PROFECO). Úsalo bajo tu criterio.
-                            </Text>
-                          </View>
-                        </View>
-                      ) : null}
-                    </View>
-
                     <View style={styles.editorFooter}>
                       <View style={styles.editorFooterLeft}>
                         {paymentMethods.length > 1 ? (
@@ -1115,10 +987,6 @@ export function OrderAndPaymentConfigPanel({
                               name: editPaymentName,
                               methodType: editPaymentType,
                               commissionBps: parsePercentToBps(editPaymentCommission),
-                              passFeeToCustomer: editPaymentPassFee,
-                              surchargeBps: editPaymentPassFee
-                                ? parsePercentToBps(editPaymentSurcharge)
-                                : 0,
                             },
                             'Método actualizado'
                           );

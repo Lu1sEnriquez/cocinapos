@@ -2141,6 +2141,16 @@ export default function PosScreen() {
           styles.ticketFooter,
           { borderTopColor: colors.border, backgroundColor: colors.surface },
         ]}>
+        {(activeOrder?.taxCents ?? 0) > 0 ? (
+          <View style={styles.totalRow}>
+            <Text style={[styles.taxBreakdownLabel, { color: colors.inkSecondary }]}>
+              Impuestos y cargos
+            </Text>
+            <Text style={[styles.taxBreakdownValue, { color: colors.inkSecondary }]}>
+              {formatCurrencyCents(activeOrder?.taxCents ?? 0)}
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.totalRow}>
           <Text style={[styles.totalLabel, { color: colors.inkSecondary }]}>Total</Text>
           <Text style={[styles.totalAmount, { color: colors.ink }]}>
@@ -3600,6 +3610,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  taxBreakdownLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  taxBreakdownValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   totalLabel: {
     fontSize: 15,

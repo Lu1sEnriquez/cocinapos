@@ -16,6 +16,7 @@ import {
   Moon,
   Package,
   Palette,
+  Percent,
   Plus,
   Printer,
   RotateCcw,
@@ -50,6 +51,7 @@ import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
+import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
 import {
   DEFAULT_POS_LAYOUT_PREFS,
@@ -82,6 +84,7 @@ const TABLE_COLORS = [
 type StoreConfigTab =
   | 'STORE'
   | 'CHANNELS'
+  | 'TAX_CHARGES'
   | 'TABLES'
   | 'PRINTERS'
   | 'KDS_SCREENS'
@@ -93,6 +96,7 @@ type StoreConfigTab =
 const VALID_TABS: readonly StoreConfigTab[] = [
   'STORE',
   'CHANNELS',
+  'TAX_CHARGES',
   'TABLES',
   'PRINTERS',
   'KDS_SCREENS',
@@ -146,6 +150,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     nativeHostError,
     connectedDevices,
     kdsStationAssignments,
+    taxChargeRules,
     printers,
     autoPrintKitchenOnSend,
     setBrandTheme,
@@ -180,6 +185,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     addPaymentMethod,
     updatePaymentMethod,
     deletePaymentMethod,
+    addTaxChargeRule,
+    updateTaxChargeRule,
+    deleteTaxChargeRule,
   } = usePosStore();
 
   const [selectedSection, setSelectedSection] = useState<StoreConfigTab | null>(
@@ -484,10 +492,21 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {
           id: 'CHANNELS',
           title: 'Tipos de pedido y pagos',
-          subtitle: 'Canales (DiDi, Uber, En línea), % extra y comisiones',
+          subtitle: 'Canales (DiDi, Uber, En línea) y formas de pago',
           icon: CreditCard,
           badge: `${catalog.diningOptions.filter((d) => d.isActive !== false).length} canales`,
           badgeTone: 'neutral',
+        },
+        {
+          id: 'TAX_CHARGES',
+          title: 'Impuestos y cargos',
+          subtitle: 'IVA, servicio o comisiones por categoría, artículo o pago',
+          icon: Percent,
+          badge:
+            taxChargeRules.filter((r) => r.isActive).length > 0
+              ? `${taxChargeRules.filter((r) => r.isActive).length} act.`
+              : undefined,
+          badgeTone: 'success',
         },
         {
           id: 'TABLES',
@@ -2128,6 +2147,20 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             onAddPaymentMethod={addPaymentMethod}
             onUpdatePaymentMethod={updatePaymentMethod}
             onDeletePaymentMethod={deletePaymentMethod}
+            onToast={setToast}
+          />
+        ) : null}
+
+        {activeTab === 'TAX_CHARGES' ? (
+          <TaxChargesPanel
+            rules={taxChargeRules}
+            categories={catalog.categories}
+            products={catalog.products}
+            paymentMethods={catalog.paymentMethods}
+            diningOptions={catalog.diningOptions}
+            onAddRule={addTaxChargeRule}
+            onUpdateRule={updateTaxChargeRule}
+            onDeleteRule={deleteTaxChargeRule}
             onToast={setToast}
           />
         ) : null}
