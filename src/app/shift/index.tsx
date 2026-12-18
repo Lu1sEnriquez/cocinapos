@@ -10,8 +10,9 @@ import {
   Clock,
   CreditCard,
   History,
-  Lock,
   Landmark,
+  Lock,
+  Plus,
   Wallet,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
@@ -21,7 +22,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -29,20 +29,12 @@ import {
   computeShiftSummary,
   type CashMovementType,
 } from '@/domain/shifts/shift';
+import { CashMovementModal } from '@/features/shift/CashMovementModal';
+import { CloseShiftModal } from '@/features/shift/CloseShiftModal';
+import { OpenShiftModal } from '@/features/shift/OpenShiftModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
-
-const QUICK_OPENING_AMOUNTS = [50000, 100000, 150000, 200000];
-const QUICK_PAY_OUT_REASONS = [
-  'Pago a proveedor',
-  'Compra de hielo / insumos',
-  'Retiro parcial de caja',
-];
-const QUICK_PAY_IN_REASONS = [
-  'Cambio / Morralla',
-  'Aporte a fondo de caja',
-];
 
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
@@ -66,13 +58,9 @@ export default function ShiftCashCutScreen() {
     closeShift,
   } = usePosStore();
 
-  const [openingInput, setOpeningInput] = useState('1000.00');
-  const [movementType, setMovementType] = useState<CashMovementType>('PAY_OUT');
-  const [movementAmount, setMovementAmount] = useState('');
-  const [movementReason, setMovementReason] = useState('');
-  const [showCloseSection, setShowCloseSection] = useState(false);
-  const [countedInput, setCountedInput] = useState('');
-  const [closingNotes, setClosingNotes] = useState('');
+  const [openModalVisible, setOpenModalVisible] = useState(false);
+  const [movementModalType, setMovementModalType] = useState<CashMovementType | null>(null);
+  const [closeModalVisible, setCloseModalVisible] = useState(false);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -82,8 +70,8 @@ export default function ShiftCashCutScreen() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2400);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setToast(null), 2400);
+    return () => clearTimeout(timer);
   }, [toast]);
 
   const activeShift = useMemo(
@@ -96,23 +84,15 @@ export default function ShiftCashCutScreen() {
     [shifts]
   );
 
-  const parsedCountedPesos = Number.parseFloat(countedInput.replace(',', '.'));
-  const countedCashCents =
-    countedInput.trim().length > 0 &&
-    Number.isFinite(parsedCountedPesos) &&
-    parsedCountedPesos >= 0
-      ? Math.round(parsedCountedPesos * 100)
-      : null;
-
   const liveSummary = useMemo(() => {
     if (!activeShift) return null;
     return computeShiftSummary({
       openingCashCents: activeShift.openingCashCents,
       movements: activeShift.movements,
       payments: activeShift.payments,
-      countedCashCents,
+      countedCashCents: null,
     });
-  }, [activeShift, countedCashCents]);
+  }, [activeShift]);
 
   if (!isReady || !catalog) {
     return (
@@ -122,43 +102,26 @@ export default function ShiftCashCutScreen() {
     );
   }
 
-  const handleOpenShift = () => {
-    const parsed = Number.parseFloat((openingInput || '0').replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setToast('Ingresa un fondo inicial válido.');
-      return;
-    }
+  const handleOpenShift = (openingCashCents: number) => {
     try {
-      openShift(Math.round(parsed * 100));
-      setShowCloseSection(false);
-      setCountedInput('');
-      setClosingNotes('');
+      openShift(openingCashCents);
+      setOpenModalVisible(false);
       setToast('Turno de caja abierto');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'No se pudo abrir el turno.');
     }
   };
 
-  const handleAddMovement = () => {
-    const parsed = Number.parseFloat(movementAmount.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setToast('Ingresa un monto mayor a $0.00');
-      return;
-    }
-    if (!movementReason.trim()) {
-      setToast('Escribe el motivo del movimiento');
-      return;
-    }
+  const handleAddMovement = (input: {
+    type: CashMovementType;
+    amountCents: number;
+    reason: string;
+  }) => {
     try {
-      addCashMovement({
-        type: movementType,
-        amountCents: Math.round(parsed * 100),
-        reason: movementReason.trim(),
-      });
-      setMovementAmount('');
-      setMovementReason('');
+      addCashMovement(input);
+      setMovementModalType(null);
       setToast(
-        movementType === 'PAY_IN'
+        input.type === 'PAY_IN'
           ? 'Entrada de efectivo registrada'
           : 'Salida de efectivo registrada'
       );
@@ -167,27 +130,18 @@ export default function ShiftCashCutScreen() {
     }
   };
 
-  const handleCloseShift = () => {
-    if (countedCashCents === null) {
-      setToast('Ingresa el efectivo contado físicamente en caja.');
-      return;
-    }
+  const handleCloseShift = (input: {
+    countedCashCents: number;
+    notes: string | null;
+  }) => {
     try {
-      closeShift({
-        countedCashCents,
-        notes: closingNotes.trim() || null,
-      });
-      setShowCloseSection(false);
-      setCountedInput('');
-      setClosingNotes('');
+      closeShift(input);
+      setCloseModalVisible(false);
       setToast('Corte de caja cerrado y guardado');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'No se pudo cerrar el turno.');
     }
   };
-
-  const quickReasons =
-    movementType === 'PAY_IN' ? QUICK_PAY_IN_REASONS : QUICK_PAY_OUT_REASONS;
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
@@ -227,64 +181,24 @@ export default function ShiftCashCutScreen() {
               </View>
               <View style={styles.heroTextCol}>
                 <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                  Abrir turno de caja
+                  Turno de caja cerrado
                 </Text>
                 <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                  Indica con cuánto efectivo en caja inicias el turno para llevar el
-                  arqueo exacto.
+                  Abre un turno e indica el fondo inicial en efectivo para registrar
+                  ventas, salidas y arqueo.
                 </Text>
               </View>
             </View>
 
-            <View style={styles.field}>
-              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                Fondo inicial en efectivo ($ MXN)
-              </Text>
-              <TextInput
-                value={openingInput}
-                onChangeText={setOpeningInput}
-                keyboardType="decimal-pad"
-                placeholder="0.00"
-                placeholderTextColor={colors.inkMuted}
-                style={[
-                  styles.amountInput,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                    color: colors.ink,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.quickRow}>
-              {QUICK_OPENING_AMOUNTS.map((cents) => (
-                <Pressable
-                  key={cents}
-                  onPress={() => setOpeningInput((cents / 100).toFixed(2))}
-                  style={[
-                    styles.quickChip,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Text style={[styles.quickChipText, { color: colors.ink }]}>
-                    {formatCurrencyCents(cents)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
             <Pressable
-              onPress={handleOpenShift}
+              onPress={() => setOpenModalVisible(true)}
               style={({ pressed }) => [
                 styles.primaryBigBtn,
                 { backgroundColor: colors.primary },
                 pressed && { backgroundColor: colors.primaryPressed },
               ]}>
               <CheckCircle2 size={18} color="#FFFFFF" />
-              <Text style={styles.primaryBigBtnText}>Abrir turno</Text>
+              <Text style={styles.primaryBigBtnText}>Abrir turno de caja</Text>
             </Pressable>
           </View>
         ) : liveSummary ? (
@@ -325,6 +239,56 @@ export default function ShiftCashCutScreen() {
                   {liveSummary.paymentsCount} cobro(s) registrado(s)
                 </Text>
               </View>
+            </View>
+
+            {/* Quick Shift Actions Bar */}
+            <View style={styles.actionGrid}>
+              <Pressable
+                onPress={() => setMovementModalType('PAY_IN')}
+                style={[
+                  styles.actionCardBtn,
+                  {
+                    backgroundColor: colors.successSoft,
+                    borderColor: colors.successBorder,
+                  },
+                ]}>
+                <ArrowUpCircle size={18} color={colors.success} />
+                <Text style={[styles.actionCardText, { color: colors.success }]}>
+                  Entrada
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setMovementModalType('PAY_OUT')}
+                style={[
+                  styles.actionCardBtn,
+                  {
+                    backgroundColor: colors.dangerSoft,
+                    borderColor: colors.dangerBorder,
+                  },
+                ]}>
+                <ArrowDownCircle size={18} color={colors.danger} />
+                <Text style={[styles.actionCardText, { color: colors.danger }]}>
+                  Salida / Gasto
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setCloseModalVisible(true)}
+                style={({ pressed }) => [
+                  styles.actionCardBtn,
+                  styles.actionCloseBtn,
+                  {
+                    backgroundColor: colors.primary,
+                    borderColor: colors.primary,
+                  },
+                  pressed && { backgroundColor: colors.primaryPressed },
+                ]}>
+                <Lock size={16} color="#FFFFFF" />
+                <Text style={[styles.actionCardText, styles.actionCloseText]}>
+                  Hacer corte Z
+                </Text>
+              </Pressable>
             </View>
 
             {/* Detailed Cash & Payment Breakdown (Corte X) */}
@@ -414,158 +378,37 @@ export default function ShiftCashCutScreen() {
               </View>
             </View>
 
-            {/* Cash Movements (Pay In / Pay Out) */}
+            {/* Cash Movements Log (modal trigger in header) */}
             <View
               style={[
                 styles.panel,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Entradas y salidas de efectivo
-              </Text>
-
-              <View style={styles.movementToggleRow}>
-                <Pressable
-                  onPress={() => setMovementType('PAY_OUT')}
-                  style={[
-                    styles.movementToggleBtn,
-                    {
-                      borderColor:
-                        movementType === 'PAY_OUT'
-                          ? colors.danger
-                          : colors.borderStrong,
-                      backgroundColor:
-                        movementType === 'PAY_OUT'
-                          ? colors.dangerSoft
-                          : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <ArrowDownCircle
-                    size={16}
-                    color={
-                      movementType === 'PAY_OUT' ? colors.danger : colors.inkSecondary
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.movementToggleText,
-                      {
-                        color:
-                          movementType === 'PAY_OUT' ? colors.danger : colors.ink,
-                      },
-                    ]}>
-                    Salida / Gasto
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setMovementType('PAY_IN')}
-                  style={[
-                    styles.movementToggleBtn,
-                    {
-                      borderColor:
-                        movementType === 'PAY_IN'
-                          ? colors.success
-                          : colors.borderStrong,
-                      backgroundColor:
-                        movementType === 'PAY_IN'
-                          ? colors.successSoft
-                          : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <ArrowUpCircle
-                    size={16}
-                    color={
-                      movementType === 'PAY_IN' ? colors.success : colors.inkSecondary
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.movementToggleText,
-                      {
-                        color:
-                          movementType === 'PAY_IN' ? colors.success : colors.ink,
-                      },
-                    ]}>
-                    Entrada de efectivo
-                  </Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.quickRow}>
-                {quickReasons.map((r) => (
-                  <Pressable
-                    key={r}
-                    onPress={() => setMovementReason(r)}
-                    style={[
-                      styles.quickChip,
-                      {
-                        borderColor:
-                          movementReason === r ? colors.primary : colors.border,
-                        backgroundColor:
-                          movementReason === r
-                            ? colors.primarySoft
-                            : colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.quickChipText,
-                        {
-                          color:
-                            movementReason === r ? colors.primary : colors.inkSecondary,
-                        },
-                      ]}>
-                      {r}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <View style={styles.inlineForm}>
-                <TextInput
-                  value={movementAmount}
-                  onChangeText={setMovementAmount}
-                  placeholder="$ Monto"
-                  placeholderTextColor={colors.inkMuted}
-                  keyboardType="decimal-pad"
-                  style={[
-                    styles.input,
-                    styles.amountSmallInput,
-                    { borderColor: colors.borderStrong, color: colors.ink },
-                  ]}
-                />
-                <TextInput
-                  value={movementReason}
-                  onChangeText={setMovementReason}
-                  placeholder="Motivo (ej. Compra de tortillas, morralla...)"
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.input,
-                    styles.flexInput,
-                    { borderColor: colors.borderStrong, color: colors.ink },
-                  ]}
-                />
-              </View>
-
-              <Pressable
-                onPress={handleAddMovement}
-                style={[
-                  styles.primaryBtn,
-                  styles.selfStartBtn,
-                  {
-                    backgroundColor:
-                      movementType === 'PAY_IN' ? colors.success : colors.danger,
-                  },
-                ]}>
-                <Text style={styles.primaryBtnText}>
-                  {movementType === 'PAY_IN'
-                    ? 'Registrar entrada'
-                    : 'Registrar salida'}
+              <View style={styles.panelHeaderRow}>
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  Movimientos de efectivo ({activeShift.movements.length})
                 </Text>
-              </Pressable>
+                <Pressable
+                  onPress={() => setMovementModalType('PAY_OUT')}
+                  style={[
+                    styles.headerActionPill,
+                    {
+                      backgroundColor: colors.primarySoft,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}>
+                  <Plus size={14} color={colors.primary} />
+                  <Text style={[styles.headerActionText, { color: colors.primary }]}>
+                    Registrar
+                  </Text>
+                </Pressable>
+              </View>
 
-              {activeShift.movements.length > 0 ? (
+              {activeShift.movements.length === 0 ? (
+                <Text style={[styles.panelSub, { color: colors.inkMuted }]}>
+                  Sin entradas ni salidas registradas en este turno.
+                </Text>
+              ) : (
                 <View style={styles.movementsList}>
                   {activeShift.movements.map((mv) => (
                     <View
@@ -606,162 +449,7 @@ export default function ShiftCashCutScreen() {
                     </View>
                   ))}
                 </View>
-              ) : null}
-            </View>
-
-            {/* Close Shift (Corte Z / Arqueo) */}
-            <View
-              style={[
-                styles.panel,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}>
-              <View style={styles.closeHeaderRow}>
-                <View>
-                  <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                    Cerrar turno (Corte Z)
-                  </Text>
-                  <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    Cuenta el efectivo real en caja para cerrar el turno y guardar el
-                    corte.
-                  </Text>
-                </View>
-                {!showCloseSection ? (
-                  <Pressable
-                    onPress={() => {
-                      setCountedInput(
-                        (liveSummary.expectedCashCents / 100).toFixed(2)
-                      );
-                      setShowCloseSection(true);
-                    }}
-                    style={[
-                      styles.outlineDangerBtn,
-                      {
-                        borderColor: colors.dangerBorder,
-                        backgroundColor: colors.dangerSoft,
-                      },
-                    ]}>
-                    <Lock size={15} color={colors.danger} />
-                    <Text style={[styles.outlineDangerText, { color: colors.danger }]}>
-                      Hacer corte
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {showCloseSection ? (
-                <View style={styles.closeForm}>
-                  <View style={styles.field}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Efectivo contado físicamente ($ MXN)
-                    </Text>
-                    <TextInput
-                      value={countedInput}
-                      onChangeText={setCountedInput}
-                      keyboardType="decimal-pad"
-                      placeholder="0.00"
-                      placeholderTextColor={colors.inkMuted}
-                      style={[
-                        styles.amountInput,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                          color: colors.ink,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  {liveSummary.differenceCents !== null ? (
-                    <View
-                      style={[
-                        styles.diffBanner,
-                        {
-                          backgroundColor:
-                            liveSummary.differenceCents === 0
-                              ? colors.successSoft
-                              : liveSummary.differenceCents < 0
-                                ? colors.dangerSoft
-                                : colors.warningSoft,
-                          borderColor:
-                            liveSummary.differenceCents === 0
-                              ? colors.successBorder
-                              : liveSummary.differenceCents < 0
-                                ? colors.dangerBorder
-                                : colors.warningBorder,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.diffLabel,
-                          {
-                            color:
-                              liveSummary.differenceCents === 0
-                                ? colors.success
-                                : liveSummary.differenceCents < 0
-                                  ? colors.danger
-                                  : colors.warning,
-                          },
-                        ]}>
-                        {liveSummary.differenceCents === 0
-                          ? 'Caja cuadrada exactamente'
-                          : liveSummary.differenceCents < 0
-                            ? 'Faltante en caja'
-                            : 'Sobrante en caja'}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.diffValue,
-                          {
-                            color:
-                              liveSummary.differenceCents === 0
-                                ? colors.success
-                                : liveSummary.differenceCents < 0
-                                  ? colors.danger
-                                  : colors.warning,
-                          },
-                        ]}>
-                        {liveSummary.differenceCents > 0 ? '+' : ''}
-                        {formatCurrencyCents(liveSummary.differenceCents)}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  <TextInput
-                    value={closingNotes}
-                    onChangeText={setClosingNotes}
-                    placeholder="Nota de cierre (opcional)"
-                    placeholderTextColor={colors.inkMuted}
-                    style={[
-                      styles.input,
-                      { borderColor: colors.borderStrong, color: colors.ink },
-                    ]}
-                  />
-
-                  <View style={styles.closeActionsRow}>
-                    <Pressable
-                      onPress={() => setShowCloseSection(false)}
-                      style={[
-                        styles.secondaryBtn,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
-                        Cancelar
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={handleCloseShift}
-                      style={[styles.primaryBigBtn, styles.flexBtn, { backgroundColor: colors.primary }]}>
-                      <Lock size={16} color="#FFFFFF" />
-                      <Text style={styles.primaryBigBtnText}>
-                        Confirmar cierre de turno
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : null}
+              )}
             </View>
           </>
         ) : null}
@@ -894,6 +582,33 @@ export default function ShiftCashCutScreen() {
         </View>
       </ScrollView>
 
+      <OpenShiftModal
+        visible={openModalVisible}
+        onClose={() => setOpenModalVisible(false)}
+        onSubmit={handleOpenShift}
+        onToast={setToast}
+      />
+
+      <CashMovementModal
+        visible={movementModalType !== null}
+        initialType={movementModalType ?? 'PAY_OUT'}
+        onClose={() => setMovementModalType(null)}
+        onSubmit={handleAddMovement}
+        onToast={setToast}
+      />
+
+      {liveSummary ? (
+        <CloseShiftModal
+          visible={closeModalVisible}
+          expectedCashCents={liveSummary.expectedCashCents}
+          totalSalesCents={liveSummary.totalSalesCents}
+          paymentsCount={liveSummary.paymentsCount}
+          onClose={() => setCloseModalVisible(false)}
+          onSubmit={handleCloseShift}
+          onToast={setToast}
+        />
+      ) : null}
+
       {toast ? (
         <View pointerEvents="none" style={styles.toastAnchor}>
           <View style={[styles.toastPill, { backgroundColor: colors.ink }]}>
@@ -965,21 +680,32 @@ const styles = StyleSheet.create({
     maxWidth: 840,
     width: '100%',
     alignSelf: 'center',
-    gap: 16,
+    gap: 14,
   },
   panel: {
     borderRadius: 14,
     borderWidth: 1,
-    padding: 18,
+    padding: 16,
     gap: 12,
   },
-  panelTitle: {
-    fontSize: 17,
-    fontWeight: '800',
+  panelHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  panelSub: {
-    fontSize: 13,
-    lineHeight: 19,
+  headerActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  headerActionText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   heroHeader: {
     flexDirection: 'row',
@@ -995,49 +721,24 @@ const styles = StyleSheet.create({
   },
   heroTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
-  field: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  amountInput: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 22,
+  panelTitle: {
+    fontSize: 16,
     fontWeight: '800',
   },
-  quickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  quickChip: {
-    paddingVertical: 7,
-    paddingHorizontal: 11,
-    borderRadius: 9,
-    borderWidth: 1,
-  },
-  quickChipText: {
-    fontSize: 12,
-    fontWeight: '700',
+  panelSub: {
+    fontSize: 13,
+    lineHeight: 18,
   },
   primaryBigBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-  },
-  flexBtn: {
-    flex: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderRadius: 11,
   },
   primaryBigBtnText: {
     color: '#FFFFFF',
@@ -1050,31 +751,58 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   kpiCard: {
-    flex: 1,
-    minWidth: 220,
+    flexGrow: 1,
+    flexBasis: 260,
     borderRadius: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     padding: 16,
     gap: 4,
   },
   kpiLabel: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '800',
   },
   kpiValueBig: {
     fontSize: 28,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   kpiMeta: {
     fontSize: 12,
+  },
+  actionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  actionCardBtn: {
+    flexGrow: 1,
+    flexBasis: 140,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  actionCloseBtn: {
+    flexBasis: 170,
+  },
+  actionCardText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  actionCloseText: {
+    color: '#FFFFFF',
   },
   breakdownList: {
     gap: 10,
   },
   breakdownRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
   breakdownLeft: {
@@ -1085,78 +813,26 @@ const styles = StyleSheet.create({
   },
   breakdownLabel: {
     fontSize: 14,
-    fontWeight: '600',
+    flexShrink: 1,
   },
   breakdownAmount: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
   },
   hairline: {
     height: 1,
-    marginVertical: 4,
-  },
-  movementToggleRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  movementToggleBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1.5,
-  },
-  movementToggleText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  inlineForm: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  amountSmallInput: {
-    width: 112,
-  },
-  flexInput: {
-    flex: 1,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    backgroundColor: 'transparent',
-  },
-  primaryBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selfStartBtn: {
-    alignSelf: 'flex-start',
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
+    marginVertical: 2,
   },
   movementsList: {
     gap: 8,
-    marginTop: 4,
   },
   movementRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 11,
-    borderRadius: 10,
+    justifyContent: 'space-between',
     borderWidth: 1,
+    borderRadius: 10,
+    padding: 11,
     gap: 10,
   },
   movementRowLeft: {
@@ -1167,73 +843,18 @@ const styles = StyleSheet.create({
   },
   movementTextCol: {
     flex: 1,
+    gap: 2,
   },
   movementReasonText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   movementTime: {
     fontSize: 11,
   },
   movementAmtText: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  closeHeaderRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-  },
-  outlineDangerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  outlineDangerText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  closeForm: {
-    gap: 12,
-    marginTop: 4,
-  },
-  diffBanner: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 13,
-    borderRadius: 11,
-    borderWidth: 1,
-  },
-  diffLabel: {
     fontSize: 14,
     fontWeight: '800',
-  },
-  diffValue: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  closeActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  secondaryBtn: {
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
   historyHeader: {
     flexDirection: 'row',
