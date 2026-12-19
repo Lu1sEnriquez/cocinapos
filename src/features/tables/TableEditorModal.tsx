@@ -46,6 +46,7 @@ const QUICK_CAPACITIES = [2, 4, 6, 8, 10, 12];
 interface TableEditorModalProps {
   visible: boolean;
   table: SeedDiningTable | null;
+  defaultZone?: string;
   existingZones: readonly string[];
   maxCols: number;
   maxRows: number;
@@ -67,6 +68,7 @@ interface TableEditorModalProps {
 
 function TableEditorForm({
   table,
+  defaultZone,
   existingZones,
   maxCols,
   maxRows,
@@ -84,7 +86,7 @@ function TableEditorForm({
   const initialDefaults = getDefaultTableSpan(initialShape);
 
   const [name, setName] = useState(table?.name ?? '');
-  const [zone, setZone] = useState(table?.zone ?? 'Salón');
+  const [zone, setZone] = useState(table?.zone ?? defaultZone ?? 'Salón');
   const [capacity, setCapacity] = useState(table?.capacity ?? 4);
   const [color, setColor] = useState(table?.color ?? TABLE_COLORS[0]);
   const [shape, setShape] = useState<TableShape>(initialShape);
@@ -478,6 +480,7 @@ function TableEditorForm({
 export function TableEditorModal({
   visible,
   table,
+  defaultZone,
   existingZones,
   maxCols,
   maxRows,
@@ -499,8 +502,9 @@ export function TableEditorModal({
       presentationStyle={isFullScreen ? 'fullScreen' : 'overFullScreen'}
       onRequestClose={onClose}>
       <TableEditorForm
-        key={table?.id ?? 'new-table'}
+        key={`${table?.id ?? 'new-table'}-${defaultZone ?? 'default'}`}
         table={table}
+        defaultZone={defaultZone}
         existingZones={existingZones}
         maxCols={maxCols}
         maxRows={maxRows}

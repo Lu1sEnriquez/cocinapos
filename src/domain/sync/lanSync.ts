@@ -11,6 +11,7 @@ import type {
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
+import type { FloorRoom } from '@/domain/tables/floorMap';
 import type {
   ComboSlot,
   ComboSlotOption,
@@ -70,6 +71,7 @@ export interface SharedCatalogOverlay {
   kdsStationAssignments?: Record<string, string[]>;
   taxChargeRules?: TaxChargeRule[];
   floorMapGrid?: { cols: number; rows: number };
+  floorRooms?: FloorRoom[];
 }
 
 export interface LanSyncEnvelope {

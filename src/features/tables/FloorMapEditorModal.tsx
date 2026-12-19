@@ -1,11 +1,28 @@
-import { Check, Eye, Pencil, Plus, X } from 'lucide-react-native';
+import {
+  Check,
+  Eye,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react-native';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { SeedDiningTable, TableShape } from '@/data/seed/taqueriaSeed';
 import {
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   normalizeTableShape,
+  type FloorElementType,
+  type FloorRoom,
 } from '@/domain/tables/floorMap';
 import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -26,15 +43,33 @@ const SHAPE_PRESETS: { id: TableShape; label: string }[] = [
   { id: 'OVAL', label: 'Óvalo' },
 ];
 
+const ELEMENT_ADD_OPTIONS: { type: FloorElementType; label: string }[] = [
+  { type: 'WALL', label: '+ Pared' },
+  { type: 'BAR', label: '+ Barra' },
+  { type: 'DOOR', label: '+ Puerta' },
+  { type: 'STAIRS', label: '+ Escaleras' },
+  { type: 'PILLAR', label: '+ Pilar' },
+];
+
+const WALL_SPAN_PRESETS: { spanW: number; spanH: number; label: string }[] = [
+  { spanW: 4, spanH: 1, label: 'Muro H (4)' },
+  { spanW: 8, spanH: 1, label: 'Muro H (8)' },
+  { spanW: 1, spanH: 4, label: 'Muro V (4)' },
+  { spanW: 1, spanH: 8, label: 'Muro V (8)' },
+];
+
 interface FloorMapEditorModalProps {
   visible: boolean;
+  rooms: readonly FloorRoom[];
   tables: readonly SeedDiningTable[];
-  gridCols: number;
-  gridRows: number;
   showChairs: boolean;
   initialEditMode?: boolean;
+  initialRoomId?: string | null;
   onClose: () => void;
   onToggleChairs: (next: boolean) => void;
+  onAddRoom: (name: string) => FloorRoom | null;
+  onRenameRoom: (roomId: string, name: string) => void;
+  onDeleteRoom: (roomId: string) => void;
   onMoveTable: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable: (tableId: string, spanW: number, spanH: number) => void;
   onUpdateTableQuick: (
@@ -46,38 +81,105 @@ interface FloorMapEditorModalProps {
       spanH?: number;
     }
   ) => void;
-  onOpenNewTable: () => void;
+  onAddElement: (roomId: string, type: FloorElementType) => string | null;
+  onUpdateElement: (
+    roomId: string,
+    elementId: string,
+    patch: { label?: string }
+  ) => void;
+  onMoveElement: (roomId: string, elementId: string, x: number, y: number) => void;
+  onResizeElement: (
+    roomId: string,
+    elementId: string,
+    spanW: number,
+    spanH: number
+  ) => void;
+  onDeleteElement: (roomId: string, elementId: string) => void;
+  onOpenNewTable: (roomId: string) => void;
   onOpenEditTable: (tableId: string) => void;
+  onToast: (message: string) => void;
 }
 
 export function FloorMapEditorModal({
   visible,
+  rooms,
   tables,
-  gridCols,
-  gridRows,
   showChairs,
   initialEditMode = false,
+  initialRoomId = null,
   onClose,
   onToggleChairs,
+  onAddRoom,
+  onRenameRoom,
+  onDeleteRoom,
   onMoveTable,
   onResizeTable,
   onUpdateTableQuick,
+  onAddElement,
+  onUpdateElement,
+  onMoveElement,
+  onResizeElement,
+  onDeleteElement,
   onOpenNewTable,
   onOpenEditTable,
+  onToast,
 }: FloorMapEditorModalProps) {
   const { colors } = useAppTheme();
   const [editMode, setEditMode] = useState(initialEditMode);
+  const [activeRoomId, setActiveRoomId] = useState<string>(
+    () => initialRoomId ?? rooms[0]?.id ?? ''
+  );
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [roomPromptMode, setRoomPromptMode] = useState<'ADD' | 'RENAME' | null>(
+    null
+  );
+  const [roomNameInput, setRoomNameInput] = useState('');
 
   if (!visible) return null;
 
+  const activeRoom =
+    rooms.find((r) => r.id === activeRoomId) ?? rooms[0] ?? null;
+
+  if (!activeRoom) return null;
+
+  const roomTables = tables.filter((t) => t.roomId === activeRoom.id);
   const selectedTable =
     editMode && selectedTableId
-      ? (tables.find((t) => t.id === selectedTableId) ?? null)
+      ? (roomTables.find((t) => t.id === selectedTableId) ?? null)
       : null;
+  const selectedElement =
+    editMode && selectedElementId
+      ? (activeRoom.elements.find((e) => e.id === selectedElementId) ?? null)
+      : null;
+
   const currentSpanW = selectedTable?.spanW ?? 2;
   const currentSpanH = selectedTable?.spanH ?? 2;
-  const currentShape = selectedTable ? normalizeTableShape(selectedTable.shape) : 'SQUARE';
+  const currentShape = selectedTable
+    ? normalizeTableShape(selectedTable.shape)
+    : 'SQUARE';
+
+  const handleSubmitRoomPrompt = () => {
+    const clean = roomNameInput.trim();
+    if (!clean) {
+      onToast('Escribe el nombre del salón o piso.');
+      return;
+    }
+    if (roomPromptMode === 'ADD') {
+      const created = onAddRoom(clean);
+      if (created) {
+        setActiveRoomId(created.id);
+        setSelectedTableId(null);
+        setSelectedElementId(null);
+        onToast(`Salón "${created.name}" creado`);
+      }
+    } else if (roomPromptMode === 'RENAME') {
+      onRenameRoom(activeRoom.id, clean);
+      onToast('Salón renombrado');
+    }
+    setRoomPromptMode(null);
+    setRoomNameInput('');
+  };
 
   return (
     <Modal
@@ -86,7 +188,7 @@ export function FloorMapEditorModal({
       presentationStyle="fullScreen"
       onRequestClose={onClose}>
       <ModalSafeAreaView style={[styles.root, { backgroundColor: colors.canvas }]}>
-        {/* Clean Header: View Mode vs Edit Mode */}
+        {/* Header */}
         <View
           style={[
             styles.header,
@@ -94,21 +196,18 @@ export function FloorMapEditorModal({
           ]}>
           <Pressable
             onPress={onClose}
-            style={[
-              styles.closeIconBtn,
-              { backgroundColor: colors.surfaceSubtle },
-            ]}>
+            style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
             <X size={18} color={colors.ink} />
           </Pressable>
 
           <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-            {editMode ? 'Editando croquis' : 'Mapa del salón'}
+            {editMode ? 'Editando croquis' : 'Mapas del salón'}
           </Text>
 
           <View style={styles.headerRight}>
             {editMode ? (
               <Pressable
-                onPress={onOpenNewTable}
+                onPress={() => onOpenNewTable(activeRoom.id)}
                 style={[
                   styles.addBtn,
                   {
@@ -125,6 +224,8 @@ export function FloorMapEditorModal({
               onPress={() => {
                 setEditMode((prev) => !prev);
                 setSelectedTableId(null);
+                setSelectedElementId(null);
+                setRoomPromptMode(null);
               }}
               style={[
                 styles.modeBtn,
@@ -149,61 +250,251 @@ export function FloorMapEditorModal({
           </View>
         </View>
 
-        {/* Secondary minimal options strip only when editing */}
+        {/* Independent Rooms / Floors Tab Bar */}
+        <View
+          style={[
+            styles.roomBar,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.roomScroll}>
+            {rooms.map((rm) => {
+              const active = rm.id === activeRoom.id;
+              const count = tables.filter((t) => t.roomId === rm.id).length;
+              return (
+                <Pressable
+                  key={rm.id}
+                  onPress={() => {
+                    setActiveRoomId(rm.id);
+                    setSelectedTableId(null);
+                    setSelectedElementId(null);
+                  }}
+                  style={[
+                    styles.roomPill,
+                    {
+                      borderColor: active ? colors.primary : colors.borderStrong,
+                      backgroundColor: active
+                        ? colors.primary
+                        : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.roomPillText,
+                      { color: active ? '#FFFFFF' : colors.ink },
+                    ]}>
+                    {rm.name} ({count})
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            {editMode ? (
+              <>
+                <Pressable
+                  onPress={() => {
+                    setRoomNameInput('');
+                    setRoomPromptMode('ADD');
+                  }}
+                  style={[
+                    styles.roomAddChip,
+                    {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primarySoft,
+                    },
+                  ]}>
+                  <Plus size={13} color={colors.primary} />
+                  <Text style={[styles.roomAddText, { color: colors.primary }]}>
+                    Salón / Piso
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    setRoomNameInput(activeRoom.name);
+                    setRoomPromptMode('RENAME');
+                  }}
+                  style={[
+                    styles.roomIconChip,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Pencil size={12} color={colors.inkSecondary} />
+                </Pressable>
+
+                {rooms.length > 1 && roomTables.length === 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      try {
+                        onDeleteRoom(activeRoom.id);
+                        const nextRoom = rooms.find((r) => r.id !== activeRoom.id);
+                        if (nextRoom) setActiveRoomId(nextRoom.id);
+                        onToast('Salón eliminado');
+                      } catch (err) {
+                        onToast(
+                          err instanceof Error ? err.message : 'No se pudo eliminar.'
+                        );
+                      }
+                    }}
+                    style={[
+                      styles.roomIconChip,
+                      {
+                        borderColor: colors.dangerBorder,
+                        backgroundColor: colors.dangerSoft,
+                      },
+                    ]}>
+                    <Trash2 size={12} color={colors.danger} />
+                  </Pressable>
+                ) : null}
+              </>
+            ) : null}
+          </ScrollView>
+        </View>
+
+        {/* Inline Room Create / Rename Strip */}
+        {roomPromptMode ? (
+          <View
+            style={[
+              styles.roomPromptRow,
+              { backgroundColor: colors.surface, borderBottomColor: colors.border },
+            ]}>
+            <TextInput
+              value={roomNameInput}
+              onChangeText={setRoomNameInput}
+              placeholder="Ej. Piso 2, Terraza, VIP..."
+              placeholderTextColor={colors.inkMuted}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSubmitRoomPrompt}
+              style={[
+                styles.roomInput,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={handleSubmitRoomPrompt}
+              style={[styles.roomSaveBtn, { backgroundColor: colors.primary }]}>
+              <Check size={15} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setRoomPromptMode(null);
+                setRoomNameInput('');
+              }}
+              style={[
+                styles.roomCancelBtn,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+              ]}>
+              <X size={15} color={colors.inkSecondary} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Architectural Elements & Chairs Toolbar in Edit Mode */}
         {editMode ? (
           <View
             style={[
               styles.editStrip,
               { backgroundColor: colors.surface, borderBottomColor: colors.border },
             ]}>
-            <Text style={[styles.editStripHint, { color: colors.inkSecondary }]} numberOfLines={1}>
-              Arrastra mesas para moverlas o juntarlas · Toca una para estirar su forma
-            </Text>
-            <Pressable
-              onPress={() => onToggleChairs(!showChairs)}
-              style={[
-                styles.chairsTogglePill,
-                {
-                  borderColor: showChairs ? colors.primary : colors.borderStrong,
-                  backgroundColor: showChairs
-                    ? colors.primarySoft
-                    : colors.surfaceSubtle,
-                },
-              ]}>
-              <Text
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.editStripScroll}>
+              {ELEMENT_ADD_OPTIONS.map((opt) => (
+                <Pressable
+                  key={opt.type}
+                  onPress={() => {
+                    const createdId = onAddElement(activeRoom.id, opt.type);
+                    if (createdId) {
+                      setSelectedTableId(null);
+                      setSelectedElementId(createdId);
+                    }
+                  }}
+                  style={[
+                    styles.elementChip,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text style={[styles.elementChipText, { color: colors.ink }]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              ))}
+
+              <Pressable
+                onPress={() => onToggleChairs(!showChairs)}
                 style={[
-                  styles.chairsToggleText,
-                  { color: showChairs ? colors.primary : colors.inkSecondary },
+                  styles.chairsTogglePill,
+                  {
+                    borderColor: showChairs ? colors.primary : colors.borderStrong,
+                    backgroundColor: showChairs
+                      ? colors.primarySoft
+                      : colors.surfaceSubtle,
+                  },
                 ]}>
-                {showChairs ? 'Con sillas' : 'Sin sillas'}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[
+                    styles.chairsToggleText,
+                    { color: showChairs ? colors.primary : colors.inkSecondary },
+                  ]}>
+                  {showChairs ? 'Con sillas' : 'Sin sillas'}
+                </Text>
+              </Pressable>
+            </ScrollView>
           </View>
         ) : null}
 
-        {/* Full-screen Map Canvas */}
+        {/* Independent Room Canvas with Working Zoom */}
         <View style={styles.canvasWrap}>
           <FloorMapView
-            tables={tables}
-            gridCols={gridCols}
-            gridRows={gridRows}
+            key={activeRoom.id}
+            tables={roomTables}
+            elements={activeRoom.elements}
+            gridCols={activeRoom.cols}
+            gridRows={activeRoom.rows}
             editable={editMode}
             fillHeight
+            showZoomControls
             showChairs={showChairs}
             showZoneAndCapacity
             selectedTableId={selectedTableId}
+            selectedElementId={selectedElementId}
             onMoveTable={onMoveTable}
             onResizeTable={onResizeTable}
+            onMoveElement={(elId, x, y) => onMoveElement(activeRoom.id, elId, x, y)}
+            onResizeElement={(elId, sw, sh) =>
+              onResizeElement(activeRoom.id, elId, sw, sh)
+            }
             onPressTable={(tableId) => {
               if (!editMode) {
                 setEditMode(true);
               }
+              setSelectedElementId(null);
               setSelectedTableId((prev) => (prev === tableId ? null : tableId));
+            }}
+            onPressElement={(elId) => {
+              if (!editMode) return;
+              setSelectedTableId(null);
+              setSelectedElementId((prev) => (prev === elId ? null : elId));
             }}
           />
         </View>
 
-        {/* Selected table quick shape/size bar in edit mode */}
+        {/* Bottom Inspector: Selected Table OR Selected Wall/Element OR View Footer */}
         {editMode && selectedTable ? (
           <View
             style={[
@@ -212,7 +503,8 @@ export function FloorMapEditorModal({
             ]}>
             <View style={styles.inspectorHeader}>
               <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
-                {selectedTable.name} · {selectedTable.capacity}p · ({currentSpanW}×{currentSpanH})
+                {selectedTable.name} · {selectedTable.capacity}p · ({currentSpanW}×
+                {currentSpanH})
               </Text>
               <View style={styles.inspectorHeaderActions}>
                 <Pressable
@@ -309,6 +601,93 @@ export function FloorMapEditorModal({
               })}
             </ScrollView>
           </View>
+        ) : editMode && selectedElement ? (
+          <View
+            style={[
+              styles.inspectorBar,
+              { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
+            ]}>
+            <View style={styles.inspectorHeader}>
+              <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
+                Elemento ({selectedElement.spanW}×{selectedElement.spanH})
+              </Text>
+              <View style={styles.inspectorHeaderActions}>
+                <Pressable
+                  onPress={() => {
+                    onDeleteElement(activeRoom.id, selectedElement.id);
+                    setSelectedElementId(null);
+                  }}
+                  style={[
+                    styles.editFullBtn,
+                    {
+                      borderColor: colors.dangerBorder,
+                      backgroundColor: colors.dangerSoft,
+                    },
+                  ]}>
+                  <Trash2 size={13} color={colors.danger} />
+                  <Text style={[styles.editFullText, { color: colors.danger }]}>
+                    Quitar
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setSelectedElementId(null)}
+                  hitSlop={8}
+                  style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                  <X size={15} color={colors.inkSecondary} />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.elementInspectorRow}>
+              <TextInput
+                value={selectedElement.label ?? ''}
+                onChangeText={(txt) =>
+                  onUpdateElement(activeRoom.id, selectedElement.id, { label: txt })
+                }
+                placeholder="Etiqueta opcional (Barra, Cocina, WC...)"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.elLabelInput,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+            </View>
+
+            {selectedElement.type === 'WALL' ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.inspectorControls}>
+                {WALL_SPAN_PRESETS.map((wp) => (
+                  <Pressable
+                    key={wp.label}
+                    onPress={() =>
+                      onResizeElement(
+                        activeRoom.id,
+                        selectedElement.id,
+                        wp.spanW,
+                        wp.spanH
+                      )
+                    }
+                    style={[
+                      styles.inspectorChip,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text style={[styles.inspectorChipText, { color: colors.ink }]}>
+                      {wp.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+          </View>
         ) : !editMode ? (
           <View
             style={[
@@ -317,7 +696,8 @@ export function FloorMapEditorModal({
             ]}>
             <Eye size={14} color={colors.inkMuted} />
             <Text style={[styles.viewFooterText, { color: colors.inkSecondary }]}>
-              Vista previa ({tables.length} mesas) · Toca Editar para mover, unir o agregar
+              {activeRoom.name}: {roomTables.length} mesa(s) · Usa + / − o pellizca para
+              zoom
             </Text>
           </View>
         ) : null}
@@ -382,19 +762,95 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
-  editStrip: {
+  roomBar: {
+    borderBottomWidth: 1,
+    paddingVertical: 8,
+  },
+  roomScroll: {
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 8,
+  },
+  roomPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  roomPillText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  roomAddChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  roomAddText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  roomIconChip: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomPromptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    gap: 10,
   },
-  editStripHint: {
-    fontSize: 12,
-    fontWeight: '600',
+  roomInput: {
     flex: 1,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    fontSize: 13.5,
+  },
+  roomSaveBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomCancelBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editStrip: {
+    borderBottomWidth: 1,
+    paddingVertical: 7,
+  },
+  editStripScroll: {
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 7,
+  },
+  elementChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  elementChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   chairsTogglePill: {
     paddingHorizontal: 10,
@@ -487,5 +943,18 @@ const styles = StyleSheet.create({
   inspectorChipText: {
     fontSize: 12,
     fontWeight: '800',
+  },
+  elementInspectorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  elLabelInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    fontSize: 13,
   },
 });

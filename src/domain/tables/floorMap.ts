@@ -8,7 +8,33 @@ export const DEFAULT_FLOOR_COLS = 12;
 export const DEFAULT_FLOOR_ROWS = 10;
 
 export const MIN_TABLE_SPAN = 1;
-export const MAX_TABLE_SPAN = 10;
+export const MAX_TABLE_SPAN = 12;
+
+export const MIN_FLOOR_ZOOM = 0.55;
+export const MAX_FLOOR_ZOOM = 1.85;
+
+export type FloorElementType = 'WALL' | 'BAR' | 'DOOR' | 'STAIRS' | 'PILLAR';
+
+export interface FloorElement {
+  id: string;
+  roomId: string;
+  type: FloorElementType;
+  label?: string;
+  x: number;
+  y: number;
+  spanW: number;
+  spanH: number;
+  color?: string;
+}
+
+export interface FloorRoom {
+  id: string;
+  name: string;
+  sortOrder: number;
+  cols: number;
+  rows: number;
+  elements: FloorElement[];
+}
 
 export interface FloorGridConfig {
   cols: number;
@@ -43,10 +69,6 @@ export function normalizeTableShape(shape?: string | null): TableShape {
   }
 }
 
-/**
- * Default footprint in fine grid units (where 2x2 units = 1 standard table,
- * allowing tables to sit flush together or leave 1-unit half-table walkways).
- */
 export function getDefaultTableSpan(shape?: TableShape): {
   spanW: number;
   spanH: number;
@@ -55,6 +77,25 @@ export function getDefaultTableSpan(shape?: TableShape): {
     return { spanW: 4, spanH: 2 };
   }
   return { spanW: 2, spanH: 2 };
+}
+
+export function getDefaultElementSpan(type: FloorElementType): {
+  spanW: number;
+  spanH: number;
+  defaultLabel: string;
+} {
+  switch (type) {
+    case 'WALL':
+      return { spanW: 4, spanH: 1, defaultLabel: '' };
+    case 'BAR':
+      return { spanW: 4, spanH: 2, defaultLabel: 'Barra' };
+    case 'DOOR':
+      return { spanW: 2, spanH: 1, defaultLabel: 'Entrada' };
+    case 'STAIRS':
+      return { spanW: 2, spanH: 2, defaultLabel: 'Escaleras' };
+    case 'PILLAR':
+      return { spanW: 1, spanH: 1, defaultLabel: '' };
+  }
 }
 
 export function clampFloorGridConfig(
@@ -70,6 +111,113 @@ export function clampFloorGridConfig(
     Math.min(MAX_FLOOR_ROWS, Math.round(rows ?? DEFAULT_FLOOR_ROWS))
   );
   return { cols: safeCols, rows: safeRows };
+}
+
+function normalizeRoomKey(name: string): string {
+  return name.trim().toLowerCase() || 'salón';
+}
+
+function buildStableRoomId(name: string, index: number): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug ? `room-${slug}` : `room-${index + 1}`;
+}
+
+/**
+ * Ensures every table belongs to a concrete FloorRoom (matching `roomId` first,
+ * then `zone` name), creating default rooms for legacy tables automatically.
+ */
+export function reconcileFloorRoomsAndTables(
+  tables: readonly SeedDiningTable[],
+  existingRooms: readonly FloorRoom[],
+  fallbackCols = DEFAULT_FLOOR_COLS,
+  fallbackRows = DEFAULT_FLOOR_ROWS
+): { rooms: FloorRoom[]; tables: SeedDiningTable[] } {
+  const rooms: FloorRoom[] = existingRooms.map((r, idx) => {
+    const clamped = clampFloorGridConfig(r.cols, r.rows);
+    return {
+      ...r,
+      sortOrder: r.sortOrder || idx + 1,
+      cols: clamped.cols,
+      rows: clamped.rows,
+      elements: Array.isArray(r.elements) ? r.elements : [],
+    };
+  });
+
+  const byId = new Map(rooms.map((r) => [r.id, r]));
+  const byName = new Map(rooms.map((r) => [normalizeRoomKey(r.name), r]));
+
+  const ensureRoomForName = (rawName: string): FloorRoom => {
+    const cleanName = rawName.trim() || 'Salón';
+    const key = normalizeRoomKey(cleanName);
+    const existing = byName.get(key);
+    if (existing) return existing;
+
+    let candidateId = buildStableRoomId(cleanName, rooms.length);
+    while (byId.has(candidateId)) {
+      candidateId = `${candidateId}-${rooms.length + 1}`;
+    }
+    const clamped = clampFloorGridConfig(fallbackCols, fallbackRows);
+    const created: FloorRoom = {
+      id: candidateId,
+      name: cleanName,
+      sortOrder: rooms.length + 1,
+      cols: clamped.cols,
+      rows: clamped.rows,
+      elements: [],
+    };
+    rooms.push(created);
+    byId.set(created.id, created);
+    byName.set(key, created);
+    return created;
+  };
+
+  if (rooms.length === 0 && tables.length === 0) {
+    ensureRoomForName('Salón');
+  }
+
+  const nextTables = tables.map((tbl) => {
+    const matchedById = tbl.roomId ? byId.get(tbl.roomId) : undefined;
+    const room = matchedById ?? ensureRoomForName(tbl.zone || 'Salón');
+    return {
+      ...tbl,
+      roomId: room.id,
+      zone: room.name,
+    };
+  });
+
+  // Resolve non-overlapping positions independently inside each room
+  const updatedRooms: FloorRoom[] = [];
+  const tableRectMap = new Map<string, TableGridRect>();
+
+  for (const room of rooms) {
+    const roomTables = nextTables.filter((t) => t.roomId === room.id);
+    const resolved = resolveFloorTableRectsWithBounds(roomTables, {
+      cols: room.cols,
+      rows: room.rows,
+    });
+    for (const rect of resolved.rects) {
+      tableRectMap.set(rect.tableId, rect);
+    }
+    updatedRooms.push({
+      ...room,
+      cols: resolved.cols,
+      rows: resolved.rows,
+    });
+  }
+
+  return {
+    rooms: updatedRooms.sort((a, b) => a.sortOrder - b.sortOrder),
+    tables: nextTables.map((t) => {
+      const r = tableRectMap.get(t.id);
+      return r
+        ? { ...t, gridX: r.x, gridY: r.y, spanW: r.spanW, spanH: r.spanH }
+        : t;
+    }),
+  };
 }
 
 function rectsOverlap(a: TableGridRect, b: TableGridRect): boolean {
@@ -101,8 +249,8 @@ function canPlaceRect(
 }
 
 /**
- * Resolves non-overlapping floor-grid rectangles for all tables, growing `rows`
- * automatically if needed when tables exceed current bounds.
+ * Resolves non-overlapping floor-grid rectangles for tables in one room,
+ * automatically growing `rows` if needed.
  */
 export function resolveFloorTableRectsWithBounds(
   tables: readonly SeedDiningTable[],
@@ -171,7 +319,6 @@ export function resolveFloorTableRectsWithBounds(
     }
 
     if (!assigned) {
-      // Automatically grow floor height so newly added tables always fit cleanly.
       let extraY = Math.max(0, rows - spanH + 1);
       while (!assigned) {
         for (let x = 0; x <= cols - spanW; x += 1) {
@@ -188,15 +335,20 @@ export function resolveFloorTableRectsWithBounds(
             )
           ) {
             assigned = candidate;
-            rows = Math.max(rows, extraY + spanH);
+            rows = Math.min(MAX_FLOOR_ROWS, Math.max(rows, extraY + spanH));
             break;
           }
         }
         extraY += 1;
+        if (extraY > MAX_FLOOR_ROWS) break;
       }
     }
 
-    placed.push(assigned);
+    if (assigned) {
+      placed.push(assigned);
+    } else {
+      placed.push({ tableId: tbl.id, x: 0, y: 0, spanW, spanH });
+    }
   }
 
   const byId = new Map(placed.map((r) => [r.tableId, r]));
@@ -214,10 +366,6 @@ export function resolveFloorTableRects(
   return resolveFloorTableRectsWithBounds(tables, grid).rects;
 }
 
-/**
- * Moves a table to (targetX, targetY) on the floor grid, auto-growing grid bounds
- * if the user drags past the current right or bottom edge.
- */
 export function moveTableOnFloorGrid(
   tables: readonly SeedDiningTable[],
   tableId: string,
@@ -310,11 +458,6 @@ export function moveTableOnFloorGrid(
   };
 }
 
-/**
- * Resizes a table interactively to draw its exact span on the floor grid.
- * Adapts SQUARE <-> RECTANGLE and ROUND <-> OVAL naturally with proportions,
- * and grows grid bounds if needed.
- */
 export function resizeTableOnFloorGrid(
   tables: readonly SeedDiningTable[],
   tableId: string,
@@ -378,10 +521,6 @@ export function resizeTableOnFloorGrid(
   };
 }
 
-/**
- * Computes visual chair coordinates distributed around a table SVG viewport
- * (`viewWidth` x `viewHeight`). Chairs sit just outside the tabletop perimeter.
- */
 export function computeChairPositions(params: {
   shape: TableShape;
   capacity: number;

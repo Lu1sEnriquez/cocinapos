@@ -111,6 +111,7 @@ export default function PosScreen() {
     posLayoutPrefs,
     posPages,
     activePageId,
+    floorRooms,
     lastSyncedAt,
     lanConfig,
     lanConnectionState,
@@ -2786,13 +2787,12 @@ export default function PosScreen() {
 
       <FloorMapModal
         visible={floorMapModalOpen}
+        rooms={floorRooms}
         tables={catalog.tables}
         openOrders={openOrders}
         activeTableId={activeTableId}
         enableFloorMap={posLayoutPrefs.enableFloorMap}
         showChairs={posLayoutPrefs.showFloorChairs}
-        gridCols={posLayoutPrefs.floorMapCols}
-        gridRows={posLayoutPrefs.floorMapRows}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
         onToggleFloorMap={(next) => updatePosLayoutPrefs({ enableFloorMap: next })}
         onSelectTable={(tableId) => {

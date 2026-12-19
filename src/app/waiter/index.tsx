@@ -199,6 +199,7 @@ export default function WaiterScreen() {
     activeOrderId,
     storeProfile,
     posLayoutPrefs,
+    floorRooms,
     showProductImages,
     draftDiningOptionId,
     draftTableId,
@@ -323,20 +324,6 @@ export default function WaiterScreen() {
     if (!catalog) return [];
     return buildWaiterTableModels(catalog.tables, orders);
   }, [catalog, orders]);
-
-  const zones = useMemo(() => {
-    if (!catalog) return [];
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const t of catalog.tables) {
-      const z = t.zone.trim() || 'Salón';
-      if (!seen.has(z)) {
-        seen.add(z);
-        list.push(z);
-      }
-    }
-    return list;
-  }, [catalog]);
 
   const noTableOpenOrders = useMemo(
     () =>
@@ -689,25 +676,37 @@ export default function WaiterScreen() {
               </Text>
             </Pressable>
 
-            {zones.map((zone) => {
-              const active = selectedZone === zone;
+            {floorRooms.map((rm) => {
+              const active = selectedZone === rm.name;
+              const hasReadyInRoom = tableModels.some(
+                (m) => m.table.roomId === rm.id && (m.summary?.readyCount ?? 0) > 0
+              );
               return (
                 <Pressable
-                  key={zone}
-                  onPress={() => setSelectedZone(zone)}
+                  key={rm.id}
+                  onPress={() => setSelectedZone(rm.name)}
                   style={[
                     styles.zonePill,
+                    styles.zonePillWithDot,
                     {
                       borderColor: active ? colors.primary : colors.borderStrong,
                       backgroundColor: active ? colors.primary : colors.surface,
                     },
                   ]}>
+                  {hasReadyInRoom ? (
+                    <View
+                      style={[
+                        styles.zoneReadyDot,
+                        { backgroundColor: active ? '#FFFFFF' : colors.success },
+                      ]}
+                    />
+                  ) : null}
                   <Text
                     style={[
                       styles.zonePillText,
                       { color: active ? '#FFFFFF' : colors.ink },
                     ]}>
-                    {zone}
+                    {rm.name}
                   </Text>
                 </Pressable>
               );
@@ -782,51 +781,92 @@ export default function WaiterScreen() {
     );
 
     if (useFloorMap) {
+      const statusMap = new Map<string, FloorTableVisualStatus>(
+        tableModels.map((model) => {
+          const elapsed = model.sinceIso
+            ? formatElapsedMinutes(model.sinceIso, nowMs)
+            : null;
+          return [
+            model.table.id,
+            {
+              isOccupied: Boolean(model.openOrder),
+              hasReady: (model.summary?.readyCount ?? 0) > 0,
+              hasHeld: model.heldCourses.length > 0,
+              folio: model.openOrder?.displayNumber,
+              totalCents: model.openOrder?.totalCents,
+              roundCount: model.roundCount,
+              elapsedLabel: elapsed?.label,
+            },
+          ];
+        })
+      );
+
+      const selectedRoom =
+        selectedZone === 'ALL'
+          ? floorRooms.length === 1
+            ? floorRooms[0]
+            : null
+          : (floorRooms.find((r) => r.name === selectedZone) ??
+            floorRooms[0] ??
+            null);
+
       return (
         <View style={styles.floorFullWrap}>
           <View style={styles.floorTopPad}>{topSection}</View>
-          <View style={styles.floorCanvasFlex}>
-            <FloorMapView
-              tables={catalog.tables}
-              gridCols={posLayoutPrefs.floorMapCols}
-              gridRows={posLayoutPrefs.floorMapRows}
-              editable={false}
-              fillHeight
-              showChairs={posLayoutPrefs.showFloorChairs}
-              dimmedTableIds={
-                selectedZone === 'ALL'
-                  ? undefined
-                  : new Set(
-                      catalog.tables
-                        .filter((t) => (t.zone.trim() || 'Salón') !== selectedZone)
-                        .map((t) => t.id)
-                    )
-              }
-              statusByTableId={
-                new Map<string, FloorTableVisualStatus>(
-                  tableModels.map((model) => {
-                    const elapsed = model.sinceIso
-                      ? formatElapsedMinutes(model.sinceIso, nowMs)
-                      : null;
-                    return [
-                      model.table.id,
-                      {
-                        isOccupied: Boolean(model.openOrder),
-                        hasReady: (model.summary?.readyCount ?? 0) > 0,
-                        hasHeld: model.heldCourses.length > 0,
-                        folio: model.openOrder?.displayNumber,
-                        totalCents: model.openOrder?.totalCents,
-                        roundCount: model.roundCount,
-                        elapsedLabel: elapsed?.label,
-                      },
-                    ];
-                  })
-                )
-              }
-              showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
-              onPressTable={(tableId) => handleOpenTable(tableId)}
-            />
-          </View>
+          {selectedRoom ? (
+            <View style={styles.floorCanvasFlex}>
+              <FloorMapView
+                key={selectedRoom.id}
+                tables={catalog.tables.filter((t) => t.roomId === selectedRoom.id)}
+                elements={selectedRoom.elements}
+                gridCols={selectedRoom.cols}
+                gridRows={selectedRoom.rows}
+                editable={false}
+                fillHeight
+                showZoomControls
+                showChairs={posLayoutPrefs.showFloorChairs}
+                statusByTableId={statusMap}
+                showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+                onPressTable={(tableId) => handleOpenTable(tableId)}
+              />
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={styles.stackedRoomsContainer}>
+              {floorRooms.map((rm) => {
+                const roomTables = catalog.tables.filter((t) => t.roomId === rm.id);
+                const occupiedInRoom = tableModels.filter(
+                  (m) => m.table.roomId === rm.id && Boolean(m.openOrder)
+                ).length;
+                return (
+                  <View key={rm.id} style={styles.stackedRoomBlock}>
+                    <Pressable
+                      onPress={() => setSelectedZone(rm.name)}
+                      style={styles.stackedRoomHeader}>
+                      <Text style={[styles.stackedRoomTitle, { color: colors.ink }]}>
+                        {rm.name} ({occupiedInRoom}/{roomTables.length})
+                      </Text>
+                      <Text
+                        style={[styles.stackedRoomAction, { color: colors.primary }]}>
+                        Solo este piso →
+                      </Text>
+                    </Pressable>
+                    <FloorMapView
+                      tables={roomTables}
+                      elements={rm.elements}
+                      gridCols={rm.cols}
+                      gridRows={rm.rows}
+                      editable={false}
+                      showZoomControls={false}
+                      showChairs={posLayoutPrefs.showFloorChairs}
+                      statusByTableId={statusMap}
+                      showZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+                      onPressTable={(tableId) => handleOpenTable(tableId)}
+                    />
+                  </View>
+                );
+              })}
+            </ScrollView>
+          )}
           {showTakeoutSection ? (
             <Pressable
               onPress={() => setSelectedZone(ZONE_TAKEOUT)}
@@ -3134,6 +3174,37 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   takeoutStripText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  zonePillWithDot: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  zoneReadyDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  stackedRoomsContainer: {
+    paddingHorizontal: 12,
+    paddingBottom: 16,
+    gap: 16,
+  },
+  stackedRoomBlock: {
+    gap: 8,
+  },
+  stackedRoomHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stackedRoomTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  stackedRoomAction: {
     fontSize: 12,
     fontWeight: '700',
   },

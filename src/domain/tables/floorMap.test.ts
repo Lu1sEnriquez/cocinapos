@@ -3,8 +3,10 @@ import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   clampFloorGridConfig,
   computeChairPositions,
+  getDefaultElementSpan,
   getDefaultTableSpan,
   moveTableOnFloorGrid,
+  reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
   resolveFloorTableRects,
 } from './floorMap';
@@ -54,12 +56,28 @@ describe('floorMap domain helpers', () => {
     }
   });
 
-  it('clamps grid dimensions inside fine floor-map bounds', () => {
+  it('reconciles rooms independently per floor/zone without cross-room collisions', () => {
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', { zone: 'Salón', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+      makeTable('t2', { zone: 'Piso 2', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+      makeTable('t3', { zone: 'Terraza', gridX: 0, gridY: 0, spanW: 4, spanH: 2 }),
+    ];
+
+    const reconciled = reconcileFloorRoomsAndTables(tables, []);
+    expect(reconciled.rooms.map((r) => r.name)).toEqual(['Salón', 'Piso 2', 'Terraza']);
+    // All three tables keep (0, 0) in their own independent rooms
+    expect(reconciled.tables.every((t) => t.gridX === 0 && t.gridY === 0)).toBe(true);
+    expect(new Set(reconciled.tables.map((t) => t.roomId)).size).toBe(3);
+  });
+
+  it('clamps grid dimensions inside fine floor-map bounds and provides element defaults', () => {
     expect(clampFloorGridConfig(2, 40)).toEqual({ cols: 8, rows: 24 });
     expect(clampFloorGridConfig(14, 10)).toEqual({ cols: 14, rows: 10 });
     expect(getDefaultTableSpan('RECTANGLE')).toEqual({ spanW: 4, spanH: 2 });
     expect(getDefaultTableSpan('OVAL')).toEqual({ spanW: 4, spanH: 2 });
     expect(getDefaultTableSpan('ROUND')).toEqual({ spanW: 2, spanH: 2 });
+    expect(getDefaultElementSpan('WALL')).toMatchObject({ spanW: 4, spanH: 1 });
+    expect(getDefaultElementSpan('STAIRS')).toMatchObject({ spanW: 2, spanH: 2 });
   });
 
   it('moves tables flush side-by-side, auto-grows bounds, and swaps on collision', () => {
@@ -68,12 +86,10 @@ describe('floorMap domain helpers', () => {
       makeTable('t2', { gridX: 4, gridY: 2, spanW: 2, spanH: 2 }),
     ];
 
-    // Place t1 flush next to t2 at (2, 2)
     const flush = moveTableOnFloorGrid(tables, 't1', 2, 2, { cols: 12, rows: 10 });
     expect(flush.tables[0]).toMatchObject({ gridX: 2, gridY: 2 });
     expect(flush.tables[1]).toMatchObject({ gridX: 4, gridY: 2 });
 
-    // Drag past bottom edge -> grows rows automatically
     const grown = moveTableOnFloorGrid(flush.tables, 't1', 2, 10, {
       cols: 12,
       rows: 10,
@@ -81,7 +97,6 @@ describe('floorMap domain helpers', () => {
     expect(grown.rows).toBe(12);
     expect(grown.tables[0]).toMatchObject({ gridX: 2, gridY: 10 });
 
-    // Swap when dragged onto single colliding table
     const swapped = moveTableOnFloorGrid(tables, 't1', 4, 2, { cols: 12, rows: 10 });
     expect(swapped.tables[0]).toMatchObject({ gridX: 4, gridY: 2 });
     expect(swapped.tables[1]).toMatchObject({ gridX: 0, gridY: 0 });

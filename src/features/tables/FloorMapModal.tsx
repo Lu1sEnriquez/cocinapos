@@ -11,6 +11,7 @@ import {
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { buildWaiterTableModels } from '@/domain/kitchen/waiterRound';
+import type { FloorRoom } from '@/domain/tables/floorMap';
 import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
@@ -19,13 +20,12 @@ import type { FloorTableVisualStatus } from './TableShapeSvg';
 
 interface FloorMapModalProps {
   visible: boolean;
+  rooms: readonly FloorRoom[];
   tables: readonly SeedDiningTable[];
   openOrders: readonly PersistedOrderRecord[];
   activeTableId: string | null;
   enableFloorMap: boolean;
   showChairs?: boolean;
-  gridCols: number;
-  gridRows: number;
   showTableZoneAndCapacity: boolean;
   onToggleFloorMap: (next: boolean) => void;
   onSelectTable: (tableId: string | null) => void;
@@ -34,39 +34,35 @@ interface FloorMapModalProps {
 
 export function FloorMapModal({
   visible,
+  rooms,
   tables,
   openOrders,
   activeTableId,
   enableFloorMap,
   showChairs = false,
-  gridCols,
-  gridRows,
   showTableZoneAndCapacity,
   onToggleFloorMap,
   onSelectTable,
   onClose,
 }: FloorMapModalProps) {
   const { colors } = useAppTheme();
-  const [selectedZone, setSelectedZone] = useState<string>('ALL');
+  const initialRoom = useMemo(() => {
+    if (activeTableId) {
+      const tbl = tables.find((t) => t.id === activeTableId);
+      if (tbl?.roomId && rooms.some((r) => r.id === tbl.roomId)) {
+        return tbl.roomId;
+      }
+    }
+    return rooms[0]?.id ?? 'ALL';
+  }, [activeTableId, tables, rooms]);
+
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(initialRoom);
   const [nowMs] = useState(() => Date.now());
 
   const tableModels = useMemo(
     () => buildWaiterTableModels(tables, openOrders),
     [tables, openOrders]
   );
-
-  const zones = useMemo(() => {
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const t of tables) {
-      const z = t.zone.trim();
-      if (z && !seen.has(z)) {
-        seen.add(z);
-        list.push(z);
-      }
-    }
-    return list;
-  }, [tables]);
 
   const statusByTableId = useMemo(() => {
     const map = new Map<string, FloorTableVisualStatus>();
@@ -85,17 +81,15 @@ export function FloorMapModal({
     return map;
   }, [tableModels, nowMs]);
 
-  const dimmedTableIds = useMemo(() => {
-    if (selectedZone === 'ALL') return undefined;
-    return new Set(
-      tables.filter((t) => t.zone.trim() !== selectedZone).map((t) => t.id)
-    );
-  }, [tables, selectedZone]);
+  const activeRoom =
+    selectedRoomId === 'ALL'
+      ? null
+      : (rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null);
 
   const filteredModels = useMemo(() => {
-    if (selectedZone === 'ALL') return tableModels;
-    return tableModels.filter((m) => m.table.zone.trim() === selectedZone);
-  }, [tableModels, selectedZone]);
+    if (!activeRoom) return tableModels;
+    return tableModels.filter((m) => m.table.roomId === activeRoom.id);
+  }, [tableModels, activeRoom]);
 
   if (!visible) return null;
 
@@ -114,7 +108,7 @@ export function FloorMapModal({
           <View style={styles.headerLeft}>
             <Utensils size={18} color={colors.primary} />
             <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-              Croquis del salón
+              {activeRoom ? activeRoom.name : 'Todos los salones'}
             </Text>
           </View>
 
@@ -179,35 +173,22 @@ export function FloorMapModal({
                   styles.zoneText,
                   { color: activeTableId === null ? colors.primary : colors.ink },
                 ]}>
-                Mostrador / Sin mesa
+                Mostrador
               </Text>
             </Pressable>
 
-            <Pressable
-              onPress={() => setSelectedZone('ALL')}
-              style={[
-                styles.zoneChip,
-                {
-                  borderColor: selectedZone === 'ALL' ? colors.primary : colors.borderStrong,
-                  backgroundColor:
-                    selectedZone === 'ALL' ? colors.primary : colors.surfaceSubtle,
-                },
-              ]}>
-              <Text
-                style={[
-                  styles.zoneText,
-                  { color: selectedZone === 'ALL' ? '#FFFFFF' : colors.ink },
-                ]}>
-                Todas
-              </Text>
-            </Pressable>
-
-            {zones.map((z) => {
-              const active = selectedZone === z;
+            {rooms.map((rm) => {
+              const active = activeRoom?.id === rm.id;
+              const hasReadyInRoom = tableModels.some(
+                (m) => m.table.roomId === rm.id && (m.summary?.readyCount ?? 0) > 0
+              );
+              const occupiedCount = tableModels.filter(
+                (m) => m.table.roomId === rm.id && Boolean(m.openOrder)
+              ).length;
               return (
                 <Pressable
-                  key={z}
-                  onPress={() => setSelectedZone(z)}
+                  key={rm.id}
+                  onPress={() => setSelectedRoomId(rm.id)}
                   style={[
                     styles.zoneChip,
                     {
@@ -215,38 +196,106 @@ export function FloorMapModal({
                       backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                     },
                   ]}>
+                  {hasReadyInRoom ? (
+                    <View
+                      style={[
+                        styles.readyDot,
+                        { backgroundColor: active ? '#FFFFFF' : colors.success },
+                      ]}
+                    />
+                  ) : null}
                   <Text
                     style={[
                       styles.zoneText,
                       { color: active ? '#FFFFFF' : colors.ink },
                     ]}>
-                    {z}
+                    {rm.name}
+                    {occupiedCount > 0 ? ` (${occupiedCount})` : ''}
                   </Text>
                 </Pressable>
               );
             })}
+
+            {rooms.length > 1 ? (
+              <Pressable
+                onPress={() => setSelectedRoomId('ALL')}
+                style={[
+                  styles.zoneChip,
+                  {
+                    borderColor:
+                      selectedRoomId === 'ALL' ? colors.primary : colors.borderStrong,
+                    backgroundColor:
+                      selectedRoomId === 'ALL' ? colors.primary : colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.zoneText,
+                    { color: selectedRoomId === 'ALL' ? '#FFFFFF' : colors.ink },
+                  ]}>
+                  Ver todos
+                </Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
         </View>
 
         {enableFloorMap ? (
-          <View style={styles.mapFill}>
-            <FloorMapView
-              tables={tables}
-              gridCols={gridCols}
-              gridRows={gridRows}
-              editable={false}
-              fillHeight
-              showChairs={showChairs}
-              selectedTableId={activeTableId}
-              dimmedTableIds={dimmedTableIds}
-              statusByTableId={statusByTableId}
-              showZoneAndCapacity={showTableZoneAndCapacity}
-              onPressTable={(tableId) => {
-                onSelectTable(tableId);
-                onClose();
-              }}
-            />
-          </View>
+          activeRoom ? (
+            <View style={styles.mapFill}>
+              <FloorMapView
+                key={activeRoom.id}
+                tables={tables.filter((t) => t.roomId === activeRoom.id)}
+                elements={activeRoom.elements}
+                gridCols={activeRoom.cols}
+                gridRows={activeRoom.rows}
+                editable={false}
+                fillHeight
+                showZoomControls
+                showChairs={showChairs}
+                selectedTableId={activeTableId}
+                statusByTableId={statusByTableId}
+                showZoneAndCapacity={showTableZoneAndCapacity}
+                onPressTable={(tableId) => {
+                  onSelectTable(tableId);
+                  onClose();
+                }}
+              />
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={styles.stackedRoomsBody}>
+              {rooms.map((rm) => (
+                <View key={rm.id} style={styles.stackedRoomSection}>
+                  <Pressable
+                    onPress={() => setSelectedRoomId(rm.id)}
+                    style={styles.stackedRoomHeader}>
+                    <Text style={[styles.stackedRoomTitle, { color: colors.ink }]}>
+                      {rm.name}
+                    </Text>
+                    <Text style={[styles.stackedRoomAction, { color: colors.primary }]}>
+                      Abrir solo este →
+                    </Text>
+                  </Pressable>
+                  <FloorMapView
+                    tables={tables.filter((t) => t.roomId === rm.id)}
+                    elements={rm.elements}
+                    gridCols={rm.cols}
+                    gridRows={rm.rows}
+                    editable={false}
+                    showZoomControls={false}
+                    showChairs={showChairs}
+                    selectedTableId={activeTableId}
+                    statusByTableId={statusByTableId}
+                    showZoneAndCapacity={showTableZoneAndCapacity}
+                    onPressTable={(tableId) => {
+                      onSelectTable(tableId);
+                      onClose();
+                    }}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          )
         ) : (
           <ScrollView contentContainerStyle={styles.cardsBody}>
             <View style={styles.cardsGrid}>
@@ -371,10 +420,18 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   zoneChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 6,
+  },
+  readyDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
   },
   zoneText: {
     fontSize: 12,
@@ -382,6 +439,26 @@ const styles = StyleSheet.create({
   },
   mapFill: {
     flex: 1,
+  },
+  stackedRoomsBody: {
+    padding: 14,
+    gap: 16,
+  },
+  stackedRoomSection: {
+    gap: 8,
+  },
+  stackedRoomHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stackedRoomTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  stackedRoomAction: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   cardsBody: {
     padding: 14,

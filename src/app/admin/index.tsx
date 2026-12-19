@@ -155,6 +155,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     connectedDevices,
     kdsStationAssignments,
     taxChargeRules,
+    floorRooms,
     printers,
     autoPrintKitchenOnSend,
     setBrandTheme,
@@ -189,6 +190,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updateTable,
     moveTableOnFloor,
     resizeTableOnFloor,
+    addFloorRoom,
+    renameFloorRoom,
+    deleteFloorRoom,
+    addFloorElement,
+    updateFloorElement,
+    moveFloorElement,
+    resizeFloorElement,
+    deleteFloorElement,
     moveTableOrder,
     deleteTable,
     addDiningOption,
@@ -232,6 +241,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   // Tables & floor-map modal state
   const [floorMapEditorOpen, setFloorMapEditorOpen] = useState(false);
   const [floorEditorInitialEdit, setFloorEditorInitialEdit] = useState(false);
+  const [floorTargetRoomId, setFloorTargetRoomId] = useState<string | null>(null);
   const [returnToFloorEditor, setReturnToFloorEditor] = useState(false);
   const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
@@ -1887,8 +1897,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                     Croquis visual del salón
                   </Text>
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    Abre el mapa del salón para verlo y entra en modo edición para mover,
-                    unir o agregar mesas; el croquis crece automático si agregas más.
+                    {floorRooms.length} {floorRooms.length === 1 ? 'salón' : 'salones'}{' '}
+                    independientes (Piso 1, Terraza, Piso 2...). Abre el mapa para verlo
+                    y entra en modo edición para mover mesas, dibujar paredes o agregar
+                    salones.
                   </Text>
                 </View>
               </View>
@@ -2292,11 +2304,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
       <FloorMapEditorModal
         visible={floorMapEditorOpen}
+        rooms={floorRooms}
         tables={catalog.tables}
-        gridCols={posLayoutPrefs.floorMapCols}
-        gridRows={posLayoutPrefs.floorMapRows}
         showChairs={posLayoutPrefs.showFloorChairs}
         initialEditMode={floorEditorInitialEdit}
+        initialRoomId={floorTargetRoomId}
         onClose={() => {
           setFloorMapEditorOpen(false);
           setFloorEditorInitialEdit(false);
@@ -2305,6 +2317,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           updatePosLayoutPrefs({ showFloorChairs: next });
           patchDraftLayout({ showFloorChairs: next });
         }}
+        onAddRoom={addFloorRoom}
+        onRenameRoom={renameFloorRoom}
+        onDeleteRoom={deleteFloorRoom}
         onMoveTable={(tableId, gridX, gridY) => {
           moveTableOnFloor(tableId, gridX, gridY);
           setToast('Posición actualizada en el croquis');
@@ -2317,18 +2332,30 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           updateTable(tableId, patch);
           setToast('Mesa actualizada en el croquis');
         }}
-        onOpenNewTable={() => {
+        onAddElement={(roomId, type) => {
+          const el = addFloorElement(roomId, type);
+          return el ? el.id : null;
+        }}
+        onUpdateElement={updateFloorElement}
+        onMoveElement={moveFloorElement}
+        onResizeElement={resizeFloorElement}
+        onDeleteElement={deleteFloorElement}
+        onOpenNewTable={(roomId) => {
+          setFloorTargetRoomId(roomId);
           setEditingTableId(null);
           setReturnToFloorEditor(true);
           setFloorMapEditorOpen(false);
           setTableEditorOpen(true);
         }}
         onOpenEditTable={(tableId) => {
+          const targetTbl = catalog.tables.find((t) => t.id === tableId);
+          setFloorTargetRoomId(targetTbl?.roomId ?? null);
           setEditingTableId(tableId);
           setReturnToFloorEditor(true);
           setFloorMapEditorOpen(false);
           setTableEditorOpen(true);
         }}
+        onToast={setToast}
       />
 
       <TableEditorModal
@@ -2338,13 +2365,12 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             ? (catalog.tables.find((t) => t.id === editingTableId) ?? null)
             : null
         }
-        existingZones={Array.from(
-          new Set(
-            catalog.tables
-              .map((t) => t.zone.trim())
-              .filter((z) => z.length > 0)
-          )
-        )}
+        defaultZone={
+          floorTargetRoomId
+            ? floorRooms.find((r) => r.id === floorTargetRoomId)?.name
+            : undefined
+        }
+        existingZones={floorRooms.map((r) => r.name)}
         maxCols={posLayoutPrefs.floorMapCols}
         maxRows={posLayoutPrefs.floorMapRows}
         showChairs={posLayoutPrefs.showFloorChairs}
@@ -2373,6 +2399,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             addTable({
               name: input.name,
               zone: input.zone,
+              roomId: floorTargetRoomId ?? undefined,
               capacity: input.capacity,
               color: input.color,
               shape: input.shape,

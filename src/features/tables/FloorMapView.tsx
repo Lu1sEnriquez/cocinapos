@@ -1,11 +1,18 @@
-import { MoveDiagonal2 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  DoorOpen,
+  Maximize2,
+  Minus,
+  MoveDiagonal2,
+  Plus,
+} from 'lucide-react-native';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Animated,
   PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
@@ -13,9 +20,12 @@ import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
+  MAX_FLOOR_ZOOM,
   MAX_TABLE_SPAN,
+  MIN_FLOOR_ZOOM,
   MIN_TABLE_SPAN,
   resolveFloorTableRectsWithBounds,
+  type FloorElement,
   type TableGridRect,
 } from '@/domain/tables/floorMap';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -28,23 +38,28 @@ const BOARD_PADDING = 14;
 
 interface FloorMapViewProps {
   tables: readonly SeedDiningTable[];
+  elements?: readonly FloorElement[];
   gridCols: number;
   gridRows: number;
   editable?: boolean;
   showChairs?: boolean;
   fillHeight?: boolean;
-  zoomScale?: number;
+  showZoomControls?: boolean;
   selectedTableId?: string | null;
+  selectedElementId?: string | null;
   dimmedTableIds?: ReadonlySet<string>;
   statusByTableId?: ReadonlyMap<string, FloorTableVisualStatus>;
   showZoneAndCapacity?: boolean;
   onPressTable?: (tableId: string) => void;
+  onPressElement?: (elementId: string) => void;
   onMoveTable?: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable?: (tableId: string, spanW: number, spanH: number) => void;
+  onMoveElement?: (elementId: string, x: number, y: number) => void;
+  onResizeElement?: (elementId: string, spanW: number, spanH: number) => void;
 }
 
-interface TableInteractionCfg {
-  tableId: string;
+interface BoxInteractionCfg {
+  itemId: string;
   rect: TableGridRect;
   unitSize: number;
   editable: boolean;
@@ -55,7 +70,71 @@ interface TableInteractionCfg {
   onResizeAt: (spanW: number, spanH: number) => void;
 }
 
-const tableCfgRegistry = new Map<symbol, TableInteractionCfg>();
+const boxCfgRegistry = new Map<symbol, BoxInteractionCfg>();
+
+interface PinchTracker {
+  initialDist: number | null;
+  initialZoom: number;
+  currentZoom: number;
+  onZoomChange: (nextZoom: number) => void;
+  onLockScroll: (locked: boolean) => void;
+}
+
+const pinchRegistry = new Map<symbol, PinchTracker>();
+
+function getTwoTouchDist(
+  touches: readonly { pageX: number; pageY: number }[]
+): number {
+  const [a, b] = touches;
+  return Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+}
+
+function createPinchSession() {
+  const id = Symbol('floor-pinch');
+  const responder = PanResponder.create({
+    onStartShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
+    onMoveShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
+    onStartShouldSetPanResponderCapture: (evt) =>
+      evt.nativeEvent.touches.length >= 2,
+    onMoveShouldSetPanResponderCapture: (evt) =>
+      evt.nativeEvent.touches.length >= 2,
+    onPanResponderGrant: (evt) => {
+      const tracker = pinchRegistry.get(id);
+      if (!tracker || evt.nativeEvent.touches.length < 2) return;
+      tracker.onLockScroll(true);
+      tracker.initialDist = getTwoTouchDist(evt.nativeEvent.touches);
+      tracker.initialZoom = tracker.currentZoom;
+    },
+    onPanResponderMove: (evt) => {
+      const tracker = pinchRegistry.get(id);
+      if (!tracker || evt.nativeEvent.touches.length < 2) return;
+      const dist = getTwoTouchDist(evt.nativeEvent.touches);
+      if (!tracker.initialDist || tracker.initialDist < 10) {
+        tracker.initialDist = dist;
+        tracker.initialZoom = tracker.currentZoom;
+        return;
+      }
+      const next = Math.max(
+        MIN_FLOOR_ZOOM,
+        Math.min(MAX_FLOOR_ZOOM, tracker.initialZoom * (dist / tracker.initialDist))
+      );
+      tracker.onZoomChange(Number(next.toFixed(2)));
+    },
+    onPanResponderRelease: () => {
+      const tracker = pinchRegistry.get(id);
+      if (!tracker) return;
+      tracker.initialDist = null;
+      tracker.onLockScroll(false);
+    },
+    onPanResponderTerminate: () => {
+      const tracker = pinchRegistry.get(id);
+      if (!tracker) return;
+      tracker.initialDist = null;
+      tracker.onLockScroll(false);
+    },
+  });
+  return { id, panHandlers: responder.panHandlers };
+}
 
 function snapDropCoord(
   rect: TableGridRect,
@@ -93,30 +172,33 @@ function snapResizeSpan(
   return { spanW, spanH };
 }
 
-function createTableInteractionSession(
+function createBoxInteractionSession(
   setIsDragging: (dragging: boolean) => void,
   setIsResizing: (resizing: boolean) => void
 ) {
-  const id = Symbol('floor-table');
+  const id = Symbol('floor-box');
   const pan = new Animated.ValueXY({ x: 0, y: 0 });
   const scale = new Animated.Value(1);
 
   const dragResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => {
-      const cfg = tableCfgRegistry.get(id);
+    onStartShouldSetPanResponder: (evt) => {
+      if (evt.nativeEvent.touches.length >= 2) return false;
+      const cfg = boxCfgRegistry.get(id);
       return Boolean(cfg?.editable);
     },
-    onMoveShouldSetPanResponder: () => {
-      const cfg = tableCfgRegistry.get(id);
+    onMoveShouldSetPanResponder: (evt) => {
+      if (evt.nativeEvent.touches.length >= 2) return false;
+      const cfg = boxCfgRegistry.get(id);
       return Boolean(cfg?.editable);
     },
     onPanResponderGrant: () => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       if (!cfg?.editable) return;
       cfg.onLockScroll(true);
     },
-    onPanResponderMove: (_evt, gesture) => {
-      const cfg = tableCfgRegistry.get(id);
+    onPanResponderMove: (evt, gesture) => {
+      if (evt.nativeEvent.touches.length >= 2) return;
+      const cfg = boxCfgRegistry.get(id);
       if (!cfg?.editable) return;
       if (Math.hypot(gesture.dx, gesture.dy) > 6) {
         setIsDragging(true);
@@ -129,7 +211,7 @@ function createTableInteractionSession(
           gesture.dy
         );
         cfg.onHoverPreview({
-          tableId: cfg.tableId,
+          tableId: cfg.itemId,
           x,
           y,
           spanW: cfg.rect.spanW,
@@ -138,7 +220,7 @@ function createTableInteractionSession(
       }
     },
     onPanResponderRelease: (_evt, gesture) => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       pan.setValue({ x: 0, y: 0 });
       scale.setValue(1);
       setIsDragging(false);
@@ -160,7 +242,7 @@ function createTableInteractionSession(
       }
     },
     onPanResponderTerminate: () => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       pan.setValue({ x: 0, y: 0 });
       scale.setValue(1);
       setIsDragging(false);
@@ -175,14 +257,14 @@ function createTableInteractionSession(
     onMoveShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponderCapture: () => true,
     onPanResponderGrant: () => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       if (!cfg) return;
       cfg.onLockScroll(true);
       setIsResizing(true);
       cfg.onHoverPreview({ ...cfg.rect });
     },
     onPanResponderMove: (_evt, gesture) => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       if (!cfg) return;
       const { spanW, spanH } = snapResizeSpan(
         cfg.rect,
@@ -191,7 +273,7 @@ function createTableInteractionSession(
         gesture.dy
       );
       cfg.onHoverPreview({
-        tableId: cfg.tableId,
+        tableId: cfg.itemId,
         x: cfg.rect.x,
         y: cfg.rect.y,
         spanW,
@@ -199,7 +281,7 @@ function createTableInteractionSession(
       });
     },
     onPanResponderRelease: (_evt, gesture) => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       setIsResizing(false);
       cfg?.onHoverPreview(null);
       cfg?.onLockScroll(false);
@@ -215,7 +297,7 @@ function createTableInteractionSession(
       }
     },
     onPanResponderTerminate: () => {
-      const cfg = tableCfgRegistry.get(id);
+      const cfg = boxCfgRegistry.get(id);
       setIsResizing(false);
       cfg?.onHoverPreview(null);
       cfg?.onLockScroll(false);
@@ -231,50 +313,50 @@ function createTableInteractionSession(
   };
 }
 
-interface FloorTableSlotProps {
-  table: SeedDiningTable;
+interface DraggableBoxSlotProps {
+  itemId: string;
   rect: TableGridRect;
   unitSize: number;
   editable: boolean;
-  showChairs: boolean;
   isSelected: boolean;
-  dimmed: boolean;
-  status?: FloorTableVisualStatus;
-  showZoneAndCapacity: boolean;
+  baseZIndex: number;
   primaryColor: string;
   onPress: () => void;
   onLockScroll: (locked: boolean) => void;
   onHoverPreview: (preview: TableGridRect | null) => void;
   onDropAt: (gridX: number, gridY: number) => void;
   onResizeAt: (spanW: number, spanH: number) => void;
+  renderContent: (dims: {
+    width: number;
+    height: number;
+    isDragging: boolean;
+  }) => ReactNode;
 }
 
-function FloorTableSlot({
-  table,
+function DraggableBoxSlot({
+  itemId,
   rect,
   unitSize,
   editable,
-  showChairs,
   isSelected,
-  dimmed,
-  status,
-  showZoneAndCapacity,
+  baseZIndex,
   primaryColor,
   onPress,
   onLockScroll,
   onHoverPreview,
   onDropAt,
   onResizeAt,
-}: FloorTableSlotProps) {
+  renderContent,
+}: DraggableBoxSlotProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [session] = useState(() =>
-    createTableInteractionSession(setIsDragging, setIsResizing)
+    createBoxInteractionSession(setIsDragging, setIsResizing)
   );
 
   useEffect(() => {
-    tableCfgRegistry.set(session.id, {
-      tableId: table.id,
+    boxCfgRegistry.set(session.id, {
+      itemId,
       rect,
       unitSize,
       editable,
@@ -285,11 +367,11 @@ function FloorTableSlot({
       onResizeAt,
     });
     return () => {
-      tableCfgRegistry.delete(session.id);
+      boxCfgRegistry.delete(session.id);
     };
   }, [
     session.id,
-    table.id,
+    itemId,
     rect,
     unitSize,
     editable,
@@ -305,20 +387,6 @@ function FloorTableSlot({
   const baseLeft = BOARD_PADDING + rect.x * unitSize;
   const baseTop = BOARD_PADDING + rect.y * unitSize;
 
-  const innerContent = (
-    <TableShapeSvg
-      table={table}
-      width={itemW}
-      height={itemH}
-      status={status}
-      showChairs={showChairs}
-      showZoneAndCapacity={showZoneAndCapacity}
-      isSelected={isSelected}
-      isDragging={isDragging}
-      dimmed={dimmed}
-    />
-  );
-
   return (
     <Animated.View
       {...(editable ? session.dragHandlers : undefined)}
@@ -329,7 +397,7 @@ function FloorTableSlot({
           top: baseTop,
           width: itemW,
           height: itemH,
-          zIndex: isDragging || isResizing ? 40 : isSelected ? 25 : 10,
+          zIndex: isDragging || isResizing ? 45 : isSelected ? 30 : baseZIndex,
           transform: [
             { translateX: session.pan.x },
             { translateY: session.pan.y },
@@ -338,24 +406,21 @@ function FloorTableSlot({
         },
       ]}>
       {editable ? (
-        <View style={styles.tableHitbox}>{innerContent}</View>
+        <View style={styles.tableHitbox}>
+          {renderContent({ width: itemW, height: itemH, isDragging })}
+        </View>
       ) : (
         <Pressable
           onPress={onPress}
           style={({ pressed }) => [styles.tableHitbox, pressed && { opacity: 0.85 }]}>
-          {innerContent}
+          {renderContent({ width: itemW, height: itemH, isDragging: false })}
         </Pressable>
       )}
 
       {editable && isSelected && !isDragging ? (
-        <View
-          {...session.resizeHandlers}
-          style={[styles.resizeHandleWrap]}>
+        <View {...session.resizeHandlers} style={styles.resizeHandleWrap}>
           <View
-            style={[
-              styles.resizeHandleDot,
-              { backgroundColor: primaryColor },
-            ]}>
+            style={[styles.resizeHandleDot, { backgroundColor: primaryColor }]}>
             <MoveDiagonal2 size={12} color="#FFFFFF" />
           </View>
         </View>
@@ -364,26 +429,171 @@ function FloorTableSlot({
   );
 }
 
+function FloorElementVisual({
+  element,
+  width,
+  height,
+  isSelected,
+}: {
+  element: FloorElement;
+  width: number;
+  height: number;
+  isSelected: boolean;
+}) {
+  const { colors, isDark } = useAppTheme();
+
+  if (element.type === 'WALL') {
+    const isHorizontal = width >= height;
+    return (
+      <View style={[styles.elementWrap, { width, height }]}>
+        <View
+          style={[
+            styles.wallBeam,
+            isHorizontal
+              ? { width: width - 2, height: Math.max(12, Math.min(20, height * 0.48)) }
+              : { height: height - 2, width: Math.max(12, Math.min(20, width * 0.48)) },
+            {
+              backgroundColor:
+                element.color ?? (isDark ? '#64748B' : '#334155'),
+              borderColor: isSelected ? colors.primary : 'transparent',
+              borderWidth: isSelected ? 2 : 0,
+            },
+          ]}
+        />
+      </View>
+    );
+  }
+
+  if (element.type === 'DOOR') {
+    return (
+      <View
+        style={[
+          styles.elementWrap,
+          styles.doorFrame,
+          {
+            width: Math.max(24, width - 4),
+            height: Math.max(20, height - 4),
+            borderColor: isSelected ? colors.primary : colors.borderStrong,
+            backgroundColor: isDark
+              ? 'rgba(56, 189, 248, 0.12)'
+              : 'rgba(14, 165, 233, 0.09)',
+          },
+        ]}>
+        <DoorOpen size={14} color={isSelected ? colors.primary : colors.inkSecondary} />
+        {width >= 60 && element.label ? (
+          <Text
+            style={[styles.elementLabel, { color: colors.inkSecondary }]}
+            numberOfLines={1}>
+            {element.label}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (element.type === 'STAIRS') {
+    return (
+      <View
+        style={[
+          styles.elementWrap,
+          styles.stairsBox,
+          {
+            width: Math.max(28, width - 4),
+            height: Math.max(28, height - 4),
+            borderColor: isSelected ? colors.primary : colors.borderStrong,
+            backgroundColor: isDark ? '#1E293B' : '#E2E8F0',
+          },
+        ]}>
+        <View style={styles.stairsSteps}>
+          {[0, 1, 2, 3].map((stepIdx) => (
+            <View
+              key={stepIdx}
+              style={[
+                styles.stairStepBar,
+                { backgroundColor: isDark ? '#475569' : '#94A3B8' },
+              ]}
+            />
+          ))}
+        </View>
+        {element.label ? (
+          <Text
+            style={[styles.elementLabel, { color: colors.ink }]}
+            numberOfLines={1}>
+            {element.label}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (element.type === 'PILLAR') {
+    const side = Math.max(18, Math.min(width, height) - 8);
+    return (
+      <View style={[styles.elementWrap, { width, height }]}>
+        <View
+          style={[
+            styles.pillarBlock,
+            {
+              width: side,
+              height: side,
+              backgroundColor: isDark ? '#475569' : '#475569',
+              borderColor: isSelected ? colors.primary : '#1E293B',
+              borderWidth: isSelected ? 2.5 : 1,
+            },
+          ]}
+        />
+      </View>
+    );
+  }
+
+  // BAR / Counter
+  return (
+    <View
+      style={[
+        styles.elementWrap,
+        styles.barBox,
+        {
+          width: Math.max(32, width - 4),
+          height: Math.max(28, height - 4),
+          backgroundColor: element.color ?? (isDark ? '#334155' : '#475569'),
+          borderColor: isSelected ? colors.primary : isDark ? '#64748B' : '#1E293B',
+          borderWidth: isSelected ? 2.5 : 1,
+        },
+      ]}>
+      <Text style={styles.barText} numberOfLines={1}>
+        {element.label || 'Barra'}
+      </Text>
+    </View>
+  );
+}
+
 export function FloorMapView({
   tables,
+  elements = [],
   gridCols,
   gridRows,
   editable = false,
   showChairs = false,
   fillHeight = false,
-  zoomScale = 1,
+  showZoomControls = true,
   selectedTableId = null,
+  selectedElementId = null,
   dimmedTableIds,
   statusByTableId,
   showZoneAndCapacity = true,
   onPressTable,
+  onPressElement,
   onMoveTable,
   onResizeTable,
+  onMoveElement,
+  onResizeElement,
 }: FloorMapViewProps) {
   const { colors, isDark } = useAppTheme();
   const [containerWidth, setContainerWidth] = useState(0);
   const [hoverPreview, setHoverPreview] = useState<TableGridRect | null>(null);
   const [scrollLocked, setScrollLocked] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pinchSession] = useState(() => createPinchSession());
 
   const resolved = useMemo(
     () =>
@@ -394,18 +604,45 @@ export function FloorMapView({
     [tables, gridCols, gridRows]
   );
 
-  // Give extra breathing room at bottom/right while editing so dragging grows easily
+  // Expand canvas dynamically to cover elements + drag buffer
   const displayCols = useMemo(() => {
+    let maxElRight = 0;
+    for (const el of elements) {
+      maxElRight = Math.max(maxElRight, el.x + el.spanW);
+    }
     const extra = editable ? 2 : 0;
     const previewRight = hoverPreview ? hoverPreview.x + hoverPreview.spanW : 0;
-    return Math.min(MAX_FLOOR_COLS, Math.max(resolved.cols + extra, previewRight));
-  }, [resolved.cols, editable, hoverPreview]);
+    return Math.min(
+      MAX_FLOOR_COLS,
+      Math.max(resolved.cols + extra, maxElRight + extra, previewRight)
+    );
+  }, [resolved.cols, elements, editable, hoverPreview]);
 
   const displayRows = useMemo(() => {
+    let maxElBottom = 0;
+    for (const el of elements) {
+      maxElBottom = Math.max(maxElBottom, el.y + el.spanH);
+    }
     const extra = editable ? 2 : 0;
     const previewBottom = hoverPreview ? hoverPreview.y + hoverPreview.spanH : 0;
-    return Math.min(MAX_FLOOR_ROWS, Math.max(resolved.rows + extra, previewBottom));
-  }, [resolved.rows, editable, hoverPreview]);
+    return Math.min(
+      MAX_FLOOR_ROWS,
+      Math.max(resolved.rows + extra, maxElBottom + extra, previewBottom)
+    );
+  }, [resolved.rows, elements, editable, hoverPreview]);
+
+  useEffect(() => {
+    pinchRegistry.set(pinchSession.id, {
+      initialDist: null,
+      initialZoom: zoom,
+      currentZoom: zoom,
+      onZoomChange: setZoom,
+      onLockScroll: setScrollLocked,
+    });
+    return () => {
+      pinchRegistry.delete(pinchSession.id);
+    };
+  }, [pinchSession.id, zoom]);
 
   const handleLayout = (evt: LayoutChangeEvent) => {
     const nextWidth = Math.floor(evt.nativeEvent.layout.width);
@@ -418,9 +655,23 @@ export function FloorMapView({
   const fitUnitSize = Math.floor(
     (baseAvailable - BOARD_PADDING * 2) / Math.max(8, resolved.cols)
   );
-  const unitSize = Math.round(
-    Math.max(46, Math.min(68, fitUnitSize)) * zoomScale
+  const baseUnitSize = Math.max(44, Math.min(66, fitUnitSize));
+  const unitSize = Math.max(
+    24,
+    Math.min(110, Math.round(baseUnitSize * zoom))
   );
+
+  const handleFitRoom = () => {
+    const neededCols = Math.max(resolved.cols, displayCols - (editable ? 2 : 0));
+    const exactFitUnit = Math.floor(
+      (baseAvailable - BOARD_PADDING * 2) / Math.max(4, neededCols)
+    );
+    const targetZoom = Math.max(
+      MIN_FLOOR_ZOOM,
+      Math.min(MAX_FLOOR_ZOOM, Number((exactFitUnit / baseUnitSize).toFixed(2)))
+    );
+    setZoom(targetZoom);
+  };
 
   const boardWidth = BOARD_PADDING * 2 + displayCols * unitSize;
   const boardHeight = BOARD_PADDING * 2 + displayRows * unitSize;
@@ -433,15 +684,15 @@ export function FloorMapView({
   const floorBg = isDark ? '#0B1220' : '#EAEFF5';
   const subtleGuide = isDark
     ? 'rgba(148, 163, 184, 0.08)'
-    : 'rgba(15, 23, 42, 0.05)';
+    : 'rgba(15, 23, 42, 0.055)';
 
-  // Major 2-unit blocks keep the editor grid ultra-calm while preserving 1-unit snapping
   const majorCols = Math.ceil(displayCols / 2);
   const majorRows = Math.ceil(displayRows / 2);
 
   return (
     <View
       onLayout={handleLayout}
+      {...pinchSession.panHandlers}
       style={[
         styles.outerFrame,
         fillHeight && styles.outerFill,
@@ -468,7 +719,6 @@ export function FloorMapView({
                 height: boardHeight,
               },
             ]}>
-            {/* Ultra-subtle 2-unit alignment lines shown ONLY in edit mode */}
             {editable
               ? Array.from({ length: majorRows }).map((_, rIdx) =>
                   Array.from({ length: majorCols }).map((__, cIdx) => (
@@ -480,8 +730,14 @@ export function FloorMapView({
                         {
                           left: BOARD_PADDING + cIdx * unitSize * 2,
                           top: BOARD_PADDING + rIdx * unitSize * 2,
-                          width: Math.min(unitSize * 2, (displayCols - cIdx * 2) * unitSize),
-                          height: Math.min(unitSize * 2, (displayRows - rIdx * 2) * unitSize),
+                          width: Math.min(
+                            unitSize * 2,
+                            (displayCols - cIdx * 2) * unitSize
+                          ),
+                          height: Math.min(
+                            unitSize * 2,
+                            (displayRows - rIdx * 2) * unitSize
+                          ),
                           borderColor: subtleGuide,
                         },
                       ]}
@@ -490,7 +746,6 @@ export function FloorMapView({
                 )
               : null}
 
-            {/* Snap/Resize target outline while dragging or resizing */}
             {editable && hoverPreview ? (
               <View
                 pointerEvents="none"
@@ -508,33 +763,155 @@ export function FloorMapView({
               />
             ) : null}
 
+            {/* Architectural Elements (Walls, Bars, Doors, Stairs, Pillars) */}
+            {elements.map((el) => {
+              const elRect: TableGridRect = {
+                tableId: el.id,
+                x: el.x,
+                y: el.y,
+                spanW: el.spanW,
+                spanH: el.spanH,
+              };
+              const isSel = selectedElementId === el.id;
+              if (!editable) {
+                return (
+                  <View
+                    key={el.id}
+                    pointerEvents="none"
+                    style={[
+                      styles.tableSlotAbs,
+                      {
+                        left: BOARD_PADDING + el.x * unitSize,
+                        top: BOARD_PADDING + el.y * unitSize,
+                        width: el.spanW * unitSize,
+                        height: el.spanH * unitSize,
+                        zIndex: 3,
+                      },
+                    ]}>
+                    <FloorElementVisual
+                      element={el}
+                      width={el.spanW * unitSize}
+                      height={el.spanH * unitSize}
+                      isSelected={false}
+                    />
+                  </View>
+                );
+              }
+              return (
+                <DraggableBoxSlot
+                  key={el.id}
+                  itemId={el.id}
+                  rect={elRect}
+                  unitSize={unitSize}
+                  editable={editable}
+                  isSelected={isSel}
+                  baseZIndex={4}
+                  primaryColor={colors.primary}
+                  onPress={() => onPressElement?.(el.id)}
+                  onLockScroll={setScrollLocked}
+                  onHoverPreview={setHoverPreview}
+                  onDropAt={(nx, ny) => onMoveElement?.(el.id, nx, ny)}
+                  onResizeAt={(sw, sh) => onResizeElement?.(el.id, sw, sh)}
+                  renderContent={({ width, height }) => (
+                    <FloorElementVisual
+                      element={el}
+                      width={width}
+                      height={height}
+                      isSelected={isSel}
+                    />
+                  )}
+                />
+              );
+            })}
+
+            {/* Dining Tables */}
             {tables.map((tbl) => {
               const rect = rectByTableId.get(tbl.id);
               if (!rect) return null;
+              const isSel = selectedTableId === tbl.id;
               return (
-                <FloorTableSlot
+                <DraggableBoxSlot
                   key={tbl.id}
-                  table={tbl}
+                  itemId={tbl.id}
                   rect={rect}
                   unitSize={unitSize}
                   editable={editable}
-                  showChairs={showChairs}
-                  isSelected={selectedTableId === tbl.id}
-                  dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
-                  status={statusByTableId?.get(tbl.id)}
-                  showZoneAndCapacity={showZoneAndCapacity}
+                  isSelected={isSel}
+                  baseZIndex={12}
                   primaryColor={colors.primary}
                   onPress={() => onPressTable?.(tbl.id)}
                   onLockScroll={setScrollLocked}
                   onHoverPreview={setHoverPreview}
                   onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
                   onResizeAt={(sw, sh) => onResizeTable?.(tbl.id, sw, sh)}
+                  renderContent={({ width, height, isDragging }) => (
+                    <TableShapeSvg
+                      table={tbl}
+                      width={width}
+                      height={height}
+                      status={statusByTableId?.get(tbl.id)}
+                      showChairs={showChairs}
+                      showZoneAndCapacity={showZoneAndCapacity}
+                      isSelected={isSel}
+                      isDragging={isDragging}
+                      dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
+                    />
+                  )}
                 />
               );
             })}
           </View>
         </ScrollView>
       </ScrollView>
+
+      {/* Floating Working Zoom Pill */}
+      {showZoomControls ? (
+        <View
+          style={[
+            styles.zoomBar,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.borderStrong,
+            },
+          ]}>
+          <Pressable
+            onPress={() =>
+              setZoom((z) =>
+                Math.max(MIN_FLOOR_ZOOM, Number((z - 0.15).toFixed(2)))
+              )
+            }
+            hitSlop={6}
+            style={styles.zoomIconBtn}>
+            <Minus size={14} color={colors.ink} />
+          </Pressable>
+
+          <Pressable onPress={() => setZoom(1)} style={styles.zoomLabelBtn}>
+            <Text style={[styles.zoomLabelText, { color: colors.ink }]}>
+              {Math.round(zoom * 100)}%
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() =>
+              setZoom((z) =>
+                Math.min(MAX_FLOOR_ZOOM, Number((z + 0.15).toFixed(2)))
+              )
+            }
+            hitSlop={6}
+            style={styles.zoomIconBtn}>
+            <Plus size={14} color={colors.ink} />
+          </Pressable>
+
+          <View style={[styles.zoomSep, { backgroundColor: colors.border }]} />
+
+          <Pressable
+            onPress={handleFitRoom}
+            hitSlop={6}
+            style={styles.zoomIconBtn}>
+            <Maximize2 size={13} color={colors.primary} />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -544,6 +921,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     overflow: 'hidden',
+    position: 'relative',
   },
   outerFill: {
     flex: 1,
@@ -601,5 +979,87 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
+  },
+  elementWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wallBeam: {
+    borderRadius: 5,
+  },
+  doorFrame: {
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    flexDirection: 'row',
+    gap: 4,
+    paddingHorizontal: 6,
+  },
+  stairsBox: {
+    borderRadius: 8,
+    borderWidth: 1,
+    padding: 5,
+    gap: 4,
+  },
+  stairsSteps: {
+    width: '100%',
+    gap: 3,
+  },
+  stairStepBar: {
+    height: 3,
+    borderRadius: 2,
+    width: '100%',
+  },
+  pillarBlock: {
+    borderRadius: 5,
+  },
+  barBox: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+  },
+  barText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  elementLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  zoomBar: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    gap: 2,
+    elevation: 4,
+    zIndex: 55,
+  },
+  zoomIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomLabelBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  zoomLabelText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  zoomSep: {
+    width: 1,
+    height: 16,
+    marginHorizontal: 2,
   },
 });

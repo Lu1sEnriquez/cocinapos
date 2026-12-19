@@ -49,6 +49,7 @@ export type TableShape = 'SQUARE' | 'RECTANGLE' | 'ROUND' | 'OVAL';
 export interface SeedDiningTable {
   id: string;
   storeId: string;
+  roomId?: string;
   zone: string;
   name: string;
   capacity: number;
