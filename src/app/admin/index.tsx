@@ -1896,13 +1896,13 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               <View style={styles.floorHeaderRow}>
                 <View style={styles.switchInfo}>
                   <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                    Croquis visual del salón
+                    Croquis visual de salas
                   </Text>
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    {floorRooms.length} {floorRooms.length === 1 ? 'salón' : 'salones'}{' '}
-                    independientes (Piso 1, Terraza, Piso 2...). Abre el mapa para verlo
-                    y entra en modo edición para mover mesas, dibujar paredes o agregar
-                    salones.
+                    {floorRooms.length} {floorRooms.length === 1 ? 'sala' : 'salas'}{' '}
+                    independientes (Sala principal, Terraza, Piso 2...). Abre el mapa para
+                    verlo y entra en modo edición para mover mesas, dibujar paredes o
+                    administrar salas.
                   </Text>
                 </View>
               </View>
@@ -2024,7 +2024,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                           {tbl.name}
                         </Text>
                         <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
-                          {tbl.zone || 'Salón'} · {tbl.capacity} pers.
+                          {tbl.zone || 'Sala'} · {tbl.capacity} pers.
                         </Text>
                       </View>
                     </View>
@@ -2322,6 +2322,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         onAddRoom={addFloorRoom}
         onRenameRoom={renameFloorRoom}
         onDeleteRoom={deleteFloorRoom}
+        onDeleteTable={deleteTable}
         onMoveTable={(tableId, gridX, gridY) => {
           moveTableOnFloor(tableId, gridX, gridY);
           setToast('Posición actualizada en el croquis');

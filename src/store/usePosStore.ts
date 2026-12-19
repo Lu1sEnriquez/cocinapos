@@ -565,7 +565,10 @@ interface PosStoreState {
   setFloorMapDimensions: (cols: number, rows: number) => void;
   addFloorRoom: (name: string) => FloorRoom | null;
   renameFloorRoom: (roomId: string, name: string) => void;
-  deleteFloorRoom: (roomId: string) => void;
+  deleteFloorRoom: (
+    roomId: string,
+    options?: { mode?: 'MOVE_TABLES' | 'DELETE_TABLES'; targetRoomId?: string }
+  ) => void;
   addFloorElement: (
     roomId: string,
     type: FloorElementType,
@@ -4993,22 +4996,86 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate('FLOOR');
     },
 
-    deleteFloorRoom: (roomId) => {
-      const { catalog, floorRooms } = get();
+    deleteFloorRoom: (roomId, options) => {
+      const { catalog, floorRooms, orders, posLayoutPrefs } = get();
       if (!catalog) return;
       if (floorRooms.length <= 1) {
-        throw new Error('Debe existir al menos un salón en el croquis.');
+        throw new Error('Debe existir al menos una sala en el croquis.');
       }
-      const hasTables = catalog.tables.some((t) => t.roomId === roomId);
-      if (hasTables) {
+
+      const roomTables = catalog.tables.filter((t) => t.roomId === roomId);
+      const remainingRooms = floorRooms
+        .filter((r) => r.id !== roomId)
+        .map((r, i) => ({ ...r, sortOrder: i + 1 }));
+
+      if (roomTables.length > 0) {
+        const roomTableIds = new Set(roomTables.map((t) => t.id));
+        const hasOpenOrder = orders.some(
+          (o) => o.status === 'OPEN' && roomTableIds.has(o.tableId ?? '')
+        );
+        if (hasOpenOrder) {
+          throw new Error(
+            'No puedes eliminar una sala que tiene mesas con ticket abierto.'
+          );
+        }
+
+        const effectiveMode =
+          options?.mode ?? (options?.targetRoomId ? 'MOVE_TABLES' : undefined);
+
+        if (effectiveMode === 'DELETE_TABLES') {
+          set({
+            floorRooms: remainingRooms,
+            catalog: {
+              ...catalog,
+              tables: catalog.tables.filter((t) => t.roomId !== roomId),
+            },
+          });
+          broadcastSharedCatalogUpdate('FLOOR');
+          return;
+        }
+
+        if (effectiveMode === 'MOVE_TABLES') {
+          const targetRoom =
+            remainingRooms.find((r) => r.id === options?.targetRoomId) ??
+            remainingRooms[0];
+          if (!targetRoom) {
+            throw new Error('Debe existir al menos una sala en el croquis.');
+          }
+          const reassignedTables = catalog.tables.map((t) =>
+            t.roomId === roomId
+              ? {
+                  ...t,
+                  roomId: targetRoom.id,
+                  zone: targetRoom.name,
+                  gridX: undefined,
+                  gridY: undefined,
+                }
+              : t
+          );
+          const reconciled = reconcileFloorRoomsAndTables(
+            reassignedTables,
+            remainingRooms,
+            posLayoutPrefs.floorMapCols,
+            posLayoutPrefs.floorMapRows
+          );
+          set({
+            floorRooms: reconciled.rooms,
+            catalog: {
+              ...catalog,
+              tables: reconciled.tables,
+            },
+          });
+          broadcastSharedCatalogUpdate('FLOOR');
+          return;
+        }
+
         throw new Error(
-          'Mueve o elimina primero las mesas de este salón antes de borrarlo.'
+          'Esta sala tiene mesas asignadas. Elige moverlas o eliminarlas.'
         );
       }
+
       set({
-        floorRooms: floorRooms
-          .filter((r) => r.id !== roomId)
-          .map((r, i) => ({ ...r, sortOrder: i + 1 })),
+        floorRooms: remainingRooms,
       });
       broadcastSharedCatalogUpdate('FLOOR');
     },

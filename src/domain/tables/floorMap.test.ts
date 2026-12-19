@@ -180,4 +180,48 @@ describe('floorMap domain helpers', () => {
     });
     expect(oval8).toHaveLength(8);
   });
+
+  it('places tables moved from a deleted room into a target room without overlapping existing tables', () => {
+    const initial = reconcileFloorRoomsAndTables(
+      [
+        makeTable('t1', { zone: 'Sala principal', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+        makeTable('t2', { zone: 'Terraza', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+        makeTable('t3', { zone: 'Terraza', gridX: 2, gridY: 0, spanW: 4, spanH: 2 }),
+      ],
+      []
+    );
+    const targetRoom = initial.rooms.find((r) => r.name === 'Sala principal')!;
+    const removedRoom = initial.rooms.find((r) => r.name === 'Terraza')!;
+
+    const reassigned = initial.tables.map((t) =>
+      t.roomId === removedRoom.id
+        ? { ...t, roomId: targetRoom.id, zone: targetRoom.name, gridX: undefined, gridY: undefined }
+        : t
+    );
+    const afterDelete = reconcileFloorRoomsAndTables(
+      reassigned,
+      initial.rooms.filter((r) => r.id !== removedRoom.id)
+    );
+
+    expect(afterDelete.rooms).toHaveLength(1);
+    expect(afterDelete.tables.every((t) => t.roomId === targetRoom.id)).toBe(true);
+    // Existing table t1 retains its original (0, 0) slot
+    expect(afterDelete.tables.find((t) => t.id === 't1')).toMatchObject({
+      gridX: 0,
+      gridY: 0,
+    });
+    // No pair of tables overlaps in targetRoom
+    for (let i = 0; i < afterDelete.tables.length; i += 1) {
+      for (let j = i + 1; j < afterDelete.tables.length; j += 1) {
+        const a = afterDelete.tables[i];
+        const b = afterDelete.tables[j];
+        const overlap =
+          (a.gridX ?? 0) < (b.gridX ?? 0) + (b.spanW ?? 2) &&
+          (a.gridX ?? 0) + (a.spanW ?? 2) > (b.gridX ?? 0) &&
+          (a.gridY ?? 0) < (b.gridY ?? 0) + (b.spanH ?? 2) &&
+          (a.gridY ?? 0) + (a.spanH ?? 2) > (b.gridY ?? 0);
+        expect(overlap).toBe(false);
+      }
+    }
+  });
 });

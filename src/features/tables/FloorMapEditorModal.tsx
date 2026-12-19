@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   Eye,
   Pencil,
   Plus,
@@ -7,9 +8,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -60,6 +63,11 @@ const WALL_SPAN_PRESETS: { spanW: number; spanH: number; label: string }[] = [
   { spanW: 1, spanH: 8, label: 'Alto 8' },
 ];
 
+export interface DeleteRoomOptions {
+  mode?: 'MOVE_TABLES' | 'DELETE_TABLES';
+  targetRoomId?: string;
+}
+
 interface FloorMapEditorModalProps {
   visible: boolean;
   rooms: readonly FloorRoom[];
@@ -71,7 +79,8 @@ interface FloorMapEditorModalProps {
   onToggleChairs: (next: boolean) => void;
   onAddRoom: (name: string) => FloorRoom | null;
   onRenameRoom: (roomId: string, name: string) => void;
-  onDeleteRoom: (roomId: string) => void;
+  onDeleteRoom: (roomId: string, options?: DeleteRoomOptions) => void;
+  onDeleteTable: (tableId: string) => void;
   onMoveTable: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable: (tableId: string, spanW: number, spanH: number) => void;
   onRotateTable: (tableId: string) => void;
@@ -116,6 +125,7 @@ export function FloorMapEditorModal({
   onAddRoom,
   onRenameRoom,
   onDeleteRoom,
+  onDeleteTable,
   onMoveTable,
   onResizeTable,
   onRotateTable,
@@ -132,16 +142,53 @@ export function FloorMapEditorModal({
 }: FloorMapEditorModalProps) {
   const { colors } = useAppTheme();
   const [editMode, setEditMode] = useState(initialEditMode);
+  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [activeRoomId, setActiveRoomId] = useState<string>(
     () => initialRoomId ?? rooms[0]?.id ?? ''
   );
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
-  const [roomPromptMode, setRoomPromptMode] = useState<'ADD' | 'RENAME' | null>(
-    null
-  );
+  const [confirmDeleteTableId, setConfirmDeleteTableId] = useState<string | null>(null);
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [roomFormMode, setRoomFormMode] = useState<'ADD' | 'RENAME' | null>(null);
+  const [roomFormTargetId, setRoomFormTargetId] = useState<string | null>(null);
   const [roomNameInput, setRoomNameInput] = useState('');
+  const [localToast, setLocalToast] = useState<string | null>(null);
+
+  const wasVisibleRef = useRef(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const notify = (message: string) => {
+    onToast(message);
+    setLocalToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setLocalToast(null), 2400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (visible && !wasVisibleRef.current) {
+      setEditMode(initialEditMode);
+      setActiveRoomId(initialRoomId ?? rooms[0]?.id ?? '');
+      setRoomPickerOpen(false);
+      setAddMenuOpen(false);
+      setSelectedTableId(null);
+      setSelectedElementId(null);
+      setConfirmDeleteTableId(null);
+      setConfirmDeleteRoomId(null);
+      setRoomFormMode(null);
+      setRoomFormTargetId(null);
+      setRoomNameInput('');
+      setLocalToast(null);
+    }
+    wasVisibleRef.current = visible;
+  }, [visible, initialEditMode, initialRoomId, rooms]);
 
   if (!visible) return null;
 
@@ -166,26 +213,86 @@ export function FloorMapEditorModal({
     ? normalizeTableShape(selectedTable.shape)
     : 'SQUARE';
 
-  const handleSubmitRoomPrompt = () => {
+  const roomToDelete = confirmDeleteRoomId
+    ? (rooms.find((r) => r.id === confirmDeleteRoomId) ?? null)
+    : null;
+  const roomToDeleteTableCount = roomToDelete
+    ? tables.filter((t) => t.roomId === roomToDelete.id).length
+    : 0;
+  const fallbackTargetRoom = roomToDelete
+    ? (rooms.find((r) => r.id !== roomToDelete.id) ?? null)
+    : null;
+
+  const closeRoomPicker = () => {
+    setRoomPickerOpen(false);
+    setRoomFormMode(null);
+    setRoomFormTargetId(null);
+    setRoomNameInput('');
+    setConfirmDeleteRoomId(null);
+  };
+
+  const handleSubmitRoomForm = () => {
     const clean = roomNameInput.trim();
     if (!clean) {
-      onToast('Escribe el nombre del salón o piso.');
+      notify('Escribe el nombre de la sala.');
       return;
     }
-    if (roomPromptMode === 'ADD') {
+    if (roomFormMode === 'ADD') {
       const created = onAddRoom(clean);
       if (created) {
         setActiveRoomId(created.id);
         setSelectedTableId(null);
         setSelectedElementId(null);
-        onToast(`Salón "${created.name}" creado`);
+        setConfirmDeleteTableId(null);
+        notify(`Sala "${created.name}" creada`);
+        closeRoomPicker();
       }
-    } else if (roomPromptMode === 'RENAME') {
-      onRenameRoom(activeRoom.id, clean);
-      onToast('Salón renombrado');
+      return;
     }
-    setRoomPromptMode(null);
-    setRoomNameInput('');
+    if (roomFormMode === 'RENAME' && roomFormTargetId) {
+      onRenameRoom(roomFormTargetId, clean);
+      notify('Sala renombrada');
+      setRoomFormMode(null);
+      setRoomFormTargetId(null);
+      setRoomNameInput('');
+    }
+  };
+
+  const handleConfirmDeleteRoom = (
+    targetRoom: FloorRoom,
+    options?: DeleteRoomOptions
+  ) => {
+    try {
+      onDeleteRoom(targetRoom.id, options);
+      if (targetRoom.id === activeRoom.id) {
+        const nextRoom = rooms.find((r) => r.id !== targetRoom.id);
+        if (nextRoom) setActiveRoomId(nextRoom.id);
+      }
+      setSelectedTableId(null);
+      setSelectedElementId(null);
+      setConfirmDeleteTableId(null);
+      setConfirmDeleteRoomId(null);
+      notify(
+        options?.mode === 'MOVE_TABLES'
+          ? 'Mesas movidas y sala eliminada'
+          : 'Sala eliminada'
+      );
+    } catch (err) {
+      setConfirmDeleteRoomId(null);
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar la sala.');
+    }
+  };
+
+  const handleConfirmDeleteTable = (tableId: string) => {
+    try {
+      onDeleteTable(tableId);
+      setConfirmDeleteTableId(null);
+      setSelectedTableId(null);
+      notify('Mesa eliminada');
+    } catch (err) {
+      setConfirmDeleteTableId(null);
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar la mesa.');
+    }
   };
 
   return (
@@ -193,10 +300,18 @@ export function FloorMapEditorModal({
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={onClose}>
+      onRequestClose={() => {
+        if (roomPickerOpen) {
+          closeRoomPicker();
+        } else if (addMenuOpen) {
+          setAddMenuOpen(false);
+        } else {
+          onClose();
+        }
+      }}>
       <GestureHandlerRootView style={styles.root}>
         <ModalSafeAreaView style={[styles.root, { backgroundColor: colors.canvas }]}>
-          {/* Clean 1-row Header */}
+          {/* Clean 1-Row Header */}
           <View
             style={[
               styles.header,
@@ -204,18 +319,42 @@ export function FloorMapEditorModal({
             ]}>
             <Pressable
               onPress={onClose}
+              hitSlop={6}
               style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
               <X size={18} color={colors.ink} />
             </Pressable>
 
-            <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-              {activeRoom.name}
-            </Text>
+            <Pressable
+              onPress={() => {
+                setAddMenuOpen(false);
+                setRoomFormMode(null);
+                setRoomFormTargetId(null);
+                setRoomNameInput('');
+                setConfirmDeleteRoomId(null);
+                setRoomPickerOpen(true);
+              }}
+              style={[
+                styles.salaSelectBtn,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                style={[styles.salaSelectText, { color: colors.ink }]}
+                numberOfLines={1}>
+                {activeRoom.name} ({roomTables.length})
+              </Text>
+              <ChevronDown size={15} color={colors.inkSecondary} />
+            </Pressable>
 
             <View style={styles.headerRight}>
               {editMode ? (
                 <Pressable
-                  onPress={() => setAddMenuOpen((prev) => !prev)}
+                  onPress={() => {
+                    setRoomPickerOpen(false);
+                    setAddMenuOpen((prev) => !prev);
+                  }}
                   style={[
                     styles.addBtn,
                     {
@@ -245,7 +384,7 @@ export function FloorMapEditorModal({
                   setAddMenuOpen(false);
                   setSelectedTableId(null);
                   setSelectedElementId(null);
-                  setRoomPromptMode(null);
+                  setConfirmDeleteTableId(null);
                 }}
                 style={[
                   styles.modeBtn,
@@ -269,228 +408,6 @@ export function FloorMapEditorModal({
               </Pressable>
             </View>
           </View>
-
-          {/* Rooms / Floors Tabs (Single compact row) */}
-          <View
-            style={[
-              styles.roomBar,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.roomScroll}>
-              {rooms.map((rm) => {
-                const active = rm.id === activeRoom.id;
-                const count = tables.filter((t) => t.roomId === rm.id).length;
-                return (
-                  <Pressable
-                    key={rm.id}
-                    onPress={() => {
-                      setActiveRoomId(rm.id);
-                      setSelectedTableId(null);
-                      setSelectedElementId(null);
-                    }}
-                    style={[
-                      styles.roomPill,
-                      {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active
-                          ? colors.primary
-                          : colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.roomPillText,
-                        { color: active ? '#FFFFFF' : colors.ink },
-                      ]}>
-                      {rm.name} ({count})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-
-              {editMode ? (
-                <>
-                  <Pressable
-                    onPress={() => {
-                      setRoomNameInput('');
-                      setRoomPromptMode('ADD');
-                      setAddMenuOpen(false);
-                    }}
-                    style={[
-                      styles.roomAddChip,
-                      {
-                        borderColor: colors.primaryBorder,
-                        backgroundColor: colors.primarySoft,
-                      },
-                    ]}>
-                    <Plus size={13} color={colors.primary} />
-                    <Text style={[styles.roomAddText, { color: colors.primary }]}>
-                      Salón
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      setRoomNameInput(activeRoom.name);
-                      setRoomPromptMode('RENAME');
-                      setAddMenuOpen(false);
-                    }}
-                    style={[
-                      styles.roomIconChip,
-                      {
-                        borderColor: colors.borderStrong,
-                        backgroundColor: colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Pencil size={12} color={colors.inkSecondary} />
-                  </Pressable>
-
-                  {rooms.length > 1 && roomTables.length === 0 ? (
-                    <Pressable
-                      onPress={() => {
-                        try {
-                          onDeleteRoom(activeRoom.id);
-                          const nextRoom = rooms.find((r) => r.id !== activeRoom.id);
-                          if (nextRoom) setActiveRoomId(nextRoom.id);
-                          onToast('Salón eliminado');
-                        } catch (err) {
-                          onToast(
-                            err instanceof Error ? err.message : 'No se pudo eliminar.'
-                          );
-                        }
-                      }}
-                      style={[
-                        styles.roomIconChip,
-                        {
-                          borderColor: colors.dangerBorder,
-                          backgroundColor: colors.dangerSoft,
-                        },
-                      ]}>
-                      <Trash2 size={12} color={colors.danger} />
-                    </Pressable>
-                  ) : null}
-                </>
-              ) : null}
-            </ScrollView>
-          </View>
-
-          {/* Collapsible "+ Agregar" Tray (only when user taps Agregar) */}
-          {editMode && addMenuOpen ? (
-            <View
-              style={[
-                styles.addDrawer,
-                { backgroundColor: colors.surface, borderBottomColor: colors.border },
-              ]}>
-              <View style={styles.addDrawerGrid}>
-                <Pressable
-                  onPress={() => {
-                    setAddMenuOpen(false);
-                    onOpenNewTable(activeRoom.id);
-                  }}
-                  style={[
-                    styles.addOptionPrimary,
-                    { backgroundColor: colors.primary },
-                  ]}>
-                  <Plus size={14} color="#FFFFFF" />
-                  <Text style={styles.addOptionPrimaryText}>Nueva mesa</Text>
-                </Pressable>
-
-                {ELEMENT_ADD_OPTIONS.map((opt) => (
-                  <Pressable
-                    key={opt.type}
-                    onPress={() => {
-                      const createdId = onAddElement(activeRoom.id, opt.type);
-                      setAddMenuOpen(false);
-                      if (createdId) {
-                        setSelectedTableId(null);
-                        setSelectedElementId(createdId);
-                      }
-                    }}
-                    style={[
-                      styles.addOptionChip,
-                      {
-                        borderColor: colors.borderStrong,
-                        backgroundColor: colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Plus size={13} color={colors.inkSecondary} />
-                    <Text style={[styles.addOptionText, { color: colors.ink }]}>
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                ))}
-
-                <Pressable
-                  onPress={() => onToggleChairs(!showChairs)}
-                  style={[
-                    styles.addOptionChip,
-                    {
-                      borderColor: showChairs ? colors.primary : colors.borderStrong,
-                      backgroundColor: showChairs
-                        ? colors.primarySoft
-                        : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.addOptionText,
-                      { color: showChairs ? colors.primary : colors.inkSecondary },
-                    ]}>
-                    {showChairs ? 'Ocultar sillas' : 'Mostrar sillas'}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Inline Room Create / Rename Strip */}
-          {roomPromptMode ? (
-            <View
-              style={[
-                styles.roomPromptRow,
-                { backgroundColor: colors.surface, borderBottomColor: colors.border },
-              ]}>
-              <TextInput
-                value={roomNameInput}
-                onChangeText={setRoomNameInput}
-                placeholder="Ej. Piso 2, Terraza, VIP..."
-                placeholderTextColor={colors.inkMuted}
-                autoFocus
-                returnKeyType="done"
-                onSubmitEditing={handleSubmitRoomPrompt}
-                style={[
-                  styles.roomInput,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                    color: colors.ink,
-                  },
-                ]}
-              />
-              <Pressable
-                onPress={handleSubmitRoomPrompt}
-                style={[styles.roomSaveBtn, { backgroundColor: colors.primary }]}>
-                <Check size={15} color="#FFFFFF" />
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setRoomPromptMode(null);
-                  setRoomNameInput('');
-                }}
-                style={[
-                  styles.roomCancelBtn,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}>
-                <X size={15} color={colors.inkSecondary} />
-              </Pressable>
-            </View>
-          ) : null}
 
           {/* Full-screen Map Canvas */}
           <View style={styles.canvasWrap}>
@@ -521,12 +438,14 @@ export function FloorMapEditorModal({
                   setEditMode(true);
                 }
                 setSelectedElementId(null);
+                setConfirmDeleteTableId(null);
                 setSelectedTableId((prev) => (prev === tableId ? null : tableId));
               }}
               onPressElement={(elId) => {
                 setAddMenuOpen(false);
                 if (!editMode) return;
                 setSelectedTableId(null);
+                setConfirmDeleteTableId(null);
                 setSelectedElementId((prev) => (prev === elId ? null : elId));
               }}
             />
@@ -540,7 +459,9 @@ export function FloorMapEditorModal({
                 { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
               ]}>
               <View style={styles.inspectorHeader}>
-                <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
+                <Text
+                  style={[styles.inspectorTitle, { color: colors.ink }]}
+                  numberOfLines={1}>
                   {selectedTable.name} · {selectedTable.capacity}p
                 </Text>
                 <View style={styles.inspectorHeaderActions}>
@@ -553,7 +474,7 @@ export function FloorMapEditorModal({
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <RotateCw size={14} color={colors.ink} />
+                    <RotateCw size={13} color={colors.ink} />
                     <Text style={[styles.iconActionText, { color: colors.ink }]}>
                       Rotar
                     </Text>
@@ -575,7 +496,25 @@ export function FloorMapEditorModal({
                   </Pressable>
 
                   <Pressable
-                    onPress={() => setSelectedTableId(null)}
+                    onPress={() => setConfirmDeleteTableId(selectedTable.id)}
+                    style={[
+                      styles.editFullBtn,
+                      {
+                        borderColor: colors.dangerBorder,
+                        backgroundColor: colors.dangerSoft,
+                      },
+                    ]}>
+                    <Trash2 size={13} color={colors.danger} />
+                    <Text style={[styles.editFullText, { color: colors.danger }]}>
+                      Eliminar
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      setConfirmDeleteTableId(null);
+                      setSelectedTableId(null);
+                    }}
                     hitSlop={8}
                     style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
                     <X size={15} color={colors.inkSecondary} />
@@ -583,76 +522,124 @@ export function FloorMapEditorModal({
                 </View>
               </View>
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.inspectorControls}>
-                <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Tamaño:</Text>
-                {SPAN_PRESETS.filter(
-                  (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
-                ).map((preset) => {
-                  const active =
-                    currentSpanW === preset.spanW && currentSpanH === preset.spanH;
-                  return (
+              {confirmDeleteTableId === selectedTable.id ? (
+                <View
+                  style={[
+                    styles.inlineConfirmBox,
+                    {
+                      backgroundColor: colors.dangerSoft,
+                      borderColor: colors.dangerBorder,
+                    },
+                  ]}>
+                  <Text
+                    style={[styles.inlineConfirmText, { color: colors.ink }]}
+                    numberOfLines={2}>
+                    ¿Eliminar &ldquo;{selectedTable.name}&rdquo;?
+                  </Text>
+                  <View style={styles.inlineConfirmActions}>
                     <Pressable
-                      key={preset.label}
-                      onPress={() =>
-                        onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
-                      }
+                      onPress={() => setConfirmDeleteTableId(null)}
                       style={[
-                        styles.inspectorChip,
+                        styles.inlineConfirmBtn,
                         {
-                          borderColor: active ? colors.primary : colors.borderStrong,
-                          backgroundColor: active
-                            ? colors.primary
-                            : colors.surfaceSubtle,
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
                         },
                       ]}>
                       <Text
-                        style={[
-                          styles.inspectorChipText,
-                          { color: active ? '#FFFFFF' : colors.ink },
-                        ]}>
-                        {preset.label}
+                        style={[styles.inlineConfirmBtnText, { color: colors.ink }]}>
+                        Cancelar
                       </Text>
                     </Pressable>
-                  );
-                })}
-
-                <View style={[styles.vSep, { backgroundColor: colors.border }]} />
-
-                <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Forma:</Text>
-                {SHAPE_PRESETS.map((sh) => {
-                  const active = currentShape === sh.id;
-                  return (
                     <Pressable
-                      key={sh.id}
-                      onPress={() =>
-                        onUpdateTableQuick(selectedTable.id, {
-                          name: selectedTable.name,
-                          shape: sh.id,
-                        })
-                      }
+                      onPress={() => handleConfirmDeleteTable(selectedTable.id)}
                       style={[
-                        styles.inspectorChip,
+                        styles.inlineConfirmBtn,
                         {
-                          borderColor: active ? colors.primary : colors.borderStrong,
-                          backgroundColor: active
-                            ? colors.primarySoft
-                            : colors.surfaceSubtle,
+                          borderColor: colors.danger,
+                          backgroundColor: colors.danger,
                         },
                       ]}>
-                      <Text
-                        style={[
-                          styles.inspectorChipText,
-                          { color: active ? colors.primary : colors.ink },
-                        ]}>
-                        {sh.label}
-                      </Text>
+                      <Text style={styles.inlineConfirmDangerText}>Eliminar</Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
+                  </View>
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.inspectorControls}>
+                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
+                    Tamaño:
+                  </Text>
+                  {SPAN_PRESETS.filter(
+                    (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
+                  ).map((preset) => {
+                    const active =
+                      currentSpanW === preset.spanW && currentSpanH === preset.spanH;
+                    return (
+                      <Pressable
+                        key={preset.label}
+                        onPress={() =>
+                          onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
+                        }
+                        style={[
+                          styles.inspectorChip,
+                          {
+                            borderColor: active ? colors.primary : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.inspectorChipText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {preset.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+
+                  <View style={[styles.vSep, { backgroundColor: colors.border }]} />
+
+                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
+                    Forma:
+                  </Text>
+                  {SHAPE_PRESETS.map((sh) => {
+                    const active = currentShape === sh.id;
+                    return (
+                      <Pressable
+                        key={sh.id}
+                        onPress={() =>
+                          onUpdateTableQuick(selectedTable.id, {
+                            name: selectedTable.name,
+                            shape: sh.id,
+                          })
+                        }
+                        style={[
+                          styles.inspectorChip,
+                          {
+                            borderColor: active ? colors.primary : colors.borderStrong,
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.inspectorChipText,
+                            { color: active ? colors.primary : colors.ink },
+                          ]}>
+                          {sh.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
             </View>
           ) : editMode && selectedElement ? (
             <View
@@ -661,7 +648,9 @@ export function FloorMapEditorModal({
                 { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
               ]}>
               <View style={styles.inspectorHeader}>
-                <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
+                <Text
+                  style={[styles.inspectorTitle, { color: colors.ink }]}
+                  numberOfLines={1}>
                   Elemento ({selectedElement.spanW}×{selectedElement.spanH})
                 </Text>
                 <View style={styles.inspectorHeaderActions}>
@@ -676,7 +665,7 @@ export function FloorMapEditorModal({
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <RotateCw size={14} color={colors.ink} />
+                    <RotateCw size={13} color={colors.ink} />
                     <Text style={[styles.iconActionText, { color: colors.ink }]}>
                       Rotar
                     </Text>
@@ -767,11 +756,436 @@ export function FloorMapEditorModal({
               ]}>
               <Eye size={14} color={colors.inkMuted} />
               <Text style={[styles.viewFooterText, { color: colors.inkSecondary }]}>
-                {roomTables.length} mesa(s) · Pellizca con 2 dedos para zoom
+                {roomTables.length} {roomTables.length === 1 ? 'mesa' : 'mesas'} · Pellizca con 2 dedos para zoom
               </Text>
             </View>
           ) : null}
         </ModalSafeAreaView>
+
+        {/* Salas Select Sheet Overlay */}
+        {roomPickerOpen ? (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.sheetOverlay}>
+            <Pressable style={styles.sheetBackdrop} onPress={closeRoomPicker} />
+            <View
+              style={[
+                styles.sheetCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.borderStrong,
+                },
+              ]}>
+              <View
+                style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
+                <Text style={[styles.sheetTitle, { color: colors.ink }]}>Salas</Text>
+                <Pressable
+                  onPress={closeRoomPicker}
+                  hitSlop={8}
+                  style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                  <X size={16} color={colors.ink} />
+                </Pressable>
+              </View>
+
+              <ScrollView
+                style={styles.sheetList}
+                contentContainerStyle={styles.sheetListContent}
+                keyboardShouldPersistTaps="handled">
+                {rooms.map((rm) => {
+                  const isActive = rm.id === activeRoom.id;
+                  const count = tables.filter((t) => t.roomId === rm.id).length;
+                  return (
+                    <View
+                      key={rm.id}
+                      style={[
+                        styles.salaRow,
+                        {
+                          borderColor: isActive ? colors.primary : colors.border,
+                          backgroundColor: isActive
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Pressable
+                        onPress={() => {
+                          setActiveRoomId(rm.id);
+                          setSelectedTableId(null);
+                          setSelectedElementId(null);
+                          setConfirmDeleteTableId(null);
+                          closeRoomPicker();
+                        }}
+                        style={styles.salaRowMain}>
+                        <View style={styles.salaRowTitleRow}>
+                          {isActive ? (
+                            <Check size={15} color={colors.primary} strokeWidth={2.6} />
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.salaRowName,
+                              { color: isActive ? colors.primary : colors.ink },
+                            ]}
+                            numberOfLines={1}>
+                            {rm.name}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[styles.salaRowMeta, { color: colors.inkSecondary }]}>
+                          {count} {count === 1 ? 'mesa' : 'mesas'}
+                        </Text>
+                      </Pressable>
+
+                      <View style={styles.salaRowActions}>
+                        <Pressable
+                          onPress={() => {
+                            setConfirmDeleteRoomId(null);
+                            setRoomFormMode('RENAME');
+                            setRoomFormTargetId(rm.id);
+                            setRoomNameInput(rm.name);
+                          }}
+                          hitSlop={4}
+                          accessibilityLabel={`Renombrar sala ${rm.name}`}
+                          style={[
+                            styles.salaIconBtn,
+                            {
+                              borderColor: colors.borderStrong,
+                              backgroundColor: colors.surface,
+                            },
+                          ]}>
+                          <Pencil size={14} color={colors.inkSecondary} />
+                        </Pressable>
+
+                        {rooms.length > 1 ? (
+                          <Pressable
+                            onPress={() => {
+                              setRoomFormMode(null);
+                              setRoomFormTargetId(null);
+                              setRoomNameInput('');
+                              setConfirmDeleteRoomId(rm.id);
+                            }}
+                            hitSlop={4}
+                            accessibilityLabel={`Eliminar sala ${rm.name}`}
+                            style={[
+                              styles.salaIconBtn,
+                              {
+                                borderColor: colors.dangerBorder,
+                                backgroundColor: colors.dangerSoft,
+                              },
+                            ]}>
+                            <Trash2 size={14} color={colors.danger} />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+
+              {/* Inline Create / Rename Sala Form */}
+              {roomFormMode ? (
+                <View
+                  style={[
+                    styles.sheetFormBox,
+                    {
+                      borderTopColor: colors.border,
+                      backgroundColor: colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text style={[styles.sheetFormLabel, { color: colors.ink }]}>
+                    {roomFormMode === 'ADD' ? 'Nueva sala' : 'Renombrar sala'}
+                  </Text>
+                  <TextInput
+                    value={roomNameInput}
+                    onChangeText={setRoomNameInput}
+                    placeholder="Ej. Sala principal, Terraza, Piso 2..."
+                    placeholderTextColor={colors.inkMuted}
+                    autoFocus
+                    returnKeyType="done"
+                    onSubmitEditing={handleSubmitRoomForm}
+                    style={[
+                      styles.sheetInput,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                  <View style={styles.sheetFormActions}>
+                    <Pressable
+                      onPress={() => {
+                        setRoomFormMode(null);
+                        setRoomFormTargetId(null);
+                        setRoomNameInput('');
+                      }}
+                      style={[
+                        styles.sheetSecondaryBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                        },
+                      ]}>
+                      <Text
+                        style={[styles.sheetSecondaryBtnText, { color: colors.ink }]}>
+                        Cancelar
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={handleSubmitRoomForm}
+                      style={[
+                        styles.sheetPrimaryBtn,
+                        { backgroundColor: colors.primary },
+                      ]}>
+                      <Text style={styles.sheetPrimaryBtnText}>Guardar</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : roomToDelete ? (
+                /* Inline Themed Delete Sala Confirmation */
+                <View
+                  style={[
+                    styles.sheetDeleteBox,
+                    {
+                      borderTopColor: colors.dangerBorder,
+                      backgroundColor: colors.dangerSoft,
+                    },
+                  ]}>
+                  {roomToDeleteTableCount === 0 ? (
+                    <>
+                      <Text style={[styles.sheetDeleteTitle, { color: colors.ink }]}>
+                        ¿Eliminar la sala «{roomToDelete.name}»?
+                      </Text>
+                      <View style={styles.sheetFormActions}>
+                        <Pressable
+                          onPress={() => setConfirmDeleteRoomId(null)}
+                          style={[
+                            styles.sheetSecondaryBtn,
+                            {
+                              borderColor: colors.borderStrong,
+                              backgroundColor: colors.surface,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.sheetSecondaryBtnText,
+                              { color: colors.ink },
+                            ]}>
+                            Cancelar
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => handleConfirmDeleteRoom(roomToDelete)}
+                          style={[
+                            styles.sheetPrimaryBtn,
+                            { backgroundColor: colors.danger },
+                          ]}>
+                          <Text style={styles.sheetPrimaryBtnText}>
+                            Eliminar sala
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[styles.sheetDeleteTitle, { color: colors.ink }]}>
+                        La sala «{roomToDelete.name}» tiene {roomToDeleteTableCount}{' '}
+                        {roomToDeleteTableCount === 1 ? 'mesa' : 'mesas'}. ¿Qué deseas
+                        hacer?
+                      </Text>
+                      <View style={styles.sheetDeleteStack}>
+                        {fallbackTargetRoom ? (
+                          <Pressable
+                            onPress={() =>
+                              handleConfirmDeleteRoom(roomToDelete, {
+                                mode: 'MOVE_TABLES',
+                                targetRoomId: fallbackTargetRoom.id,
+                              })
+                            }
+                            style={[
+                              styles.sheetStackBtn,
+                              { backgroundColor: colors.primary },
+                            ]}>
+                            <Text style={styles.sheetPrimaryBtnText}>
+                              Mover mesas a «{fallbackTargetRoom.name}» y eliminar
+                            </Text>
+                          </Pressable>
+                        ) : null}
+
+                        <Pressable
+                          onPress={() =>
+                            handleConfirmDeleteRoom(roomToDelete, {
+                              mode: 'DELETE_TABLES',
+                            })
+                          }
+                          style={[
+                            styles.sheetStackBtn,
+                            { backgroundColor: colors.danger },
+                          ]}>
+                          <Text style={styles.sheetPrimaryBtnText}>
+                            Eliminar sala y sus {roomToDeleteTableCount}{' '}
+                            {roomToDeleteTableCount === 1 ? 'mesa' : 'mesas'}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => setConfirmDeleteRoomId(null)}
+                          style={[
+                            styles.sheetStackBtn,
+                            {
+                              borderWidth: 1,
+                              borderColor: colors.borderStrong,
+                              backgroundColor: colors.surface,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.sheetSecondaryBtnText,
+                              { color: colors.ink },
+                            ]}>
+                            Cancelar
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  )}
+                </View>
+              ) : (
+                <View
+                  style={[styles.sheetFooter, { borderTopColor: colors.border }]}>
+                  <Pressable
+                    onPress={() => {
+                      setConfirmDeleteRoomId(null);
+                      setRoomFormMode('ADD');
+                      setRoomFormTargetId(null);
+                      setRoomNameInput('');
+                    }}
+                    style={[
+                      styles.newSalaBtn,
+                      { backgroundColor: colors.primary },
+                    ]}>
+                    <Plus size={16} color="#FFFFFF" />
+                    <Text style={styles.newSalaBtnText}>Nueva sala</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </KeyboardAvoidingView>
+        ) : null}
+
+        {/* "+ Agregar" Sheet Overlay */}
+        {editMode && addMenuOpen ? (
+          <View style={styles.sheetOverlay}>
+            <Pressable
+              style={styles.sheetBackdrop}
+              onPress={() => setAddMenuOpen(false)}
+            />
+            <View
+              style={[
+                styles.addSheetCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.borderStrong,
+                },
+              ]}>
+              <View
+                style={[styles.sheetHeader, { borderBottomColor: colors.border }]}>
+                <Text style={[styles.sheetTitle, { color: colors.ink }]}>
+                  Agregar a {activeRoom.name}
+                </Text>
+                <Pressable
+                  onPress={() => setAddMenuOpen(false)}
+                  hitSlop={8}
+                  style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                  <X size={16} color={colors.ink} />
+                </Pressable>
+              </View>
+
+              <View style={styles.addSheetBody}>
+                <Pressable
+                  onPress={() => {
+                    setAddMenuOpen(false);
+                    onOpenNewTable(activeRoom.id);
+                  }}
+                  style={[
+                    styles.addTablePrimaryBtn,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Plus size={16} color="#FFFFFF" />
+                  <Text style={styles.addTablePrimaryText}>Nueva mesa</Text>
+                </Pressable>
+
+                <Text
+                  style={[styles.addSectionLabel, { color: colors.inkMuted }]}>
+                  Elementos del croquis
+                </Text>
+
+                <View style={styles.addTileGrid}>
+                  {ELEMENT_ADD_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.type}
+                      onPress={() => {
+                        const createdId = onAddElement(activeRoom.id, opt.type);
+                        setAddMenuOpen(false);
+                        if (createdId) {
+                          setSelectedTableId(null);
+                          setConfirmDeleteTableId(null);
+                          setSelectedElementId(createdId);
+                        }
+                      }}
+                      style={[
+                        styles.addTile,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Plus size={14} color={colors.primary} />
+                      <Text style={[styles.addTileText, { color: colors.ink }]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <View
+                  style={[styles.sheetHairline, { backgroundColor: colors.border }]}
+                />
+
+                <Pressable
+                  onPress={() => onToggleChairs(!showChairs)}
+                  style={[
+                    styles.chairsToggleRow,
+                    {
+                      borderColor: showChairs ? colors.primaryBorder : colors.borderStrong,
+                      backgroundColor: showChairs
+                        ? colors.primarySoft
+                        : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.chairsToggleText,
+                      { color: showChairs ? colors.primary : colors.ink },
+                    ]}>
+                    {showChairs ? 'Ocultar sillas' : 'Mostrar sillas'}
+                  </Text>
+                  {showChairs ? (
+                    <Check size={15} color={colors.primary} strokeWidth={2.5} />
+                  ) : null}
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {localToast ? (
+          <View pointerEvents="none" style={styles.toastAnchor}>
+            <View style={[styles.toastPill, { backgroundColor: colors.ink }]}>
+              <Text style={[styles.toastText, { color: colors.canvas }]}>
+                {localToast}
+              </Text>
+            </View>
+          </View>
+        ) : null}
       </GestureHandlerRootView>
     </Modal>
   );
@@ -785,10 +1199,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    gap: 10,
+    gap: 8,
   },
   closeIconBtn: {
     width: 34,
@@ -797,148 +1211,53 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
+  salaSelectBtn: {
     flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  salaSelectText: {
+    fontSize: 14,
+    fontWeight: '800',
+    flexShrink: 1,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 9,
     borderWidth: 1,
   },
   addBtnText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   modeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 9,
     borderWidth: 1,
   },
   modeBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  roomBar: {
-    borderBottomWidth: 1,
-    paddingVertical: 8,
-  },
-  roomScroll: {
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    gap: 8,
-  },
-  roomPill: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  roomPillText: {
     fontSize: 12.5,
     fontWeight: '800',
-  },
-  roomAddChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  roomAddText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  roomIconChip: {
-    width: 28,
-    height: 28,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addDrawer: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  addDrawerGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  addOptionPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
-  },
-  addOptionPrimaryText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  addOptionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 9,
-    borderWidth: 1,
-  },
-  addOptionText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-  roomPromptRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-  },
-  roomInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 9,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    fontSize: 13.5,
-  },
-  roomSaveBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  roomCancelBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   canvasWrap: {
     flex: 1,
@@ -966,43 +1285,43 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     gap: 8,
   },
   inspectorTitle: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
     flex: 1,
   },
   inspectorHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   iconActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
   },
   iconActionText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   editFullBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
   },
   editFullText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   deselectBtn: {
@@ -1011,6 +1330,42 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  inlineConfirmBox: {
+    marginHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  inlineConfirmText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  inlineConfirmActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineConfirmBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  inlineConfirmBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  inlineConfirmDangerText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
   },
   inspectorControls: {
     paddingHorizontal: 14,
@@ -1049,5 +1404,259 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
     fontSize: 13,
+  },
+  sheetOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 50,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  sheetCard: {
+    width: '100%',
+    maxWidth: 440,
+    maxHeight: '82%',
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  addSheetCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  sheetTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    flex: 1,
+  },
+  sheetList: {
+    maxHeight: 300,
+  },
+  sheetListContent: {
+    padding: 12,
+    gap: 8,
+  },
+  salaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingLeft: 12,
+    paddingRight: 8,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  salaRowMain: {
+    flex: 1,
+    gap: 2,
+  },
+  salaRowTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  salaRowName: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  salaRowMeta: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  salaRowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  salaIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetFooter: {
+    padding: 12,
+    borderTopWidth: 1,
+  },
+  newSalaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 11,
+  },
+  newSalaBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  sheetFormBox: {
+    padding: 14,
+    borderTopWidth: 1,
+    gap: 10,
+  },
+  sheetFormLabel: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  sheetInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  sheetFormActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  sheetSecondaryBtn: {
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  sheetSecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  sheetPrimaryBtn: {
+    borderRadius: 9,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  sheetPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  sheetDeleteBox: {
+    padding: 14,
+    borderTopWidth: 1,
+    gap: 12,
+  },
+  sheetDeleteTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    lineHeight: 19,
+  },
+  sheetDeleteStack: {
+    gap: 8,
+  },
+  sheetStackBtn: {
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSheetBody: {
+    padding: 14,
+    gap: 12,
+  },
+  addTablePrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 11,
+  },
+  addTablePrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  addSectionLabel: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  addTileGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  addTile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minWidth: '46%',
+    flexGrow: 1,
+  },
+  addTileText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sheetHairline: {
+    height: 1,
+  },
+  chairsToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
+  chairsToggleText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  toastAnchor: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 28,
+    zIndex: 100,
+    alignItems: 'center',
+  },
+  toastPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    maxWidth: 400,
+  },
+  toastText: {
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
   },
 });
