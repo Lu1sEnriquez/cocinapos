@@ -88,7 +88,14 @@ export function LanSyncPanel({
     lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE');
   const hostPort = lanConfig.hostPort ?? 8787;
 
-  const [hubUrlInput, setHubUrlInput] = useState(lanConfig.hubUrl);
+  const [hubUrlInput, setHubUrlInput] = useState(() => {
+    const raw = lanConfig.hubUrl?.trim() ?? '';
+    const match = raw.match(/^(?:wss?|https?):\/\/([^/:]+)(?::(\d+))?/i);
+    if (!match?.[1]) return '';
+    const h = match[1];
+    if (h.toLowerCase() === 'localhost' || h === '127.0.0.1') return '';
+    return match[2] && match[2] !== '8787' ? `${h}:${match[2]}` : h;
+  });
   const [deviceCodeInput, setDeviceCodeInput] = useState(lanConfig.deviceCode);
   const [deviceNameInput, setDeviceNameInput] = useState(lanConfig.deviceName);
   const [syncing, setSyncing] = useState(false);
@@ -137,6 +144,24 @@ export function LanSyncPanel({
     return normalizeHubWsUrl(lanConfig.hubUrl);
   }, [nativeHostRunning, nativeHostIp, hostPort, lanConfig.hubUrl]);
 
+  const shareableHostMeta = useMemo(() => {
+    const match = shareableHostUrl.match(/^(?:wss?|https?):\/\/([^/:]+)(?::(\d+))?/i);
+    const host = match?.[1] ?? '';
+    const port = match?.[2] ?? String(hostPort);
+    const isLocalhost =
+      !host ||
+      host.toLowerCase() === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0';
+    return {
+      host,
+      port,
+      isLocalhost,
+      displayAddress:
+        port === '8787' ? host : `${host}:${port}`,
+    };
+  }, [shareableHostUrl, hostPort]);
+
   const pairingQrPayload = useMemo(
     () =>
       buildPairingQrPayload({
@@ -157,9 +182,18 @@ export function LanSyncPanel({
         fg: colors.primary,
       };
     }
+    if (currentRole === 'HOST' && shareableHostMeta.isLocalhost) {
+      return {
+        label: 'Anfitrión en espera de IP local (localhost no conecta otros equipos)',
+        dot: colors.warning,
+        bg: colors.warningSoft,
+        border: colors.warningBorder,
+        fg: colors.warning,
+      };
+    }
     if (currentRole === 'HOST' && nativeHostRunning) {
       return {
-        label: `Anfitrión activo en Wi-Fi (${nativeHostIp ?? 'LAN'}:${hostPort})`,
+        label: `Anfitrión activo en Wi-Fi · IP ${nativeHostIp ?? 'LAN'}`,
         dot: colors.success,
         bg: colors.successSoft,
         border: colors.successBorder,
@@ -242,12 +276,19 @@ export function LanSyncPanel({
       return;
     }
     const cleanUrl = normalizeHubWsUrl(trimmed);
-    setHubUrlInput(cleanUrl);
+    const match = cleanUrl.match(/^(?:wss?):\/\/([^/:]+)(?::(\d+))?/i);
+    const displayIp =
+      match?.[1] && (!match[2] || match[2] === '8787')
+        ? match[1]
+        : match?.[1]
+          ? `${match[1]}:${match[2]}`
+          : cleanUrl;
+    setHubUrlInput(displayIp);
     onUpdateConfig({
       hubUrl: cleanUrl,
     });
     onReconnect();
-    onToast(`Conectando a ${cleanUrl}`);
+    onToast(`Conectando a ${displayIp}`);
   };
 
   const handleManualSync = async () => {
@@ -551,15 +592,29 @@ export function LanSyncPanel({
             styles.panel,
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
-          <PairingQrCard
-            payload={pairingQrPayload}
-            displayAddress={shareableHostUrl}
-            subtitle={
-              nativeHostRunning
-                ? `Servidor nativo activo en este dispositivo · ${nativeHostClientsCount} conexión(es) activas. Abre la app en tus otros celulares y toca "Escanear QR".`
-                : 'Abre la app en tus otros celulares → Red Local → "Unirse a un local" → Escanear QR.'
-            }
-          />
+          {shareableHostMeta.isLocalhost ? (
+            <View style={styles.field}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Código QR pendiente de IP local
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                El valor interno actual apunta a <Text style={{ fontWeight: '800' }}>localhost</Text>{' '}
+                (solo este equipo) y no sirve para que otros celulares se conecten.
+                Ingresa abajo la IP Wi-Fi del Hub LAN (ej. 192.168.1.50) o ejecuta el APK
+                instalado en la tablet Anfitrión para mostrar el QR real.
+              </Text>
+            </View>
+          ) : (
+            <PairingQrCard
+              payload={pairingQrPayload}
+              displayAddress={shareableHostMeta.displayAddress}
+              subtitle={
+                nativeHostRunning
+                  ? `Servidor nativo activo · ${nativeHostClientsCount} conexión(es) activas. Escanea este QR o escribe solo la IP en tus otros celulares (puerto ${shareableHostMeta.port} automático).`
+                  : `Escanea este QR o escribe solo la IP en tus otros celulares (puerto ${shareableHostMeta.port} automático).`
+              }
+            />
+          )}
 
           {!nativeHostSupported ? (
             <View
