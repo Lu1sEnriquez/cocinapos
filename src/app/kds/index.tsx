@@ -1,5 +1,5 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   MoreVertical,
   RotateCcw,
   Sun,
+  Wifi,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -92,7 +93,7 @@ export default function KdsScreen() {
   const [kdsMenuOpen, setKdsMenuOpen] = useState(false);
   const [modal86Open, setModal86Open] = useState(false);
   const [recallOpen, setRecallOpen] = useState(false);
-  const [exitPinOpen, setExitPinOpen] = useState(false);
+  const [pinTarget, setPinTarget] = useState<'EXIT' | 'LAN' | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const prevActiveRoundsRef = useRef<Set<string> | null>(null);
   const showAllDay = allDayPref ?? isWideKds;
@@ -255,7 +256,7 @@ export default function KdsScreen() {
           <Pressable
             onPress={() => {
               if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                setExitPinOpen(true);
+                setPinTarget('EXIT');
                 return;
               }
               setLockedDeviceMode(null);
@@ -376,12 +377,24 @@ export default function KdsScreen() {
               }}
               title={isDark ? 'Tema claro' : 'Tema oscuro'}
             />
+            <Menu.Item
+              leadingIcon={({ color }) => <Wifi size={17} color={color} />}
+              onPress={() => {
+                setKdsMenuOpen(false);
+                if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                  setPinTarget('LAN');
+                  return;
+                }
+                router.push('/admin?tab=LAN' as Href);
+              }}
+              title="Dispositivos y red local"
+            />
             <Divider />
             <Menu.Item
               onPress={() => {
                 setKdsMenuOpen(false);
                 if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                  setExitPinOpen(true);
+                  setPinTarget('EXIT');
                   return;
                 }
                 setLockedDeviceMode(null);
@@ -927,14 +940,29 @@ export default function KdsScreen() {
       />
 
       <PinPadModal
-        visible={exitPinOpen}
-        title="Salir de Cocina (KDS)"
-        subtitle="Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo."
-        requiredAction="SWITCH_DEVICE_MODE"
+        visible={pinTarget !== null}
+        title={
+          pinTarget === 'LAN'
+            ? 'Dispositivos y red local'
+            : 'Salir de Cocina (KDS)'
+        }
+        subtitle={
+          pinTarget === 'LAN'
+            ? 'Ingresa PIN de Dueño o Gerente para configurar la conexión LAN.'
+            : 'Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo.'
+        }
+        requiredAction={
+          pinTarget === 'LAN' ? 'OPEN_MODE_ADMIN' : 'SWITCH_DEVICE_MODE'
+        }
         staffMembers={staffMembers}
-        onClose={() => setExitPinOpen(false)}
+        onClose={() => setPinTarget(null)}
         onAuthorized={() => {
-          setExitPinOpen(false);
+          const target = pinTarget;
+          setPinTarget(null);
+          if (target === 'LAN') {
+            router.push('/admin?tab=LAN' as Href);
+            return;
+          }
           setLockedDeviceMode(null);
           router.push('/');
         }}

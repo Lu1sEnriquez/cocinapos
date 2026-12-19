@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -21,6 +21,7 @@ import {
   Sun,
   Users,
   Utensils,
+  Wifi,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -2177,6 +2178,26 @@ export default function WaiterScreen() {
                 setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
               }}
               title={isDark ? 'Tema claro' : 'Tema oscuro'}
+            />
+            <Menu.Item
+              leadingIcon={({ color }) => <Wifi size={17} color={color} />}
+              onPress={() => {
+                setWaiterMenuOpen(false);
+                if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                  setPinPrompt({
+                    title: 'Dispositivos y red local',
+                    subtitle:
+                      'Ingresa PIN de Dueño o Gerente para configurar la conexión LAN.',
+                    requiredAction: 'OPEN_MODE_ADMIN',
+                    onAuthorized: () => {
+                      router.push('/admin?tab=LAN' as Href);
+                    },
+                  });
+                  return;
+                }
+                router.push('/admin?tab=LAN' as Href);
+              }}
+              title="Dispositivos y red local"
             />
             <Divider />
             <Menu.Item
