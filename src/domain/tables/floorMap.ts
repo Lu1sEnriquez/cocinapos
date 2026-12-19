@@ -24,6 +24,7 @@ export interface FloorElement {
   y: number;
   spanW: number;
   spanH: number;
+  rotationDeg?: number;
   color?: string;
 }
 
@@ -518,6 +519,37 @@ export function resizeTableOnFloorGrid(
     }),
     cols: finalResolved.cols,
     rows: finalResolved.rows,
+  };
+}
+
+/**
+ * Rotates a table 90 degrees by swapping spanW <-> spanH when asymmetric,
+ * or toggling a 45-degree diamond angle when square.
+ */
+export function rotateTableOnFloorGrid(
+  tables: readonly SeedDiningTable[],
+  tableId: string,
+  grid: FloorGridConfig
+): { tables: SeedDiningTable[]; cols: number; rows: number } {
+  const resolved = resolveFloorTableRectsWithBounds(tables, grid);
+  const rect = resolved.rects.find((r) => r.tableId === tableId);
+  const target = tables.find((t) => t.id === tableId);
+  if (!rect || !target) return { tables: [...tables], cols: resolved.cols, rows: resolved.rows };
+
+  if (rect.spanW !== rect.spanH) {
+    return resizeTableOnFloorGrid(tables, tableId, rect.spanH, rect.spanW, {
+      cols: resolved.cols,
+      rows: resolved.rows,
+    });
+  }
+
+  const nextDeg = target.rotationDeg === 45 ? 0 : 45;
+  return {
+    tables: tables.map((t) =>
+      t.id === tableId ? { ...t, rotationDeg: nextDeg } : t
+    ),
+    cols: resolved.cols,
+    rows: resolved.rows,
   };
 }
 

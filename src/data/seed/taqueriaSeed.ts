@@ -60,6 +60,7 @@ export interface SeedDiningTable {
   gridY?: number;
   spanW?: number;
   spanH?: number;
+  rotationDeg?: number;
 }
 
 export interface SeedPaymentMethod {

@@ -190,6 +190,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updateTable,
     moveTableOnFloor,
     resizeTableOnFloor,
+    rotateTableOnFloor,
     addFloorRoom,
     renameFloorRoom,
     deleteFloorRoom,
@@ -197,6 +198,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updateFloorElement,
     moveFloorElement,
     resizeFloorElement,
+    rotateFloorElement,
     deleteFloorElement,
     moveTableOrder,
     deleteTable,
@@ -2328,6 +2330,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           resizeTableOnFloor(tableId, spanW, spanH);
           setToast('Forma actualizada en el croquis');
         }}
+        onRotateTable={(tableId) => {
+          rotateTableOnFloor(tableId);
+          setToast('Mesa rotada');
+        }}
         onUpdateTableQuick={(tableId, patch) => {
           updateTable(tableId, patch);
           setToast('Mesa actualizada en el croquis');
@@ -2339,6 +2345,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         onUpdateElement={updateFloorElement}
         onMoveElement={moveFloorElement}
         onResizeElement={resizeFloorElement}
+        onRotateElement={(roomId, elementId) => {
+          rotateFloorElement(roomId, elementId);
+          setToast('Elemento rotado');
+        }}
         onDeleteElement={deleteFloorElement}
         onOpenNewTable={(roomId) => {
           setFloorTargetRoomId(roomId);

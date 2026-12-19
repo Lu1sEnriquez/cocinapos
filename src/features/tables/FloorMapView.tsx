@@ -4,6 +4,7 @@ import {
   Minus,
   MoveDiagonal2,
   Plus,
+  RotateCw,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
@@ -16,6 +17,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   MAX_FLOOR_COLS,
@@ -34,7 +36,7 @@ import {
   type FloorTableVisualStatus,
 } from './TableShapeSvg';
 
-const BOARD_PADDING = 14;
+const BOARD_PADDING = 16;
 
 interface FloorMapViewProps {
   tables: readonly SeedDiningTable[];
@@ -54,8 +56,10 @@ interface FloorMapViewProps {
   onPressElement?: (elementId: string) => void;
   onMoveTable?: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable?: (tableId: string, spanW: number, spanH: number) => void;
+  onRotateTable?: (tableId: string) => void;
   onMoveElement?: (elementId: string, x: number, y: number) => void;
   onResizeElement?: (elementId: string, spanW: number, spanH: number) => void;
+  onRotateElement?: (elementId: string) => void;
 }
 
 interface BoxInteractionCfg {
@@ -64,6 +68,7 @@ interface BoxInteractionCfg {
   unitSize: number;
   editable: boolean;
   onPress: () => void;
+  onRotate?: () => void;
   onLockScroll: (locked: boolean) => void;
   onHoverPreview: (preview: TableGridRect | null) => void;
   onDropAt: (gridX: number, gridY: number) => void;
@@ -72,68 +77,39 @@ interface BoxInteractionCfg {
 
 const boxCfgRegistry = new Map<symbol, BoxInteractionCfg>();
 
-interface PinchTracker {
-  initialDist: number | null;
-  initialZoom: number;
-  currentZoom: number;
-  onZoomChange: (nextZoom: number) => void;
+interface PinchSessionCfg {
+  zoom: number;
+  startZoom: number;
+  onChangeZoom: (next: number) => void;
   onLockScroll: (locked: boolean) => void;
 }
 
-const pinchRegistry = new Map<symbol, PinchTracker>();
+const pinchCfgRegistry = new Map<symbol, PinchSessionCfg>();
 
-function getTwoTouchDist(
-  touches: readonly { pageX: number; pageY: number }[]
-): number {
-  const [a, b] = touches;
-  return Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-}
-
-function createPinchSession() {
-  const id = Symbol('floor-pinch');
-  const responder = PanResponder.create({
-    onStartShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
-    onMoveShouldSetPanResponder: (evt) => evt.nativeEvent.touches.length >= 2,
-    onStartShouldSetPanResponderCapture: (evt) =>
-      evt.nativeEvent.touches.length >= 2,
-    onMoveShouldSetPanResponderCapture: (evt) =>
-      evt.nativeEvent.touches.length >= 2,
-    onPanResponderGrant: (evt) => {
-      const tracker = pinchRegistry.get(id);
-      if (!tracker || evt.nativeEvent.touches.length < 2) return;
-      tracker.onLockScroll(true);
-      tracker.initialDist = getTwoTouchDist(evt.nativeEvent.touches);
-      tracker.initialZoom = tracker.currentZoom;
-    },
-    onPanResponderMove: (evt) => {
-      const tracker = pinchRegistry.get(id);
-      if (!tracker || evt.nativeEvent.touches.length < 2) return;
-      const dist = getTwoTouchDist(evt.nativeEvent.touches);
-      if (!tracker.initialDist || tracker.initialDist < 10) {
-        tracker.initialDist = dist;
-        tracker.initialZoom = tracker.currentZoom;
-        return;
-      }
+function createPinchGestureSession() {
+  const id = Symbol('floor-pinch-rngh');
+  const gesture = Gesture.Pinch()
+    .runOnJS(true)
+    .onStart(() => {
+      const cfg = pinchCfgRegistry.get(id);
+      if (!cfg) return;
+      cfg.startZoom = cfg.zoom;
+      cfg.onLockScroll(true);
+    })
+    .onUpdate((evt) => {
+      const cfg = pinchCfgRegistry.get(id);
+      if (!cfg) return;
       const next = Math.max(
         MIN_FLOOR_ZOOM,
-        Math.min(MAX_FLOOR_ZOOM, tracker.initialZoom * (dist / tracker.initialDist))
+        Math.min(MAX_FLOOR_ZOOM, Number((cfg.startZoom * evt.scale).toFixed(2)))
       );
-      tracker.onZoomChange(Number(next.toFixed(2)));
-    },
-    onPanResponderRelease: () => {
-      const tracker = pinchRegistry.get(id);
-      if (!tracker) return;
-      tracker.initialDist = null;
-      tracker.onLockScroll(false);
-    },
-    onPanResponderTerminate: () => {
-      const tracker = pinchRegistry.get(id);
-      if (!tracker) return;
-      tracker.initialDist = null;
-      tracker.onLockScroll(false);
-    },
-  });
-  return { id, panHandlers: responder.panHandlers };
+      cfg.onChangeZoom(next);
+    })
+    .onFinalize(() => {
+      const cfg = pinchCfgRegistry.get(id);
+      cfg?.onLockScroll(false);
+    });
+  return { id, gesture };
 }
 
 function snapDropCoord(
@@ -304,12 +280,27 @@ function createBoxInteractionSession(
     },
   });
 
+  const rotateResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponderCapture: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderRelease: (_evt, gesture) => {
+      const cfg = boxCfgRegistry.get(id);
+      if (!cfg) return;
+      if (Math.hypot(gesture.dx, gesture.dy) <= 12) {
+        cfg.onRotate?.();
+      }
+    },
+  });
+
   return {
     id,
     pan,
     scale,
     dragHandlers: dragResponder.panHandlers,
     resizeHandlers: resizeResponder.panHandlers,
+    rotateHandlers: rotateResponder.panHandlers,
   };
 }
 
@@ -322,6 +313,7 @@ interface DraggableBoxSlotProps {
   baseZIndex: number;
   primaryColor: string;
   onPress: () => void;
+  onRotate?: () => void;
   onLockScroll: (locked: boolean) => void;
   onHoverPreview: (preview: TableGridRect | null) => void;
   onDropAt: (gridX: number, gridY: number) => void;
@@ -342,6 +334,7 @@ function DraggableBoxSlot({
   baseZIndex,
   primaryColor,
   onPress,
+  onRotate,
   onLockScroll,
   onHoverPreview,
   onDropAt,
@@ -361,6 +354,7 @@ function DraggableBoxSlot({
       unitSize,
       editable,
       onPress,
+      onRotate,
       onLockScroll,
       onHoverPreview,
       onDropAt,
@@ -376,6 +370,7 @@ function DraggableBoxSlot({
     unitSize,
     editable,
     onPress,
+    onRotate,
     onLockScroll,
     onHoverPreview,
     onDropAt,
@@ -418,12 +413,26 @@ function DraggableBoxSlot({
       )}
 
       {editable && isSelected && !isDragging ? (
-        <View {...session.resizeHandlers} style={styles.resizeHandleWrap}>
-          <View
-            style={[styles.resizeHandleDot, { backgroundColor: primaryColor }]}>
-            <MoveDiagonal2 size={12} color="#FFFFFF" />
+        <>
+          {onRotate ? (
+            <View {...session.rotateHandlers} style={styles.rotateHandleWrap}>
+              <View
+                style={[
+                  styles.rotateHandleDot,
+                  { backgroundColor: '#0F172A', borderColor: primaryColor },
+                ]}>
+                <RotateCw size={12} color="#FFFFFF" />
+              </View>
+            </View>
+          ) : null}
+
+          <View {...session.resizeHandlers} style={styles.resizeHandleWrap}>
+            <View
+              style={[styles.resizeHandleDot, { backgroundColor: primaryColor }]}>
+              <MoveDiagonal2 size={12} color="#FFFFFF" />
+            </View>
           </View>
-        </View>
+        </>
       ) : null}
     </Animated.View>
   );
@@ -536,7 +545,7 @@ function FloorElementVisual({
             {
               width: side,
               height: side,
-              backgroundColor: isDark ? '#475569' : '#475569',
+              backgroundColor: '#475569',
               borderColor: isSelected ? colors.primary : '#1E293B',
               borderWidth: isSelected ? 2.5 : 1,
             },
@@ -546,7 +555,6 @@ function FloorElementVisual({
     );
   }
 
-  // BAR / Counter
   return (
     <View
       style={[
@@ -585,15 +593,33 @@ export function FloorMapView({
   onPressElement,
   onMoveTable,
   onResizeTable,
+  onRotateTable,
   onMoveElement,
   onResizeElement,
+  onRotateElement,
 }: FloorMapViewProps) {
   const { colors, isDark } = useAppTheme();
   const [containerWidth, setContainerWidth] = useState(0);
   const [hoverPreview, setHoverPreview] = useState<TableGridRect | null>(null);
   const [scrollLocked, setScrollLocked] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [pinchSession] = useState(() => createPinchSession());
+  const [pinchSession] = useState(() => createPinchGestureSession());
+
+  useEffect(() => {
+    const prev = pinchCfgRegistry.get(pinchSession.id);
+    pinchCfgRegistry.set(pinchSession.id, {
+      zoom,
+      startZoom: prev?.startZoom ?? zoom,
+      onChangeZoom: setZoom,
+      onLockScroll: setScrollLocked,
+    });
+  }, [pinchSession.id, zoom]);
+
+  useEffect(() => {
+    return () => {
+      pinchCfgRegistry.delete(pinchSession.id);
+    };
+  }, [pinchSession.id]);
 
   const resolved = useMemo(
     () =>
@@ -604,7 +630,6 @@ export function FloorMapView({
     [tables, gridCols, gridRows]
   );
 
-  // Expand canvas dynamically to cover elements + drag buffer
   const displayCols = useMemo(() => {
     let maxElRight = 0;
     for (const el of elements) {
@@ -630,19 +655,6 @@ export function FloorMapView({
       Math.max(resolved.rows + extra, maxElBottom + extra, previewBottom)
     );
   }, [resolved.rows, elements, editable, hoverPreview]);
-
-  useEffect(() => {
-    pinchRegistry.set(pinchSession.id, {
-      initialDist: null,
-      initialZoom: zoom,
-      currentZoom: zoom,
-      onZoomChange: setZoom,
-      onLockScroll: setScrollLocked,
-    });
-    return () => {
-      pinchRegistry.delete(pinchSession.id);
-    };
-  }, [pinchSession.id, zoom]);
 
   const handleLayout = (evt: LayoutChangeEvent) => {
     const nextWidth = Math.floor(evt.nativeEvent.layout.width);
@@ -674,7 +686,10 @@ export function FloorMapView({
   };
 
   const boardWidth = BOARD_PADDING * 2 + displayCols * unitSize;
-  const boardHeight = BOARD_PADDING * 2 + displayRows * unitSize;
+  const boardHeight =
+    BOARD_PADDING +
+    displayRows * unitSize +
+    (showZoomControls ? 62 : BOARD_PADDING);
 
   const rectByTableId = useMemo(
     () => new Map(resolved.rects.map((r) => [r.tableId, r])),
@@ -692,7 +707,6 @@ export function FloorMapView({
   return (
     <View
       onLayout={handleLayout}
-      {...pinchSession.panHandlers}
       style={[
         styles.outerFrame,
         fillHeight && styles.outerFill,
@@ -701,170 +715,178 @@ export function FloorMapView({
           borderColor: colors.border,
         },
       ]}>
-      <ScrollView
-        scrollEnabled={!scrollLocked}
-        style={fillHeight ? styles.outerFill : undefined}
-        contentContainerStyle={styles.vScrollContent}
-        showsVerticalScrollIndicator={fillHeight}>
-        <ScrollView
-          horizontal
-          scrollEnabled={!scrollLocked}
-          showsHorizontalScrollIndicator
-          contentContainerStyle={styles.hScrollContent}>
-          <View
-            style={[
-              styles.boardCanvas,
-              {
-                width: boardWidth,
-                height: boardHeight,
-              },
-            ]}>
-            {editable
-              ? Array.from({ length: majorRows }).map((_, rIdx) =>
-                  Array.from({ length: majorCols }).map((__, cIdx) => (
-                    <View
-                      key={`g-${cIdx}-${rIdx}`}
-                      pointerEvents="none"
-                      style={[
-                        styles.gridGuide,
-                        {
-                          left: BOARD_PADDING + cIdx * unitSize * 2,
-                          top: BOARD_PADDING + rIdx * unitSize * 2,
-                          width: Math.min(
-                            unitSize * 2,
-                            (displayCols - cIdx * 2) * unitSize
-                          ),
-                          height: Math.min(
-                            unitSize * 2,
-                            (displayRows - rIdx * 2) * unitSize
-                          ),
-                          borderColor: subtleGuide,
-                        },
-                      ]}
-                    />
-                  ))
-                )
-              : null}
-
-            {editable && hoverPreview ? (
+      <GestureDetector gesture={pinchSession.gesture}>
+        <View style={styles.gestureFlex}>
+          <ScrollView
+            scrollEnabled={!scrollLocked}
+            style={fillHeight ? styles.outerFill : undefined}
+            contentContainerStyle={styles.vScrollContent}
+            showsVerticalScrollIndicator={fillHeight}>
+            <ScrollView
+              horizontal
+              scrollEnabled={!scrollLocked}
+              showsHorizontalScrollIndicator
+              contentContainerStyle={styles.hScrollContent}>
               <View
-                pointerEvents="none"
                 style={[
-                  styles.snapPreviewBox,
+                  styles.boardCanvas,
                   {
-                    left: BOARD_PADDING + hoverPreview.x * unitSize,
-                    top: BOARD_PADDING + hoverPreview.y * unitSize,
-                    width: hoverPreview.spanW * unitSize,
-                    height: hoverPreview.spanH * unitSize,
-                    borderColor: colors.primary,
-                    backgroundColor: colors.primarySoft,
+                    width: boardWidth,
+                    height: boardHeight,
                   },
-                ]}
-              />
-            ) : null}
+                ]}>
+                {editable
+                  ? Array.from({ length: majorRows }).map((_, rIdx) =>
+                      Array.from({ length: majorCols }).map((__, cIdx) => (
+                        <View
+                          key={`g-${cIdx}-${rIdx}`}
+                          pointerEvents="none"
+                          style={[
+                            styles.gridGuide,
+                            {
+                              left: BOARD_PADDING + cIdx * unitSize * 2,
+                              top: BOARD_PADDING + rIdx * unitSize * 2,
+                              width: Math.min(
+                                unitSize * 2,
+                                (displayCols - cIdx * 2) * unitSize
+                              ),
+                              height: Math.min(
+                                unitSize * 2,
+                                (displayRows - rIdx * 2) * unitSize
+                              ),
+                              borderColor: subtleGuide,
+                            },
+                          ]}
+                        />
+                      ))
+                    )
+                  : null}
 
-            {/* Architectural Elements (Walls, Bars, Doors, Stairs, Pillars) */}
-            {elements.map((el) => {
-              const elRect: TableGridRect = {
-                tableId: el.id,
-                x: el.x,
-                y: el.y,
-                spanW: el.spanW,
-                spanH: el.spanH,
-              };
-              const isSel = selectedElementId === el.id;
-              if (!editable) {
-                return (
+                {editable && hoverPreview ? (
                   <View
-                    key={el.id}
                     pointerEvents="none"
                     style={[
-                      styles.tableSlotAbs,
+                      styles.snapPreviewBox,
                       {
-                        left: BOARD_PADDING + el.x * unitSize,
-                        top: BOARD_PADDING + el.y * unitSize,
-                        width: el.spanW * unitSize,
-                        height: el.spanH * unitSize,
-                        zIndex: 3,
+                        left: BOARD_PADDING + hoverPreview.x * unitSize,
+                        top: BOARD_PADDING + hoverPreview.y * unitSize,
+                        width: hoverPreview.spanW * unitSize,
+                        height: hoverPreview.spanH * unitSize,
+                        borderColor: colors.primary,
+                        backgroundColor: colors.primarySoft,
                       },
-                    ]}>
-                    <FloorElementVisual
-                      element={el}
-                      width={el.spanW * unitSize}
-                      height={el.spanH * unitSize}
-                      isSelected={false}
-                    />
-                  </View>
-                );
-              }
-              return (
-                <DraggableBoxSlot
-                  key={el.id}
-                  itemId={el.id}
-                  rect={elRect}
-                  unitSize={unitSize}
-                  editable={editable}
-                  isSelected={isSel}
-                  baseZIndex={4}
-                  primaryColor={colors.primary}
-                  onPress={() => onPressElement?.(el.id)}
-                  onLockScroll={setScrollLocked}
-                  onHoverPreview={setHoverPreview}
-                  onDropAt={(nx, ny) => onMoveElement?.(el.id, nx, ny)}
-                  onResizeAt={(sw, sh) => onResizeElement?.(el.id, sw, sh)}
-                  renderContent={({ width, height }) => (
-                    <FloorElementVisual
-                      element={el}
-                      width={width}
-                      height={height}
-                      isSelected={isSel}
-                    />
-                  )}
-                />
-              );
-            })}
+                    ]}
+                  />
+                ) : null}
 
-            {/* Dining Tables */}
-            {tables.map((tbl) => {
-              const rect = rectByTableId.get(tbl.id);
-              if (!rect) return null;
-              const isSel = selectedTableId === tbl.id;
-              return (
-                <DraggableBoxSlot
-                  key={tbl.id}
-                  itemId={tbl.id}
-                  rect={rect}
-                  unitSize={unitSize}
-                  editable={editable}
-                  isSelected={isSel}
-                  baseZIndex={12}
-                  primaryColor={colors.primary}
-                  onPress={() => onPressTable?.(tbl.id)}
-                  onLockScroll={setScrollLocked}
-                  onHoverPreview={setHoverPreview}
-                  onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
-                  onResizeAt={(sw, sh) => onResizeTable?.(tbl.id, sw, sh)}
-                  renderContent={({ width, height, isDragging }) => (
-                    <TableShapeSvg
-                      table={tbl}
-                      width={width}
-                      height={height}
-                      status={statusByTableId?.get(tbl.id)}
-                      showChairs={showChairs}
-                      showZoneAndCapacity={showZoneAndCapacity}
+                {elements.map((el) => {
+                  const elRect: TableGridRect = {
+                    tableId: el.id,
+                    x: el.x,
+                    y: el.y,
+                    spanW: el.spanW,
+                    spanH: el.spanH,
+                  };
+                  const isSel = selectedElementId === el.id;
+                  if (!editable) {
+                    return (
+                      <View
+                        key={el.id}
+                        pointerEvents="none"
+                        style={[
+                          styles.tableSlotAbs,
+                          {
+                            left: BOARD_PADDING + el.x * unitSize,
+                            top: BOARD_PADDING + el.y * unitSize,
+                            width: el.spanW * unitSize,
+                            height: el.spanH * unitSize,
+                            zIndex: 3,
+                          },
+                        ]}>
+                        <FloorElementVisual
+                          element={el}
+                          width={el.spanW * unitSize}
+                          height={el.spanH * unitSize}
+                          isSelected={false}
+                        />
+                      </View>
+                    );
+                  }
+                  return (
+                    <DraggableBoxSlot
+                      key={el.id}
+                      itemId={el.id}
+                      rect={elRect}
+                      unitSize={unitSize}
+                      editable={editable}
                       isSelected={isSel}
-                      isDragging={isDragging}
-                      dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
+                      baseZIndex={4}
+                      primaryColor={colors.primary}
+                      onPress={() => onPressElement?.(el.id)}
+                      onRotate={
+                        onRotateElement ? () => onRotateElement(el.id) : undefined
+                      }
+                      onLockScroll={setScrollLocked}
+                      onHoverPreview={setHoverPreview}
+                      onDropAt={(nx, ny) => onMoveElement?.(el.id, nx, ny)}
+                      onResizeAt={(sw, sh) => onResizeElement?.(el.id, sw, sh)}
+                      renderContent={({ width, height }) => (
+                        <FloorElementVisual
+                          element={el}
+                          width={width}
+                          height={height}
+                          isSelected={isSel}
+                        />
+                      )}
                     />
-                  )}
-                />
-              );
-            })}
-          </View>
-        </ScrollView>
-      </ScrollView>
+                  );
+                })}
 
-      {/* Floating Working Zoom Pill */}
+                {tables.map((tbl) => {
+                  const rect = rectByTableId.get(tbl.id);
+                  if (!rect) return null;
+                  const isSel = selectedTableId === tbl.id;
+                  return (
+                    <DraggableBoxSlot
+                      key={tbl.id}
+                      itemId={tbl.id}
+                      rect={rect}
+                      unitSize={unitSize}
+                      editable={editable}
+                      isSelected={isSel}
+                      baseZIndex={12}
+                      primaryColor={colors.primary}
+                      onPress={() => onPressTable?.(tbl.id)}
+                      onRotate={
+                        onRotateTable ? () => onRotateTable(tbl.id) : undefined
+                      }
+                      onLockScroll={setScrollLocked}
+                      onHoverPreview={setHoverPreview}
+                      onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
+                      onResizeAt={(sw, sh) => onResizeTable?.(tbl.id, sw, sh)}
+                      renderContent={({ width, height, isDragging }) => (
+                        <TableShapeSvg
+                          table={tbl}
+                          width={width}
+                          height={height}
+                          status={statusByTableId?.get(tbl.id)}
+                          showChairs={showChairs}
+                          showZoneAndCapacity={showZoneAndCapacity}
+                          isSelected={isSel}
+                          isDragging={isDragging}
+                          dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
+                        />
+                      )}
+                    />
+                  );
+                })}
+              </View>
+            </ScrollView>
+          </ScrollView>
+        </View>
+      </GestureDetector>
+
+      {/* Bottom-right non-overlapping zoom pill */}
       {showZoomControls ? (
         <View
           style={[
@@ -928,6 +950,9 @@ const styles = StyleSheet.create({
     borderRadius: 0,
     borderWidth: 0,
   },
+  gestureFlex: {
+    flex: 1,
+  },
   vScrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
@@ -959,6 +984,25 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  rotateHandleWrap: {
+    position: 'absolute',
+    right: -10,
+    top: -10,
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 62,
+  },
+  rotateHandleDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
   },
   resizeHandleWrap: {
     position: 'absolute',
@@ -1030,8 +1074,8 @@ const styles = StyleSheet.create({
   },
   zoomBar: {
     position: 'absolute',
-    top: 10,
-    right: 10,
+    bottom: 12,
+    right: 12,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 999,

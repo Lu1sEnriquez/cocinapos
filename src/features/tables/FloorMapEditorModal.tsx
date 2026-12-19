@@ -3,6 +3,7 @@ import {
   Eye,
   Pencil,
   Plus,
+  RotateCw,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -16,6 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import type { SeedDiningTable, TableShape } from '@/data/seed/taqueriaSeed';
 import {
   MAX_FLOOR_COLS,
@@ -44,18 +46,18 @@ const SHAPE_PRESETS: { id: TableShape; label: string }[] = [
 ];
 
 const ELEMENT_ADD_OPTIONS: { type: FloorElementType; label: string }[] = [
-  { type: 'WALL', label: '+ Pared' },
-  { type: 'BAR', label: '+ Barra' },
-  { type: 'DOOR', label: '+ Puerta' },
-  { type: 'STAIRS', label: '+ Escaleras' },
-  { type: 'PILLAR', label: '+ Pilar' },
+  { type: 'WALL', label: 'Pared' },
+  { type: 'BAR', label: 'Barra' },
+  { type: 'DOOR', label: 'Puerta' },
+  { type: 'STAIRS', label: 'Escaleras' },
+  { type: 'PILLAR', label: 'Pilar' },
 ];
 
 const WALL_SPAN_PRESETS: { spanW: number; spanH: number; label: string }[] = [
-  { spanW: 4, spanH: 1, label: 'Muro H (4)' },
-  { spanW: 8, spanH: 1, label: 'Muro H (8)' },
-  { spanW: 1, spanH: 4, label: 'Muro V (4)' },
-  { spanW: 1, spanH: 8, label: 'Muro V (8)' },
+  { spanW: 4, spanH: 1, label: 'Muro 4' },
+  { spanW: 8, spanH: 1, label: 'Muro 8' },
+  { spanW: 1, spanH: 4, label: 'Alto 4' },
+  { spanW: 1, spanH: 8, label: 'Alto 8' },
 ];
 
 interface FloorMapEditorModalProps {
@@ -72,6 +74,7 @@ interface FloorMapEditorModalProps {
   onDeleteRoom: (roomId: string) => void;
   onMoveTable: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable: (tableId: string, spanW: number, spanH: number) => void;
+  onRotateTable: (tableId: string) => void;
   onUpdateTableQuick: (
     tableId: string,
     patch: {
@@ -94,6 +97,7 @@ interface FloorMapEditorModalProps {
     spanW: number,
     spanH: number
   ) => void;
+  onRotateElement: (roomId: string, elementId: string) => void;
   onDeleteElement: (roomId: string, elementId: string) => void;
   onOpenNewTable: (roomId: string) => void;
   onOpenEditTable: (tableId: string) => void;
@@ -114,11 +118,13 @@ export function FloorMapEditorModal({
   onDeleteRoom,
   onMoveTable,
   onResizeTable,
+  onRotateTable,
   onUpdateTableQuick,
   onAddElement,
   onUpdateElement,
   onMoveElement,
   onResizeElement,
+  onRotateElement,
   onDeleteElement,
   onOpenNewTable,
   onOpenEditTable,
@@ -126,6 +132,7 @@ export function FloorMapEditorModal({
 }: FloorMapEditorModalProps) {
   const { colors } = useAppTheme();
   const [editMode, setEditMode] = useState(initialEditMode);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [activeRoomId, setActiveRoomId] = useState<string>(
     () => initialRoomId ?? rooms[0]?.id ?? ''
   );
@@ -187,367 +194,105 @@ export function FloorMapEditorModal({
       animationType="slide"
       presentationStyle="fullScreen"
       onRequestClose={onClose}>
-      <ModalSafeAreaView style={[styles.root, { backgroundColor: colors.canvas }]}>
-        {/* Header */}
-        <View
-          style={[
-            styles.header,
-            { backgroundColor: colors.surface, borderBottomColor: colors.border },
-          ]}>
-          <Pressable
-            onPress={onClose}
-            style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
-            <X size={18} color={colors.ink} />
-          </Pressable>
-
-          <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-            {editMode ? 'Editando croquis' : 'Mapas del salón'}
-          </Text>
-
-          <View style={styles.headerRight}>
-            {editMode ? (
-              <Pressable
-                onPress={() => onOpenNewTable(activeRoom.id)}
-                style={[
-                  styles.addBtn,
-                  {
-                    borderColor: colors.primaryBorder,
-                    backgroundColor: colors.primarySoft,
-                  },
-                ]}>
-                <Plus size={15} color={colors.primary} />
-                <Text style={[styles.addBtnText, { color: colors.primary }]}>Mesa</Text>
-              </Pressable>
-            ) : null}
-
+      <GestureHandlerRootView style={styles.root}>
+        <ModalSafeAreaView style={[styles.root, { backgroundColor: colors.canvas }]}>
+          {/* Clean 1-row Header */}
+          <View
+            style={[
+              styles.header,
+              { backgroundColor: colors.surface, borderBottomColor: colors.border },
+            ]}>
             <Pressable
-              onPress={() => {
-                setEditMode((prev) => !prev);
-                setSelectedTableId(null);
-                setSelectedElementId(null);
-                setRoomPromptMode(null);
-              }}
-              style={[
-                styles.modeBtn,
-                {
-                  backgroundColor: editMode ? colors.primary : colors.surfaceSubtle,
-                  borderColor: editMode ? colors.primary : colors.borderStrong,
-                },
-              ]}>
-              {editMode ? (
-                <Check size={15} color="#FFFFFF" />
-              ) : (
-                <Pencil size={14} color={colors.ink} />
-              )}
-              <Text
-                style={[
-                  styles.modeBtnText,
-                  { color: editMode ? '#FFFFFF' : colors.ink },
-                ]}>
-                {editMode ? 'Listo' : 'Editar'}
-              </Text>
+              onPress={onClose}
+              style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}>
+              <X size={18} color={colors.ink} />
             </Pressable>
-          </View>
-        </View>
 
-        {/* Independent Rooms / Floors Tab Bar */}
-        <View
-          style={[
-            styles.roomBar,
-            { backgroundColor: colors.surface, borderBottomColor: colors.border },
-          ]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.roomScroll}>
-            {rooms.map((rm) => {
-              const active = rm.id === activeRoom.id;
-              const count = tables.filter((t) => t.roomId === rm.id).length;
-              return (
+            <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
+              {activeRoom.name}
+            </Text>
+
+            <View style={styles.headerRight}>
+              {editMode ? (
                 <Pressable
-                  key={rm.id}
-                  onPress={() => {
-                    setActiveRoomId(rm.id);
-                    setSelectedTableId(null);
-                    setSelectedElementId(null);
-                  }}
+                  onPress={() => setAddMenuOpen((prev) => !prev)}
                   style={[
-                    styles.roomPill,
+                    styles.addBtn,
                     {
-                      borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: addMenuOpen
                         ? colors.primary
-                        : colors.surfaceSubtle,
+                        : colors.primarySoft,
                     },
                   ]}>
+                  <Plus
+                    size={15}
+                    color={addMenuOpen ? '#FFFFFF' : colors.primary}
+                  />
                   <Text
                     style={[
-                      styles.roomPillText,
-                      { color: active ? '#FFFFFF' : colors.ink },
+                      styles.addBtnText,
+                      { color: addMenuOpen ? '#FFFFFF' : colors.primary },
                     ]}>
-                    {rm.name} ({count})
+                    Agregar
                   </Text>
                 </Pressable>
-              );
-            })}
-
-            {editMode ? (
-              <>
-                <Pressable
-                  onPress={() => {
-                    setRoomNameInput('');
-                    setRoomPromptMode('ADD');
-                  }}
-                  style={[
-                    styles.roomAddChip,
-                    {
-                      borderColor: colors.primaryBorder,
-                      backgroundColor: colors.primarySoft,
-                    },
-                  ]}>
-                  <Plus size={13} color={colors.primary} />
-                  <Text style={[styles.roomAddText, { color: colors.primary }]}>
-                    Salón / Piso
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => {
-                    setRoomNameInput(activeRoom.name);
-                    setRoomPromptMode('RENAME');
-                  }}
-                  style={[
-                    styles.roomIconChip,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Pencil size={12} color={colors.inkSecondary} />
-                </Pressable>
-
-                {rooms.length > 1 && roomTables.length === 0 ? (
-                  <Pressable
-                    onPress={() => {
-                      try {
-                        onDeleteRoom(activeRoom.id);
-                        const nextRoom = rooms.find((r) => r.id !== activeRoom.id);
-                        if (nextRoom) setActiveRoomId(nextRoom.id);
-                        onToast('Salón eliminado');
-                      } catch (err) {
-                        onToast(
-                          err instanceof Error ? err.message : 'No se pudo eliminar.'
-                        );
-                      }
-                    }}
-                    style={[
-                      styles.roomIconChip,
-                      {
-                        borderColor: colors.dangerBorder,
-                        backgroundColor: colors.dangerSoft,
-                      },
-                    ]}>
-                    <Trash2 size={12} color={colors.danger} />
-                  </Pressable>
-                ) : null}
-              </>
-            ) : null}
-          </ScrollView>
-        </View>
-
-        {/* Inline Room Create / Rename Strip */}
-        {roomPromptMode ? (
-          <View
-            style={[
-              styles.roomPromptRow,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]}>
-            <TextInput
-              value={roomNameInput}
-              onChangeText={setRoomNameInput}
-              placeholder="Ej. Piso 2, Terraza, VIP..."
-              placeholderTextColor={colors.inkMuted}
-              autoFocus
-              returnKeyType="done"
-              onSubmitEditing={handleSubmitRoomPrompt}
-              style={[
-                styles.roomInput,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            <Pressable
-              onPress={handleSubmitRoomPrompt}
-              style={[styles.roomSaveBtn, { backgroundColor: colors.primary }]}>
-              <Check size={15} color="#FFFFFF" />
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setRoomPromptMode(null);
-                setRoomNameInput('');
-              }}
-              style={[
-                styles.roomCancelBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}>
-              <X size={15} color={colors.inkSecondary} />
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* Architectural Elements & Chairs Toolbar in Edit Mode */}
-        {editMode ? (
-          <View
-            style={[
-              styles.editStrip,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.editStripScroll}>
-              {ELEMENT_ADD_OPTIONS.map((opt) => (
-                <Pressable
-                  key={opt.type}
-                  onPress={() => {
-                    const createdId = onAddElement(activeRoom.id, opt.type);
-                    if (createdId) {
-                      setSelectedTableId(null);
-                      setSelectedElementId(createdId);
-                    }
-                  }}
-                  style={[
-                    styles.elementChip,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Text style={[styles.elementChipText, { color: colors.ink }]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              ))}
+              ) : null}
 
               <Pressable
-                onPress={() => onToggleChairs(!showChairs)}
+                onPress={() => {
+                  setEditMode((prev) => !prev);
+                  setAddMenuOpen(false);
+                  setSelectedTableId(null);
+                  setSelectedElementId(null);
+                  setRoomPromptMode(null);
+                }}
                 style={[
-                  styles.chairsTogglePill,
+                  styles.modeBtn,
                   {
-                    borderColor: showChairs ? colors.primary : colors.borderStrong,
-                    backgroundColor: showChairs
-                      ? colors.primarySoft
-                      : colors.surfaceSubtle,
+                    backgroundColor: editMode ? colors.primary : colors.surfaceSubtle,
+                    borderColor: editMode ? colors.primary : colors.borderStrong,
                   },
                 ]}>
+                {editMode ? (
+                  <Check size={15} color="#FFFFFF" />
+                ) : (
+                  <Pencil size={14} color={colors.ink} />
+                )}
                 <Text
                   style={[
-                    styles.chairsToggleText,
-                    { color: showChairs ? colors.primary : colors.inkSecondary },
+                    styles.modeBtnText,
+                    { color: editMode ? '#FFFFFF' : colors.ink },
                   ]}>
-                  {showChairs ? 'Con sillas' : 'Sin sillas'}
+                  {editMode ? 'Listo' : 'Editar'}
                 </Text>
               </Pressable>
-            </ScrollView>
+            </View>
           </View>
-        ) : null}
 
-        {/* Independent Room Canvas with Working Zoom */}
-        <View style={styles.canvasWrap}>
-          <FloorMapView
-            key={activeRoom.id}
-            tables={roomTables}
-            elements={activeRoom.elements}
-            gridCols={activeRoom.cols}
-            gridRows={activeRoom.rows}
-            editable={editMode}
-            fillHeight
-            showZoomControls
-            showChairs={showChairs}
-            showZoneAndCapacity
-            selectedTableId={selectedTableId}
-            selectedElementId={selectedElementId}
-            onMoveTable={onMoveTable}
-            onResizeTable={onResizeTable}
-            onMoveElement={(elId, x, y) => onMoveElement(activeRoom.id, elId, x, y)}
-            onResizeElement={(elId, sw, sh) =>
-              onResizeElement(activeRoom.id, elId, sw, sh)
-            }
-            onPressTable={(tableId) => {
-              if (!editMode) {
-                setEditMode(true);
-              }
-              setSelectedElementId(null);
-              setSelectedTableId((prev) => (prev === tableId ? null : tableId));
-            }}
-            onPressElement={(elId) => {
-              if (!editMode) return;
-              setSelectedTableId(null);
-              setSelectedElementId((prev) => (prev === elId ? null : elId));
-            }}
-          />
-        </View>
-
-        {/* Bottom Inspector: Selected Table OR Selected Wall/Element OR View Footer */}
-        {editMode && selectedTable ? (
+          {/* Rooms / Floors Tabs (Single compact row) */}
           <View
             style={[
-              styles.inspectorBar,
-              { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
+              styles.roomBar,
+              { backgroundColor: colors.surface, borderBottomColor: colors.border },
             ]}>
-            <View style={styles.inspectorHeader}>
-              <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
-                {selectedTable.name} · {selectedTable.capacity}p · ({currentSpanW}×
-                {currentSpanH})
-              </Text>
-              <View style={styles.inspectorHeaderActions}>
-                <Pressable
-                  onPress={() => onOpenEditTable(selectedTable.id)}
-                  style={[
-                    styles.editFullBtn,
-                    {
-                      borderColor: colors.primaryBorder,
-                      backgroundColor: colors.primarySoft,
-                    },
-                  ]}>
-                  <Pencil size={13} color={colors.primary} />
-                  <Text style={[styles.editFullText, { color: colors.primary }]}>
-                    Editar detalle
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setSelectedTableId(null)}
-                  hitSlop={8}
-                  style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
-                  <X size={15} color={colors.inkSecondary} />
-                </Pressable>
-              </View>
-            </View>
-
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.inspectorControls}>
-              <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Tamaño:</Text>
-              {SPAN_PRESETS.filter(
-                (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
-              ).map((preset) => {
-                const active =
-                  currentSpanW === preset.spanW && currentSpanH === preset.spanH;
+              contentContainerStyle={styles.roomScroll}>
+              {rooms.map((rm) => {
+                const active = rm.id === activeRoom.id;
+                const count = tables.filter((t) => t.roomId === rm.id).length;
                 return (
                   <Pressable
-                    key={preset.label}
-                    onPress={() =>
-                      onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
-                    }
+                    key={rm.id}
+                    onPress={() => {
+                      setActiveRoomId(rm.id);
+                      setSelectedTableId(null);
+                      setSelectedElementId(null);
+                    }}
                     style={[
-                      styles.inspectorChip,
+                      styles.roomPill,
                       {
                         borderColor: active ? colors.primary : colors.borderStrong,
                         backgroundColor: active
@@ -557,97 +302,167 @@ export function FloorMapEditorModal({
                     ]}>
                     <Text
                       style={[
-                        styles.inspectorChipText,
+                        styles.roomPillText,
                         { color: active ? '#FFFFFF' : colors.ink },
                       ]}>
-                      {preset.label}
+                      {rm.name} ({count})
                     </Text>
                   </Pressable>
                 );
               })}
 
-              <View style={[styles.vSep, { backgroundColor: colors.border }]} />
-
-              <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Forma:</Text>
-              {SHAPE_PRESETS.map((sh) => {
-                const active = currentShape === sh.id;
-                return (
+              {editMode ? (
+                <>
                   <Pressable
-                    key={sh.id}
-                    onPress={() =>
-                      onUpdateTableQuick(selectedTable.id, {
-                        name: selectedTable.name,
-                        shape: sh.id,
-                      })
-                    }
+                    onPress={() => {
+                      setRoomNameInput('');
+                      setRoomPromptMode('ADD');
+                      setAddMenuOpen(false);
+                    }}
                     style={[
-                      styles.inspectorChip,
+                      styles.roomAddChip,
                       {
-                        borderColor: active ? colors.primary : colors.borderStrong,
-                        backgroundColor: active
-                          ? colors.primarySoft
-                          : colors.surfaceSubtle,
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: colors.primarySoft,
                       },
                     ]}>
-                    <Text
-                      style={[
-                        styles.inspectorChipText,
-                        { color: active ? colors.primary : colors.ink },
-                      ]}>
-                      {sh.label}
+                    <Plus size={13} color={colors.primary} />
+                    <Text style={[styles.roomAddText, { color: colors.primary }]}>
+                      Salón
                     </Text>
                   </Pressable>
-                );
-              })}
+
+                  <Pressable
+                    onPress={() => {
+                      setRoomNameInput(activeRoom.name);
+                      setRoomPromptMode('RENAME');
+                      setAddMenuOpen(false);
+                    }}
+                    style={[
+                      styles.roomIconChip,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Pencil size={12} color={colors.inkSecondary} />
+                  </Pressable>
+
+                  {rooms.length > 1 && roomTables.length === 0 ? (
+                    <Pressable
+                      onPress={() => {
+                        try {
+                          onDeleteRoom(activeRoom.id);
+                          const nextRoom = rooms.find((r) => r.id !== activeRoom.id);
+                          if (nextRoom) setActiveRoomId(nextRoom.id);
+                          onToast('Salón eliminado');
+                        } catch (err) {
+                          onToast(
+                            err instanceof Error ? err.message : 'No se pudo eliminar.'
+                          );
+                        }
+                      }}
+                      style={[
+                        styles.roomIconChip,
+                        {
+                          borderColor: colors.dangerBorder,
+                          backgroundColor: colors.dangerSoft,
+                        },
+                      ]}>
+                      <Trash2 size={12} color={colors.danger} />
+                    </Pressable>
+                  ) : null}
+                </>
+              ) : null}
             </ScrollView>
           </View>
-        ) : editMode && selectedElement ? (
-          <View
-            style={[
-              styles.inspectorBar,
-              { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
-            ]}>
-            <View style={styles.inspectorHeader}>
-              <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
-                Elemento ({selectedElement.spanW}×{selectedElement.spanH})
-              </Text>
-              <View style={styles.inspectorHeaderActions}>
+
+          {/* Collapsible "+ Agregar" Tray (only when user taps Agregar) */}
+          {editMode && addMenuOpen ? (
+            <View
+              style={[
+                styles.addDrawer,
+                { backgroundColor: colors.surface, borderBottomColor: colors.border },
+              ]}>
+              <View style={styles.addDrawerGrid}>
                 <Pressable
                   onPress={() => {
-                    onDeleteElement(activeRoom.id, selectedElement.id);
-                    setSelectedElementId(null);
+                    setAddMenuOpen(false);
+                    onOpenNewTable(activeRoom.id);
                   }}
                   style={[
-                    styles.editFullBtn,
+                    styles.addOptionPrimary,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Plus size={14} color="#FFFFFF" />
+                  <Text style={styles.addOptionPrimaryText}>Nueva mesa</Text>
+                </Pressable>
+
+                {ELEMENT_ADD_OPTIONS.map((opt) => (
+                  <Pressable
+                    key={opt.type}
+                    onPress={() => {
+                      const createdId = onAddElement(activeRoom.id, opt.type);
+                      setAddMenuOpen(false);
+                      if (createdId) {
+                        setSelectedTableId(null);
+                        setSelectedElementId(createdId);
+                      }
+                    }}
+                    style={[
+                      styles.addOptionChip,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Plus size={13} color={colors.inkSecondary} />
+                    <Text style={[styles.addOptionText, { color: colors.ink }]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <Pressable
+                  onPress={() => onToggleChairs(!showChairs)}
+                  style={[
+                    styles.addOptionChip,
                     {
-                      borderColor: colors.dangerBorder,
-                      backgroundColor: colors.dangerSoft,
+                      borderColor: showChairs ? colors.primary : colors.borderStrong,
+                      backgroundColor: showChairs
+                        ? colors.primarySoft
+                        : colors.surfaceSubtle,
                     },
                   ]}>
-                  <Trash2 size={13} color={colors.danger} />
-                  <Text style={[styles.editFullText, { color: colors.danger }]}>
-                    Quitar
+                  <Text
+                    style={[
+                      styles.addOptionText,
+                      { color: showChairs ? colors.primary : colors.inkSecondary },
+                    ]}>
+                    {showChairs ? 'Ocultar sillas' : 'Mostrar sillas'}
                   </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setSelectedElementId(null)}
-                  hitSlop={8}
-                  style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
-                  <X size={15} color={colors.inkSecondary} />
                 </Pressable>
               </View>
             </View>
+          ) : null}
 
-            <View style={styles.elementInspectorRow}>
+          {/* Inline Room Create / Rename Strip */}
+          {roomPromptMode ? (
+            <View
+              style={[
+                styles.roomPromptRow,
+                { backgroundColor: colors.surface, borderBottomColor: colors.border },
+              ]}>
               <TextInput
-                value={selectedElement.label ?? ''}
-                onChangeText={(txt) =>
-                  onUpdateElement(activeRoom.id, selectedElement.id, { label: txt })
-                }
-                placeholder="Etiqueta opcional (Barra, Cocina, WC...)"
+                value={roomNameInput}
+                onChangeText={setRoomNameInput}
+                placeholder="Ej. Piso 2, Terraza, VIP..."
                 placeholderTextColor={colors.inkMuted}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleSubmitRoomPrompt}
                 style={[
-                  styles.elLabelInput,
+                  styles.roomInput,
                   {
                     borderColor: colors.borderStrong,
                     backgroundColor: colors.surfaceSubtle,
@@ -655,53 +470,309 @@ export function FloorMapEditorModal({
                   },
                 ]}
               />
+              <Pressable
+                onPress={handleSubmitRoomPrompt}
+                style={[styles.roomSaveBtn, { backgroundColor: colors.primary }]}>
+                <Check size={15} color="#FFFFFF" />
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setRoomPromptMode(null);
+                  setRoomNameInput('');
+                }}
+                style={[
+                  styles.roomCancelBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <X size={15} color={colors.inkSecondary} />
+              </Pressable>
             </View>
+          ) : null}
 
-            {selectedElement.type === 'WALL' ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.inspectorControls}>
-                {WALL_SPAN_PRESETS.map((wp) => (
+          {/* Full-screen Map Canvas */}
+          <View style={styles.canvasWrap}>
+            <FloorMapView
+              key={activeRoom.id}
+              tables={roomTables}
+              elements={activeRoom.elements}
+              gridCols={activeRoom.cols}
+              gridRows={activeRoom.rows}
+              editable={editMode}
+              fillHeight
+              showZoomControls
+              showChairs={showChairs}
+              showZoneAndCapacity
+              selectedTableId={selectedTableId}
+              selectedElementId={selectedElementId}
+              onMoveTable={onMoveTable}
+              onResizeTable={onResizeTable}
+              onRotateTable={onRotateTable}
+              onMoveElement={(elId, x, y) => onMoveElement(activeRoom.id, elId, x, y)}
+              onResizeElement={(elId, sw, sh) =>
+                onResizeElement(activeRoom.id, elId, sw, sh)
+              }
+              onRotateElement={(elId) => onRotateElement(activeRoom.id, elId)}
+              onPressTable={(tableId) => {
+                setAddMenuOpen(false);
+                if (!editMode) {
+                  setEditMode(true);
+                }
+                setSelectedElementId(null);
+                setSelectedTableId((prev) => (prev === tableId ? null : tableId));
+              }}
+              onPressElement={(elId) => {
+                setAddMenuOpen(false);
+                if (!editMode) return;
+                setSelectedTableId(null);
+                setSelectedElementId((prev) => (prev === elId ? null : elId));
+              }}
+            />
+          </View>
+
+          {/* Bottom Inspector */}
+          {editMode && selectedTable ? (
+            <View
+              style={[
+                styles.inspectorBar,
+                { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
+              ]}>
+              <View style={styles.inspectorHeader}>
+                <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
+                  {selectedTable.name} · {selectedTable.capacity}p
+                </Text>
+                <View style={styles.inspectorHeaderActions}>
                   <Pressable
-                    key={wp.label}
-                    onPress={() =>
-                      onResizeElement(
-                        activeRoom.id,
-                        selectedElement.id,
-                        wp.spanW,
-                        wp.spanH
-                      )
-                    }
+                    onPress={() => onRotateTable(selectedTable.id)}
                     style={[
-                      styles.inspectorChip,
+                      styles.iconActionBtn,
                       {
                         borderColor: colors.borderStrong,
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <Text style={[styles.inspectorChipText, { color: colors.ink }]}>
-                      {wp.label}
+                    <RotateCw size={14} color={colors.ink} />
+                    <Text style={[styles.iconActionText, { color: colors.ink }]}>
+                      Rotar
                     </Text>
                   </Pressable>
-                ))}
+
+                  <Pressable
+                    onPress={() => onOpenEditTable(selectedTable.id)}
+                    style={[
+                      styles.editFullBtn,
+                      {
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: colors.primarySoft,
+                      },
+                    ]}>
+                    <Pencil size={13} color={colors.primary} />
+                    <Text style={[styles.editFullText, { color: colors.primary }]}>
+                      Detalle
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setSelectedTableId(null)}
+                    hitSlop={8}
+                    style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                    <X size={15} color={colors.inkSecondary} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.inspectorControls}>
+                <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Tamaño:</Text>
+                {SPAN_PRESETS.filter(
+                  (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
+                ).map((preset) => {
+                  const active =
+                    currentSpanW === preset.spanW && currentSpanH === preset.spanH;
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      onPress={() =>
+                        onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
+                      }
+                      style={[
+                        styles.inspectorChip,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.inspectorChipText,
+                          { color: active ? '#FFFFFF' : colors.ink },
+                        ]}>
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+
+                <View style={[styles.vSep, { backgroundColor: colors.border }]} />
+
+                <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Forma:</Text>
+                {SHAPE_PRESETS.map((sh) => {
+                  const active = currentShape === sh.id;
+                  return (
+                    <Pressable
+                      key={sh.id}
+                      onPress={() =>
+                        onUpdateTableQuick(selectedTable.id, {
+                          name: selectedTable.name,
+                          shape: sh.id,
+                        })
+                      }
+                      style={[
+                        styles.inspectorChip,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.inspectorChipText,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {sh.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </ScrollView>
-            ) : null}
-          </View>
-        ) : !editMode ? (
-          <View
-            style={[
-              styles.viewFooter,
-              { backgroundColor: colors.surface, borderTopColor: colors.border },
-            ]}>
-            <Eye size={14} color={colors.inkMuted} />
-            <Text style={[styles.viewFooterText, { color: colors.inkSecondary }]}>
-              {activeRoom.name}: {roomTables.length} mesa(s) · Usa + / − o pellizca para
-              zoom
-            </Text>
-          </View>
-        ) : null}
-      </ModalSafeAreaView>
+            </View>
+          ) : editMode && selectedElement ? (
+            <View
+              style={[
+                styles.inspectorBar,
+                { backgroundColor: colors.surface, borderTopColor: colors.borderStrong },
+              ]}>
+              <View style={styles.inspectorHeader}>
+                <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
+                  Elemento ({selectedElement.spanW}×{selectedElement.spanH})
+                </Text>
+                <View style={styles.inspectorHeaderActions}>
+                  <Pressable
+                    onPress={() =>
+                      onRotateElement(activeRoom.id, selectedElement.id)
+                    }
+                    style={[
+                      styles.iconActionBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <RotateCw size={14} color={colors.ink} />
+                    <Text style={[styles.iconActionText, { color: colors.ink }]}>
+                      Rotar
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      onDeleteElement(activeRoom.id, selectedElement.id);
+                      setSelectedElementId(null);
+                    }}
+                    style={[
+                      styles.editFullBtn,
+                      {
+                        borderColor: colors.dangerBorder,
+                        backgroundColor: colors.dangerSoft,
+                      },
+                    ]}>
+                    <Trash2 size={13} color={colors.danger} />
+                    <Text style={[styles.editFullText, { color: colors.danger }]}>
+                      Quitar
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setSelectedElementId(null)}
+                    hitSlop={8}
+                    style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
+                    <X size={15} color={colors.inkSecondary} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.elementInspectorRow}>
+                <TextInput
+                  value={selectedElement.label ?? ''}
+                  onChangeText={(txt) =>
+                    onUpdateElement(activeRoom.id, selectedElement.id, { label: txt })
+                  }
+                  placeholder="Etiqueta opcional (Barra, Cocina, WC...)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.elLabelInput,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              {selectedElement.type === 'WALL' ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.inspectorControls}>
+                  {WALL_SPAN_PRESETS.map((wp) => (
+                    <Pressable
+                      key={wp.label}
+                      onPress={() =>
+                        onResizeElement(
+                          activeRoom.id,
+                          selectedElement.id,
+                          wp.spanW,
+                          wp.spanH
+                        )
+                      }
+                      style={[
+                        styles.inspectorChip,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text style={[styles.inspectorChipText, { color: colors.ink }]}>
+                        {wp.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </View>
+          ) : !editMode ? (
+            <View
+              style={[
+                styles.viewFooter,
+                { backgroundColor: colors.surface, borderTopColor: colors.border },
+              ]}>
+              <Eye size={14} color={colors.inkMuted} />
+              <Text style={[styles.viewFooterText, { color: colors.inkSecondary }]}>
+                {roomTables.length} mesa(s) · Pellizca con 2 dedos para zoom
+              </Text>
+            </View>
+          ) : null}
+        </ModalSafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -802,6 +873,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  addDrawer: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  addDrawerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  addOptionPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  addOptionPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  addOptionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  addOptionText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
   roomPromptRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -833,35 +940,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  editStrip: {
-    borderBottomWidth: 1,
-    paddingVertical: 7,
-  },
-  editStripScroll: {
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    gap: 7,
-  },
-  elementChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  elementChipText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  chairsTogglePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  chairsToggleText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
   canvasWrap: {
     flex: 1,
   },
@@ -879,7 +957,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   inspectorBar: {
-    paddingHorizontal: 14,
     paddingTop: 10,
     paddingBottom: 12,
     borderTopWidth: 1,
@@ -889,7 +966,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    paddingHorizontal: 14,
+    gap: 8,
   },
   inspectorTitle: {
     fontSize: 14,
@@ -899,7 +977,20 @@ const styles = StyleSheet.create({
   inspectorHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+  },
+  iconActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  iconActionText: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   editFullBtn: {
     flexDirection: 'row',
@@ -922,6 +1013,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   inspectorControls: {
+    paddingHorizontal: 14,
     alignItems: 'center',
     gap: 7,
   },
@@ -947,6 +1039,7 @@ const styles = StyleSheet.create({
   elementInspectorRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 14,
     gap: 8,
   },
   elLabelInput: {

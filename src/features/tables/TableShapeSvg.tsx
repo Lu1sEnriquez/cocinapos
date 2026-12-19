@@ -21,7 +21,7 @@ export interface FloorTableVisualStatus {
 interface TableShapeSvgProps {
   table: Pick<
     SeedDiningTable,
-    'name' | 'capacity' | 'color' | 'shape' | 'zone' | 'spanW' | 'spanH'
+    'name' | 'capacity' | 'color' | 'shape' | 'zone' | 'spanW' | 'spanH' | 'rotationDeg'
   >;
   width: number;
   height: number;
@@ -59,12 +59,14 @@ export function TableShapeSvg({
   const rawTableW = Math.max(34, width - insetPad * 2);
   const rawTableH = Math.max(34, height - insetPad * 2);
 
+  const rotationDeg = table.rotationDeg ?? 0;
   let tableWidth = rawTableW;
   let tableHeight = rawTableH;
   if ((shape === 'SQUARE' || shape === 'ROUND') && Math.abs(rawTableW - rawTableH) <= 6) {
     const squareSide = Math.min(rawTableW, rawTableH);
-    tableWidth = squareSide;
-    tableHeight = squareSide;
+    const scaleFactor = rotationDeg === 45 && shape === 'SQUARE' ? 0.74 : 1;
+    tableWidth = Math.round(squareSide * scaleFactor);
+    tableHeight = Math.round(squareSide * scaleFactor);
   }
 
   const cx = width / 2;
@@ -141,60 +143,62 @@ export function TableShapeSvg({
         isDragging && styles.draggingShadow,
       ]}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        {chairs.map((chair, idx) => (
-          <G
-            key={idx}
-            rotation={chair.angleDeg}
-            origin={`${chair.x}, ${chair.y}`}>
-            <Rect
-              x={chair.x - chair.width / 2}
-              y={chair.y - chair.height / 2}
-              width={chair.width}
-              height={chair.height}
-              rx={chair.height * 0.45}
-              ry={chair.height * 0.45}
-              fill={chairFill}
-              opacity={isOccupied || hasReady ? 0.92 : 0.72}
+        <G rotation={rotationDeg} origin={`${cx}, ${cy}`}>
+          {chairs.map((chair, idx) => (
+            <G
+              key={idx}
+              rotation={chair.angleDeg}
+              origin={`${chair.x}, ${chair.y}`}>
+              <Rect
+                x={chair.x - chair.width / 2}
+                y={chair.y - chair.height / 2}
+                width={chair.width}
+                height={chair.height}
+                rx={chair.height * 0.45}
+                ry={chair.height * 0.45}
+                fill={chairFill}
+                opacity={isOccupied || hasReady ? 0.92 : 0.72}
+              />
+            </G>
+          ))}
+
+          {shape === 'ROUND' ? (
+            <Circle
+              cx={cx}
+              cy={cy}
+              r={Math.min(tableWidth, tableHeight) / 2}
+              fill={tableFill}
+              stroke={strokeColor}
+              strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
             />
-          </G>
-        ))}
+          ) : shape === 'OVAL' ? (
+            <Ellipse
+              cx={cx}
+              cy={cy}
+              rx={tableWidth / 2}
+              ry={tableHeight / 2}
+              fill={tableFill}
+              stroke={strokeColor}
+              strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
+            />
+          ) : (
+            <Rect
+              x={left}
+              y={top}
+              width={tableWidth}
+              height={tableHeight}
+              rx={cornerRadius}
+              ry={cornerRadius}
+              fill={tableFill}
+              stroke={strokeColor}
+              strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
+            />
+          )}
 
-        {shape === 'ROUND' ? (
-          <Circle
-            cx={cx}
-            cy={cy}
-            r={Math.min(tableWidth, tableHeight) / 2}
-            fill={tableFill}
-            stroke={strokeColor}
-            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
-          />
-        ) : shape === 'OVAL' ? (
-          <Ellipse
-            cx={cx}
-            cy={cy}
-            rx={tableWidth / 2}
-            ry={tableHeight / 2}
-            fill={tableFill}
-            stroke={strokeColor}
-            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
-          />
-        ) : (
-          <Rect
-            x={left}
-            y={top}
-            width={tableWidth}
-            height={tableHeight}
-            rx={cornerRadius}
-            ry={cornerRadius}
-            fill={tableFill}
-            stroke={strokeColor}
-            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
-          />
-        )}
-
-        {!isOccupied && !hasReady ? (
-          <Circle cx={cx} cy={top + 9} r={3.2} fill={accentColor} />
-        ) : null}
+          {!isOccupied && !hasReady ? (
+            <Circle cx={cx} cy={top + 9} r={3.2} fill={accentColor} />
+          ) : null}
+        </G>
       </Svg>
 
       <View

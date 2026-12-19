@@ -114,6 +114,7 @@ import {
   moveTableOnFloorGrid,
   reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
+  rotateTableOnFloorGrid,
   type FloorElement,
   type FloorElementType,
   type FloorRoom,
@@ -604,6 +605,7 @@ interface PosStoreState {
   ) => void;
   moveTableOnFloor: (tableId: string, gridX: number, gridY: number) => void;
   resizeTableOnFloor: (tableId: string, spanW: number, spanH: number) => void;
+  rotateTableOnFloor: (tableId: string) => void;
   setFloorMapDimensions: (cols: number, rows: number) => void;
   addFloorRoom: (name: string) => FloorRoom | null;
   renameFloorRoom: (roomId: string, name: string) => void;
@@ -625,6 +627,7 @@ interface PosStoreState {
     spanW: number,
     spanH: number
   ) => void;
+  rotateFloorElement: (roomId: string, elementId: string) => void;
   deleteFloorElement: (roomId: string, elementId: string) => void;
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
@@ -4953,6 +4956,39 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate();
     },
 
+    rotateTableOnFloor: (tableId) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const reconciled = reconcileFloorRoomsAndTables(
+        catalog.tables,
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const targetTable = reconciled.tables.find((t) => t.id === tableId);
+      if (!targetTable) return;
+      const room =
+        reconciled.rooms.find((r) => r.id === targetTable.roomId) ??
+        reconciled.rooms[0];
+      if (!room) return;
+      const roomTables = reconciled.tables.filter((t) => t.roomId === room.id);
+      const rotated = rotateTableOnFloorGrid(roomTables, tableId, {
+        cols: room.cols,
+        rows: room.rows,
+      });
+      const rotatedById = new Map(rotated.tables.map((t) => [t.id, t]));
+      set({
+        floorRooms: reconciled.rooms.map((r) =>
+          r.id === room.id ? { ...r, cols: rotated.cols, rows: rotated.rows } : r
+        ),
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables.map((t) => rotatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
     setFloorMapDimensions: (cols, rows) => {
       const { catalog, floorRooms, posLayoutPrefs } = get();
       const clamped = clampFloorGridConfig(cols, rows);
@@ -5160,6 +5196,38 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             ? { ...r, elements: r.elements.filter((el) => el.id !== elementId) }
             : r
         ),
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    rotateFloorElement: (roomId, elementId) => {
+      const { floorRooms } = get();
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          let nextCols = r.cols;
+          let nextRows = r.rows;
+          const nextElements = r.elements.map((el) => {
+            if (el.id !== elementId) return el;
+            if (el.spanW !== el.spanH) {
+              const sw = Math.max(
+                MIN_TABLE_SPAN,
+                Math.min(MAX_TABLE_SPAN, el.spanH)
+              );
+              const sh = Math.max(
+                MIN_TABLE_SPAN,
+                Math.min(MAX_TABLE_SPAN, el.spanW)
+              );
+              const nx = Math.max(0, Math.min(MAX_FLOOR_COLS - sw, el.x));
+              const ny = Math.max(0, Math.min(MAX_FLOOR_ROWS - sh, el.y));
+              nextCols = Math.max(nextCols, nx + sw);
+              nextRows = Math.max(nextRows, ny + sh);
+              return { ...el, x: nx, y: ny, spanW: sw, spanH: sh };
+            }
+            return { ...el, rotationDeg: el.rotationDeg === 45 ? 0 : 45 };
+          });
+          return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
+        }),
       });
       broadcastSharedCatalogUpdate();
     },

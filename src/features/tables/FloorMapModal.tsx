@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { buildWaiterTableModels } from '@/domain/kitchen/waiterRound';
@@ -99,7 +100,8 @@ export function FloorMapModal({
       animationType="slide"
       presentationStyle="fullScreen"
       onRequestClose={onClose}>
-      <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.canvas }]}>
+      <GestureHandlerRootView style={styles.fullRoot}>
+        <ModalSafeAreaView style={[styles.fullRoot, { backgroundColor: colors.canvas }]}>
         <View
           style={[
             styles.header,
@@ -348,7 +350,8 @@ export function FloorMapModal({
             </View>
           </ScrollView>
         )}
-      </ModalSafeAreaView>
+        </ModalSafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

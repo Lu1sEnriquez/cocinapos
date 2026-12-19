@@ -9,6 +9,7 @@ import {
   reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
   resolveFloorTableRects,
+  rotateTableOnFloorGrid,
 } from './floorMap';
 
 function makeTable(
@@ -127,6 +128,25 @@ describe('floorMap domain helpers', () => {
       spanW: 3,
       spanH: 2,
     });
+
+    const rotatedRect = rotateTableOnFloorGrid(stretchedRect.tables, 't1', {
+      cols: 12,
+      rows: 10,
+    });
+    expect(rotatedRect.tables[0]).toMatchObject({
+      spanW: 2,
+      spanH: 4,
+    });
+  });
+
+  it('toggles 45-degree rotation when rotating a square table', () => {
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', { shape: 'SQUARE', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+    ];
+    const tilted = rotateTableOnFloorGrid(tables, 't1', { cols: 12, rows: 10 });
+    expect(tilted.tables[0].rotationDeg).toBe(45);
+    const reset = rotateTableOnFloorGrid(tilted.tables, 't1', { cols: 12, rows: 10 });
+    expect(reset.tables[0].rotationDeg).toBe(0);
   });
 
   it('distributes exact chair count around every table shape', () => {
