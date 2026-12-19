@@ -24,6 +24,7 @@ CREATE TABLE organizations (
 CREATE TABLE stores (
   id UUID PRIMARY KEY,
   organization_id UUID NOT NULL REFERENCES organizations(id),
+  slug TEXT,
   name TEXT NOT NULL,
   address TEXT,
   phone TEXT,
@@ -31,7 +32,8 @@ CREATE TABLE stores (
   timezone TEXT NOT NULL DEFAULT 'America/Mexico_City',
   -- Versioned operational settings JSON:
   -- kdsMode ('ONE_TAP' | 'TWO_STEP'), slaWarnMin, slaDangerMin,
-  -- requirePinVoid, tipPresetsBps, enableTables, enableCourses, receiptTemplate
+  -- requirePinVoid, tipPresetsBps, enableTables, enableCourses, receiptTemplate,
+  -- storeProfile, pinSecurity, autoPrintKitchenOnSend, catalogUpdatedAt, floorMapGrid
   settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -86,13 +88,49 @@ CREATE TABLE stations (
   deleted_at TIMESTAMPTZ
 );
 
+CREATE TABLE floor_rooms (
+  id TEXT PRIMARY KEY,
+  store_id UUID NOT NULL REFERENCES stores(id),
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  cols INTEGER NOT NULL DEFAULT 12,
+  rows INTEGER NOT NULL DEFAULT 10,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE floor_elements (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES floor_rooms(id),
+  element_type TEXT NOT NULL CHECK (element_type IN ('WALL','BAR','DOOR','STAIRS','PILLAR')),
+  label TEXT,
+  x INTEGER NOT NULL DEFAULT 0,
+  y INTEGER NOT NULL DEFAULT 0,
+  span_w INTEGER NOT NULL DEFAULT 1,
+  span_h INTEGER NOT NULL DEFAULT 1,
+  rotation_deg INTEGER NOT NULL DEFAULT 0,
+  color TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
 CREATE TABLE dining_tables (
   id UUID PRIMARY KEY,
   store_id UUID NOT NULL REFERENCES stores(id),
+  room_id TEXT REFERENCES floor_rooms(id),
   zone TEXT NOT NULL DEFAULT 'Salón',
   name TEXT NOT NULL,
   capacity INTEGER NOT NULL DEFAULT 4,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  color TEXT,
+  shape TEXT NOT NULL DEFAULT 'SQUARE' CHECK (shape IN ('SQUARE','RECTANGLE','ROUND','OVAL')),
+  grid_x INTEGER,
+  grid_y INTEGER,
+  span_w INTEGER,
+  span_h INTEGER,
+  rotation_deg INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -107,6 +145,7 @@ CREATE TABLE categories (
   organization_id UUID NOT NULL REFERENCES organizations(id),
   name TEXT NOT NULL,
   color TEXT NOT NULL DEFAULT '#475569',
+  image_url TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -125,7 +164,7 @@ CREATE TABLE products (
   prep_minutes INTEGER NOT NULL DEFAULT 0,
   sell_standalone BOOLEAN NOT NULL DEFAULT TRUE,
   track_stock BOOLEAN NOT NULL DEFAULT FALSE,
-  tile_form TEXT NOT NULL DEFAULT 'SQUARE' CHECK (tile_form IN ('SQUARE','CIRCLE','HEXAGON')),
+  tile_form TEXT NOT NULL DEFAULT 'SQUARE' CHECK (tile_form IN ('SQUARE','CIRCLE','HEXAGON','STAR')),
   tile_color TEXT NOT NULL DEFAULT '#E2E8F0',
   image_url TEXT,
   option1_name TEXT,
@@ -159,6 +198,9 @@ CREATE TABLE dining_options (
   is_default BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  price_markup_bps INTEGER NOT NULL DEFAULT 0,
+  commission_bps INTEGER NOT NULL DEFAULT 0,
+  fixed_fee_cents INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at TIMESTAMPTZ
@@ -203,6 +245,8 @@ CREATE TABLE modifiers (
   is_default BOOLEAN NOT NULL DEFAULT FALSE, -- 0-tap default inclusion unless removed/replaced
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
   triggers_group_id UUID REFERENCES modifier_groups(id), -- Nested modifier trigger
+  icon_name TEXT,
+  image_url TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -287,8 +331,80 @@ CREATE TABLE payment_methods (
   name TEXT NOT NULL,
   method_type TEXT NOT NULL CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER')),
   opens_cash_drawer BOOLEAN NOT NULL DEFAULT FALSE,
+  commission_bps INTEGER NOT NULL DEFAULT 0,
+  surcharge_bps INTEGER NOT NULL DEFAULT 0,
+  pass_fee_to_customer BOOLEAN NOT NULL DEFAULT FALSE,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE printers (
+  id TEXT PRIMARY KEY,
+  store_id UUID NOT NULL REFERENCES stores(id),
+  name TEXT NOT NULL,
+  model_id TEXT,
+  model_name TEXT,
+  driver_protocol TEXT NOT NULL DEFAULT 'ESC_POS' CHECK (driver_protocol IN ('ESC_POS','STAR_PRNT')),
+  connection_type TEXT NOT NULL CHECK (connection_type IN ('TCP_LAN','BLUETOOTH')),
+  address TEXT NOT NULL,
+  port INTEGER NOT NULL DEFAULT 9100,
+  paper_width_mm INTEGER NOT NULL DEFAULT 80 CHECK (paper_width_mm IN (58,80)),
+  auto_cut BOOLEAN NOT NULL DEFAULT TRUE,
+  feed_lines INTEGER NOT NULL DEFAULT 3,
+  prints_receipts BOOLEAN NOT NULL DEFAULT TRUE,
+  prints_kitchen BOOLEAN NOT NULL DEFAULT FALSE,
+  auto_print_receipts BOOLEAN NOT NULL DEFAULT FALSE,
+  print_single_item_per_ticket BOOLEAN NOT NULL DEFAULT FALSE,
+  group_identical_kitchen_items BOOLEAN NOT NULL DEFAULT TRUE,
+  opens_cash_drawer BOOLEAN NOT NULL DEFAULT FALSE,
+  station_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE tax_charge_rules (
+  id TEXT PRIMARY KEY,
+  store_id UUID NOT NULL REFERENCES stores(id),
+  name TEXT NOT NULL,
+  rate_bps INTEGER NOT NULL DEFAULT 0,
+  tax_type TEXT NOT NULL CHECK (tax_type IN ('INCLUDED','ADDED')),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  scope TEXT NOT NULL DEFAULT 'ALL_ITEMS' CHECK (scope IN ('ALL_ITEMS','CATEGORIES','PRODUCTS')),
+  category_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  product_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  excluded_category_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  excluded_product_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  payment_method_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  dining_option_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE pos_pages (
+  id TEXT PRIMARY KEY,
+  store_id UUID NOT NULL REFERENCES stores(id),
+  name TEXT NOT NULL,
+  columns INTEGER NOT NULL DEFAULT 4,
+  rows INTEGER NOT NULL DEFAULT 4,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  slots_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE kds_station_assignments (
+  id TEXT PRIMARY KEY,
+  store_id UUID NOT NULL REFERENCES stores(id),
+  device_code TEXT NOT NULL,
+  station_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at TIMESTAMPTZ
@@ -426,7 +542,9 @@ CREATE TABLE shifts (
   store_id UUID NOT NULL REFERENCES stores(id),
   device_id UUID REFERENCES devices(id),
   opened_by UUID NOT NULL REFERENCES users(id),
+  opened_by_name TEXT,
   closed_by UUID REFERENCES users(id),
+  closed_by_name TEXT,
   opening_cash_cents INTEGER NOT NULL DEFAULT 0,
   cash_payments_cents INTEGER NOT NULL DEFAULT 0,
   cash_refunds_cents INTEGER NOT NULL DEFAULT 0,
@@ -440,6 +558,8 @@ CREATE TABLE shifts (
   net_sales_cents INTEGER NOT NULL DEFAULT 0,
   tips_cents INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED')),
+  closing_notes TEXT,
+  closed_summary_json JSONB,
   opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   closed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -452,6 +572,9 @@ CREATE TABLE payments (
   order_id UUID NOT NULL REFERENCES orders(id),
   shift_id UUID REFERENCES shifts(id),
   payment_method_id UUID NOT NULL REFERENCES payment_methods(id),
+  payment_method_name_snapshot TEXT,
+  method_type_snapshot TEXT CHECK (method_type_snapshot IN ('CASH','CARD','TRANSFER','OTHER')),
+  commission_bps_snapshot INTEGER NOT NULL DEFAULT 0,
   idempotency_key TEXT,
   amount_cents INTEGER NOT NULL, -- Net amount applied to order balance
   tendered_cents INTEGER NOT NULL DEFAULT 0, -- Gross amount handed by customer
@@ -470,6 +593,7 @@ CREATE TABLE cash_movements (
   type TEXT NOT NULL CHECK (type IN ('PAY_IN','PAY_OUT')),
   amount_cents INTEGER NOT NULL,
   reason TEXT NOT NULL,
+  actor_name TEXT,
   created_by UUID REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -482,6 +606,8 @@ CREATE TABLE refunds (
   shift_id UUID REFERENCES shifts(id),
   original_payment_id UUID REFERENCES payments(id),
   payment_method_id UUID NOT NULL REFERENCES payment_methods(id),
+  order_display_number TEXT,
+  method_type TEXT NOT NULL DEFAULT 'CASH' CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER')),
   total_refund_cents INTEGER NOT NULL,
   reason TEXT NOT NULL,
   restock_inventory BOOLEAN NOT NULL DEFAULT FALSE,
@@ -555,6 +681,9 @@ CREATE TABLE audit_logs (
 -- =========================================================
 -- PARTIAL UNIQUE INDEXES (SAFE WITH SOFT DELETE)
 -- =========================================================
+CREATE UNIQUE INDEX uq_stores_slug_active
+  ON stores(slug) WHERE slug IS NOT NULL AND deleted_at IS NULL;
+
 CREATE UNIQUE INDEX uq_devices_store_code_active
   ON devices(store_id, device_code) WHERE deleted_at IS NULL;
 
@@ -576,9 +705,15 @@ CREATE UNIQUE INDEX uq_orders_store_date_number_active
 CREATE UNIQUE INDEX uq_payments_idempotency_active
   ON payments(idempotency_key) WHERE idempotency_key IS NOT NULL AND deleted_at IS NULL;
 
+CREATE UNIQUE INDEX uq_kds_station_assignments_active
+  ON kds_station_assignments(store_id, device_code) WHERE deleted_at IS NULL;
+
 -- =========================================================
 -- PERFORMANCE INDEXES
 -- =========================================================
+CREATE INDEX idx_floor_elements_room
+  ON floor_elements(room_id) WHERE deleted_at IS NULL;
+
 CREATE INDEX idx_orders_store_status
   ON orders(store_id, status) WHERE deleted_at IS NULL;
 

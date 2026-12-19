@@ -46,10 +46,21 @@ import {
   type ConnectedLanDevice,
   type LanNetworkRole,
 } from '@/domain/sync/localHost';
-import type { PersistedOrderRecord } from '@/data/repository';
+import type {
+  ModifierControlStyle,
+  PersistedOrderRecord,
+  PersistedSharedStateBundle,
+  PersistedStoreSettings,
+  PosLayoutPrefs,
+  PosOperationMode,
+  RefundRecord,
+  StoreProfile,
+  TileBorderRadiusPreset,
+  TileVisualStyle,
+} from '@/data/repository';
 import {
   buildTaqueriaSeedData,
-  LEGACY_SEED_PRODUCT_IDS,
+  TAQUERIA_IDS,
   type PosPageConfig,
   type ProductTileForm,
   type SeedCategory,
@@ -62,6 +73,11 @@ import {
   type TableShape,
   type TaqueriaCatalogSnapshot,
 } from '@/data/seed/taqueriaSeed';
+import {
+  buildDefaultStoreProfile,
+  UI_PREFS_STORAGE_KEY,
+  type LocalDeviceUiPrefs,
+} from '@/data/sqlite/legacyMigration';
 import type { BrandThemeId, ColorSchemeMode } from '@/ui/theme';
 import {
   buildComboOrderItems,
@@ -109,7 +125,6 @@ import {
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   MAX_TABLE_SPAN,
-  MIN_FLOOR_COLS,
   MIN_TABLE_SPAN,
   moveTableOnFloorGrid,
   reconcileFloorRoomsAndTables,
@@ -124,15 +139,9 @@ import {
   buildThermalTicketLines,
   encodeEscPosPayloadBase64,
   findReceiptBoldLineIndices,
-  type ThermalPaperWidth,
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
-import type {
-  ThermalLogoMode,
-  ThermalLogoRaster,
-  ThermalLogoSize,
-} from '@/domain/printing/thermalLogo';
 import {
   buildPrintContentFingerprint,
   buildPrintJobKey,
@@ -154,8 +163,6 @@ import {
   type ShiftRecord,
 } from '@/domain/shifts/shift';
 import type {
-  ComboSlot,
-  ComboSlotOption,
   KdsMode,
   KitchenEvent,
   Modifier,
@@ -169,66 +176,15 @@ import type {
 import { getLocalBusinessDate } from '@/utils/format';
 import { createUuid } from '@/utils/id';
 
-export type TileVisualStyle = 'MODERN_PHOTO' | 'LOYVERSE_CLASSIC';
-export type TileBorderRadiusPreset = 'SQUARE' | 'SOFT' | 'ROUNDED';
-export type ModifierControlStyle = 'CARDS_WITH_INDICATORS' | 'LOYVERSE_LIST';
-export type PosOperationMode = 'RESTAURANT' | 'BASIC_POS';
-
-export interface StoreProfile {
-  organizationName: string;
-  storeName: string;
-  logoUrl: string | null;
-  phone: string;
-  address: string;
-  receiptHeader?: string;
-  receiptFooter: string;
-  receiptShowLogo?: boolean;
-  receiptShowStoreName?: boolean;
-  receiptShowAddress?: boolean;
-  receiptShowPhone?: boolean;
-  receiptShowOrderNotes?: boolean;
-  thermalLogoSourceUrl?: string | null;
-  thermalLogoMode?: ThermalLogoMode;
-  thermalLogoThreshold?: number;
-  thermalLogoInvert?: boolean;
-  thermalLogoSize?: ThermalLogoSize;
-  thermalLogoPreviewUri?: string | null;
-  thermalLogoRaster?: ThermalLogoRaster | null;
-}
-
-export interface RefundRecord {
-  id: string;
-  orderId: string;
-  orderDisplayNumber: string;
-  amountCents: number;
-  reason: string;
-  itemIds: string[];
-  methodType: 'CASH' | 'CARD' | 'TRANSFER' | 'OTHER';
-  createdAt: string;
-}
-
-export interface PosLayoutPrefs {
-  operationMode: PosOperationMode;
-  mobileColumns: 2 | 3;
-  tabletColumns: 3 | 4 | 5;
-  tileStyle: TileVisualStyle;
-  tileRadius: TileBorderRadiusPreset;
-  tileBorderWidth: 0 | 1 | 2;
-  modifierStyle: ModifierControlStyle;
-  showPriceOnGrid: boolean;
-  showTableZoneAndCapacity: boolean;
-  enableSeatSelection: boolean;
-  enableCourses: boolean;
-  enableWaiterMode: boolean;
-  enableDeliveryBoard: boolean;
-  enableCardTips: boolean;
-  enableSounds: boolean;
-  enableFloorMap: boolean;
-  showFloorChairs: boolean;
-  floorMapCols: number;
-  floorMapRows: number;
-  thermalPaperWidth: ThermalPaperWidth;
-}
+export type {
+  ModifierControlStyle,
+  PosLayoutPrefs,
+  PosOperationMode,
+  RefundRecord,
+  StoreProfile,
+  TileBorderRadiusPreset,
+  TileVisualStyle,
+};
 
 export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   operationMode: 'RESTAURANT',
@@ -716,7 +672,6 @@ interface PosStoreState {
   ) => Promise<void>;
 }
 
-const UI_PREFS_STORAGE_KEY = 'cocina_pos_ui_prefs_v1';
 const LAN_DEVICE_CONFIG_KEY = 'cocina_pos_lan_device_v1';
 const LAN_OUTBOX_STORAGE_KEY = 'cocina_lan_outbox_v1';
 
@@ -733,47 +688,18 @@ function buildDefaultLanConfig(): LanDeviceConfig {
   };
 }
 
-interface StoredUiPrefs {
-  catalogUpdatedAt?: string | null;
-  brandThemeId?: BrandThemeId;
-  colorSchemeMode?: ColorSchemeMode;
-  showProductImages?: boolean;
-  posViewMode?: PosViewMode;
-  lockedDeviceMode?: DeviceMode | null;
-  storeProfile?: Partial<StoreProfile>;
-  posLayoutPrefs?: Partial<PosLayoutPrefs>;
-  posPages?: PosPageConfig[];
-  customers?: SeedCustomer[];
-  staffMembers?: StaffMember[];
-  pinSecurity?: Partial<PinSecuritySettings>;
-  printers?: PrinterConfig[];
-  autoPrintKitchenOnSend?: boolean;
-  kdsStationAssignments?: Record<string, string[]>;
-  taxChargeRules?: TaxChargeRule[];
-  floorRooms?: FloorRoom[];
-  shifts?: ShiftRecord[];
-  refunds?: RefundRecord[];
-  paymentInfoByOrderId?: Record<string, ThermalTicketPaymentInfo>;
-  seedVersion?: number;
-  stations?: SeedStation[];
-  categories?: SeedCategory[];
-  diningOptions?: SeedDiningOption[];
-  paymentMethods?: SeedPaymentMethod[];
-  tables?: SeedDiningTable[];
-  products?: SeedProductMeta[];
-  variants?: ProductVariant[];
-  overrides?: VariantStoreOverride[];
-  modifierGroups?: ModifierGroup[];
-  modifiers?: Modifier[];
-  productModifierGroups?: {
-    id: string;
-    productId: string;
-    modifierGroupId: string;
-    sortOrder: number;
-  }[];
-  comboSlots?: ComboSlot[];
-  comboSlotOptions?: ComboSlotOption[];
-}
+type StoredUiPrefs = LocalDeviceUiPrefs;
+
+type SharedPersistScope =
+  | 'SETTINGS_ONLY'
+  | 'CATALOG'
+  | 'FLOOR'
+  | 'CUSTOMERS'
+  | 'STAFF'
+  | 'PRINTERS'
+  | 'TAX_RULES'
+  | 'KDS_ASSIGNMENTS'
+  | 'BUNDLE';
 
 function loadStoredUiPrefs(): StoredUiPrefs {
   if (typeof window === 'undefined' || !window.localStorage) return {};
@@ -958,10 +884,127 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     };
   }
 
-  function broadcastSharedCatalogUpdate(): void {
+  function buildStoreSettings(state: PosStoreState): PersistedStoreSettings {
+    return {
+      storeProfile: state.storeProfile,
+      kdsMode: state.kdsMode,
+      pinSecurity: state.pinSecurity,
+      autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
+      catalogUpdatedAt: state.catalogUpdatedAt,
+      floorMapGrid: {
+        cols: state.posLayoutPrefs.floorMapCols,
+        rows: state.posLayoutPrefs.floorMapRows,
+      },
+      seedVersion: 2,
+    };
+  }
+
+  function buildSharedStateBundle(
+    state: PosStoreState
+  ): PersistedSharedStateBundle | null {
+    if (!state.catalog) return null;
+    return {
+      catalog: state.catalog,
+      settings: buildStoreSettings(state),
+      floorRooms: state.floorRooms,
+      printers: state.printers,
+      taxChargeRules: state.taxChargeRules,
+      posPages: state.posPages,
+      kdsStationAssignments: state.kdsStationAssignments,
+      staffMembers: state.staffMembers,
+      customers: state.customers,
+    };
+  }
+
+  function persistSharedDomainState(scope: SharedPersistScope): void {
+    const state = get();
+    const catalog = state.catalog;
+    if (!catalog) return;
+    const repo = getPosRepository();
+    const settings = buildStoreSettings(state);
+
+    const ignoreErr = () => {
+      // Best-effort offline repository persistence
+    };
+
+    switch (scope) {
+      case 'SETTINGS_ONLY':
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'CATALOG':
+        void repo.saveCatalogSnapshot(catalog).catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'FLOOR':
+        void repo
+          .saveFloorRoomsAndTables(catalog.storeId, state.floorRooms, catalog.tables)
+          .catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'CUSTOMERS':
+        void repo.saveCustomers(catalog.organizationId, state.customers).catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'STAFF':
+        void repo
+          .saveStaffMembers(catalog.storeId, catalog.organizationId, state.staffMembers)
+          .catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'PRINTERS':
+        void repo.savePrinters(catalog.storeId, state.printers).catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'TAX_RULES':
+        void repo.saveTaxChargeRules(catalog.storeId, state.taxChargeRules).catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'KDS_ASSIGNMENTS':
+        void repo
+          .saveKdsStationAssignments(catalog.storeId, state.kdsStationAssignments)
+          .catch(ignoreErr);
+        void repo
+          .saveStoreSettings(catalog.storeId, catalog.organizationId, settings)
+          .catch(ignoreErr);
+        return;
+      case 'BUNDLE': {
+        const bundle = buildSharedStateBundle(state);
+        if (bundle) {
+          void repo.saveSharedStateBundle(bundle).catch(ignoreErr);
+        }
+        return;
+      }
+    }
+  }
+
+  function persistPosPagesAsync(): void {
+    const { catalog, posPages } = get();
+    if (!catalog) return;
+    void getPosRepository()
+      .savePosPages(catalog.storeId, posPages)
+      .catch(() => {
+        // Best-effort offline repository persistence
+      });
+  }
+
+  function broadcastSharedCatalogUpdate(scope: SharedPersistScope = 'BUNDLE'): void {
     const updatedAt = new Date().toISOString();
     set({ catalogUpdatedAt: updatedAt });
-    persistUiPrefs();
+    persistSharedDomainState(scope);
     const overlay = buildCatalogOverlaySnapshot(get());
     if (overlay) {
       lanSyncClient.publishCatalog(overlay);
@@ -1080,6 +1123,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           catalogUpdatedAt: overlay.updatedAt,
           lastSyncedAt: new Date().toISOString(),
         });
+        persistSharedDomainState('BUNDLE');
         persistUiPrefs();
       }
     }
@@ -1145,58 +1189,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       showProductImages,
       posViewMode,
       lockedDeviceMode,
-      storeProfile,
       posLayoutPrefs,
-      posPages,
-      customers,
-      staffMembers,
-      pinSecurity,
-      printers,
-      autoPrintKitchenOnSend,
-      kdsStationAssignments,
-      taxChargeRules,
-      floorRooms,
-      catalogUpdatedAt,
-      shifts,
-      refunds,
-      paymentInfoByOrderId,
-      catalog,
     } = get();
     const payload: StoredUiPrefs = {
-      catalogUpdatedAt,
       brandThemeId,
       colorSchemeMode,
       showProductImages,
       posViewMode,
       lockedDeviceMode,
-      storeProfile,
       posLayoutPrefs,
-      posPages,
-      customers,
-      staffMembers,
-      pinSecurity,
-      printers,
-      autoPrintKitchenOnSend,
-      kdsStationAssignments,
-      taxChargeRules,
-      floorRooms,
-      shifts,
-      refunds,
-      paymentInfoByOrderId,
-      seedVersion: 2,
-      stations: catalog?.stations,
-      categories: catalog?.categories,
-      diningOptions: catalog?.diningOptions,
-      paymentMethods: catalog?.paymentMethods,
-      tables: catalog?.tables,
-      products: catalog?.products,
-      variants: catalog?.variants,
-      overrides: catalog?.overrides,
-      modifierGroups: catalog?.modifierGroups,
-      modifiers: catalog?.modifiers,
-      productModifierGroups: catalog?.productModifierGroups,
-      comboSlots: catalog?.comboSlots,
-      comboSlotOptions: catalog?.comboSlotOptions,
     };
     saveStoredUiPrefs(payload);
     void getPosRepository()
@@ -1218,27 +1219,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     brandThemeId: 'PETROL',
     colorSchemeMode: 'SYSTEM',
     showProductImages: true,
-    storeProfile: {
-      organizationName: 'Taquería El Buen Sabor',
-      storeName: 'Sucursal Centro',
-      logoUrl: null,
-      phone: '',
-      address: '',
-      receiptHeader: '',
-      receiptFooter: '¡Gracias por su preferencia!',
-      receiptShowLogo: true,
-      receiptShowStoreName: true,
-      receiptShowAddress: true,
-      receiptShowPhone: true,
-      receiptShowOrderNotes: false,
-      thermalLogoSourceUrl: null,
-      thermalLogoMode: 'THRESHOLD',
-      thermalLogoThreshold: 145,
-      thermalLogoInvert: false,
-      thermalLogoSize: 'MD',
-      thermalLogoPreviewUri: null,
-      thermalLogoRaster: null,
-    },
+    storeProfile: buildDefaultStoreProfile(),
     posLayoutPrefs: DEFAULT_POS_LAYOUT_PREFS,
     posPages: [],
     activePageId: 'page-1',
@@ -1353,9 +1334,22 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       try {
         const repo = getPosRepository();
         await repo.initialize();
-        const [catalog, orders, storedConfigRaw, storedLanRaw] = await Promise.all([
+        const [
+          catalog,
+          storeState,
+          orders,
+          shifts,
+          refunds,
+          paymentInfoByOrderId,
+          storedConfigRaw,
+          storedLanRaw,
+        ] = await Promise.all([
           repo.loadCatalog(),
+          repo.loadStoreState(),
           repo.loadOrders(),
+          repo.loadShifts(),
+          repo.loadRefunds(),
+          repo.loadPaymentInfoByOrderId(),
           repo.loadLocalConfig(UI_PREFS_STORAGE_KEY),
           repo.loadLocalConfig(LAN_DEVICE_CONFIG_KEY),
         ]);
@@ -1373,54 +1367,6 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         } else {
           prefs = loadStoredUiPrefs();
         }
-        const normalizedStoredPages = prefs.posPages
-          ?.map((p) => {
-            const legacy = p as PosPageConfig & { productIds?: string[] };
-            if (legacy.slots && typeof legacy.slots === 'object') {
-              return {
-                id: legacy.id,
-                name: legacy.name,
-                columns: legacy.columns || 4,
-                rows: legacy.rows || 4,
-                slots: legacy.slots,
-              };
-            }
-            if (Array.isArray(legacy.productIds)) {
-              const slots: Record<number, string> = {};
-              legacy.productIds.forEach((pid, idx) => {
-                slots[idx] = pid;
-              });
-              return {
-                id: legacy.id,
-                name: legacy.name,
-                columns: 4,
-                rows: 4,
-                slots,
-              };
-            }
-            return null;
-          })
-          .filter((p): p is PosPageConfig => p !== null);
-
-        const pages =
-          normalizedStoredPages && normalizedStoredPages.length > 0
-            ? normalizedStoredPages
-            : catalog.defaultPages;
-
-        const customers =
-          prefs.customers && prefs.customers.length > 0
-            ? prefs.customers
-            : catalog.customers;
-
-        const staffMembers =
-          prefs.staffMembers && prefs.staffMembers.length > 0
-            ? prefs.staffMembers
-            : buildDefaultStaffMembers();
-
-        const pinSecurity: PinSecuritySettings = {
-          ...DEFAULT_PIN_SECURITY_SETTINGS,
-          ...prefs.pinSecurity,
-        };
 
         let lanConfig = buildDefaultLanConfig();
         let lanRaw = storedLanRaw;
@@ -1448,155 +1394,55 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           }
         }
 
-        const storeProfile: StoreProfile = {
-          organizationName:
-            prefs.storeProfile?.organizationName?.trim() || catalog.organizationName,
-          storeName: prefs.storeProfile?.storeName?.trim() || catalog.storeName,
-          logoUrl: prefs.storeProfile?.logoUrl ?? null,
-          phone: prefs.storeProfile?.phone ?? '',
-          address: prefs.storeProfile?.address ?? '',
-          receiptHeader: prefs.storeProfile?.receiptHeader ?? '',
-          receiptFooter:
-            prefs.storeProfile?.receiptFooter ?? '¡Gracias por su preferencia!',
-          receiptShowLogo: prefs.storeProfile?.receiptShowLogo ?? true,
-          receiptShowStoreName: prefs.storeProfile?.receiptShowStoreName ?? true,
-          receiptShowAddress: prefs.storeProfile?.receiptShowAddress ?? true,
-          receiptShowPhone: prefs.storeProfile?.receiptShowPhone ?? true,
-          receiptShowOrderNotes: prefs.storeProfile?.receiptShowOrderNotes ?? false,
-          thermalLogoSourceUrl: prefs.storeProfile?.thermalLogoSourceUrl ?? null,
-          thermalLogoMode: prefs.storeProfile?.thermalLogoMode ?? 'THRESHOLD',
-          thermalLogoThreshold: prefs.storeProfile?.thermalLogoThreshold ?? 145,
-          thermalLogoInvert: prefs.storeProfile?.thermalLogoInvert ?? false,
-          thermalLogoSize: prefs.storeProfile?.thermalLogoSize ?? 'MD',
-          thermalLogoPreviewUri: prefs.storeProfile?.thermalLogoPreviewUri ?? null,
-          thermalLogoRaster: prefs.storeProfile?.thermalLogoRaster ?? null,
-        };
-
-        const rawFloorCols = prefs.posLayoutPrefs?.floorMapCols;
-        const rawFloorRows = prefs.posLayoutPrefs?.floorMapRows;
-        const needsFineScaleMigration =
-          typeof rawFloorCols === 'number' && rawFloorCols < MIN_FLOOR_COLS;
-        const migratedGrid = clampFloorGridConfig(
-          needsFineScaleMigration ? rawFloorCols * 2 : rawFloorCols,
-          needsFineScaleMigration && typeof rawFloorRows === 'number'
-            ? rawFloorRows * 2
-            : rawFloorRows
+        const clampedGrid = clampFloorGridConfig(
+          storeState.floorMapGrid.cols,
+          storeState.floorMapGrid.rows
         );
-
         const posLayoutPrefs: PosLayoutPrefs = {
           ...DEFAULT_POS_LAYOUT_PREFS,
           ...prefs.posLayoutPrefs,
-          floorMapCols: migratedGrid.cols,
-          floorMapRows: migratedGrid.rows,
+          floorMapCols: clampedGrid.cols,
+          floorMapRows: clampedGrid.rows,
         };
 
-        const rawSavedTables =
-          prefs.tables && prefs.tables.length > 0 ? prefs.tables : null;
-        const migratedTables = rawSavedTables
-          ? needsFineScaleMigration
-            ? rawSavedTables.map((t) => ({
-                ...t,
-                gridX: typeof t.gridX === 'number' ? t.gridX * 2 : t.gridX,
-                gridY: typeof t.gridY === 'number' ? t.gridY * 2 : t.gridY,
-                spanW: typeof t.spanW === 'number' ? t.spanW * 2 : t.spanW,
-                spanH: typeof t.spanH === 'number' ? t.spanH * 2 : t.spanH,
-              }))
-            : rawSavedTables
-          : catalog.tables;
-
-        const freshSeed = buildTaqueriaSeedData();
-        const isUntouchedLegacySeed =
-          (prefs.seedVersion ?? 1) < 2 &&
-          (!prefs.products ||
-            (prefs.products.length === LEGACY_SEED_PRODUCT_IDS.length &&
-              prefs.products.every(
-                (p) =>
-                  LEGACY_SEED_PRODUCT_IDS.includes(p.product.id) &&
-                  (!p.imageUrl || p.imageUrl.includes('images.unsplash.com'))
-              )));
-
         const reconciledFloor = reconcileFloorRoomsAndTables(
-          migratedTables,
-          Array.isArray(prefs.floorRooms) ? prefs.floorRooms : [],
+          catalog.tables,
+          storeState.floorRooms,
           posLayoutPrefs.floorMapCols,
           posLayoutPrefs.floorMapRows
         );
 
+        const resolvedPages =
+          storeState.posPages.length > 0
+            ? storeState.posPages
+            : catalog.defaultPages;
+
         const hydratedCatalog: TaqueriaCatalogSnapshot = {
           ...catalog,
-          organizationName: storeProfile.organizationName,
-          storeName: storeProfile.storeName,
-          stations:
-            !isUntouchedLegacySeed && prefs.stations && prefs.stations.length > 0
-              ? prefs.stations
-              : freshSeed.stations,
-          categories:
-            !isUntouchedLegacySeed && prefs.categories && prefs.categories.length > 0
-              ? prefs.categories
-              : freshSeed.categories,
-          diningOptions:
-            prefs.diningOptions && prefs.diningOptions.length > 0
-              ? prefs.diningOptions
-              : catalog.diningOptions,
-          paymentMethods:
-            prefs.paymentMethods && prefs.paymentMethods.length > 0
-              ? prefs.paymentMethods
-              : catalog.paymentMethods,
+          organizationName: storeState.storeProfile.organizationName,
+          storeName: storeState.storeProfile.storeName,
           tables: reconciledFloor.tables,
-          products:
-            !isUntouchedLegacySeed && prefs.products && prefs.products.length > 0
-              ? prefs.products
-              : freshSeed.products,
-          variants:
-            !isUntouchedLegacySeed && prefs.variants && prefs.variants.length > 0
-              ? prefs.variants
-              : freshSeed.variants,
-          overrides:
-            !isUntouchedLegacySeed && prefs.overrides && prefs.overrides.length > 0
-              ? prefs.overrides
-              : freshSeed.overrides,
-          modifierGroups:
-            !isUntouchedLegacySeed &&
-            prefs.modifierGroups &&
-            prefs.modifierGroups.length > 0
-              ? prefs.modifierGroups
-              : freshSeed.modifierGroups,
-          modifiers:
-            !isUntouchedLegacySeed && prefs.modifiers && prefs.modifiers.length > 0
-              ? prefs.modifiers
-              : freshSeed.modifiers,
-          productModifierGroups:
-            !isUntouchedLegacySeed &&
-            prefs.productModifierGroups &&
-            prefs.productModifierGroups.length > 0
-              ? prefs.productModifierGroups
-              : freshSeed.productModifierGroups,
-          comboSlots:
-            !isUntouchedLegacySeed && prefs.comboSlots && prefs.comboSlots.length > 0
-              ? prefs.comboSlots
-              : freshSeed.comboSlots,
-          comboSlotOptions:
-            !isUntouchedLegacySeed &&
-            prefs.comboSlotOptions &&
-            prefs.comboSlotOptions.length > 0
-              ? prefs.comboSlotOptions
-              : freshSeed.comboSlotOptions,
+          defaultPages: resolvedPages,
+          customers: storeState.customers,
         };
-        const resolvedPages = isUntouchedLegacySeed ? freshSeed.defaultPages : pages;
 
         // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
         set({
           catalog: hydratedCatalog,
           orders,
-          customers,
-          staffMembers,
-          pinSecurity,
-          printers: Array.isArray(prefs.printers) ? prefs.printers : [],
-          autoPrintKitchenOnSend: prefs.autoPrintKitchenOnSend ?? false,
-          shifts: Array.isArray(prefs.shifts) ? prefs.shifts : [],
-          refunds: Array.isArray(prefs.refunds) ? prefs.refunds : [],
-          paymentInfoByOrderId: prefs.paymentInfoByOrderId ?? {},
-          storeProfile,
+          customers: storeState.customers,
+          staffMembers:
+            storeState.staffMembers.length > 0
+              ? storeState.staffMembers
+              : buildDefaultStaffMembers(),
+          pinSecurity: storeState.pinSecurity,
+          printers: storeState.printers,
+          autoPrintKitchenOnSend: storeState.autoPrintKitchenOnSend,
+          shifts,
+          refunds,
+          paymentInfoByOrderId,
+          storeProfile: storeState.storeProfile,
+          kdsMode: storeState.kdsMode,
           posLayoutPrefs,
           posViewMode: prefs.posViewMode ?? 'GRID',
           lockedDeviceMode: prefs.lockedDeviceMode ?? null,
@@ -1612,9 +1458,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           posPages: resolvedPages,
           activePageId: resolvedPages[0]?.id ?? 'ALL',
           lastSyncedAt: new Date().toISOString(),
-          catalogUpdatedAt: prefs.catalogUpdatedAt ?? null,
-          kdsStationAssignments: prefs.kdsStationAssignments ?? {},
-          taxChargeRules: prefs.taxChargeRules ?? [],
+          catalogUpdatedAt: storeState.catalogUpdatedAt,
+          kdsStationAssignments: storeState.kdsStationAssignments,
+          taxChargeRules: storeState.taxChargeRules,
           floorRooms: reconciledFloor.rooms,
           lanConfig,
           nativeHostSupported: isNativeLanModuleAvailable(),
@@ -1714,7 +1560,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     setKdsMode: (mode) => {
       set({ kdsMode: mode });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
     },
 
     setBrandTheme: (brandThemeId) => {
@@ -1749,7 +1595,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             }
           : null,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
     },
 
     updatePosLayoutPrefs: (patch) => {
@@ -1783,7 +1629,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set((prev) => ({
         pinSecurity: { ...prev.pinSecurity, ...patch },
       }));
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
     },
 
     updateLanConfig: (patch) => {
@@ -1951,7 +1797,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           [cleanCode]: [...new Set(stationIds)],
         },
       }));
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('KDS_ASSIGNMENTS');
     },
 
     reconnectLanHub: () => {
@@ -1960,7 +1806,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     setAutoPrintKitchenOnSend: (autoPrintKitchenOnSend) => {
       set({ autoPrintKitchenOnSend });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
     },
 
     addPrinter: (input) => {
@@ -1973,7 +1819,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         port: validated.port,
       };
       set((prev) => ({ printers: [...prev.printers, printer] }));
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('PRINTERS');
       return printer;
     },
 
@@ -1991,14 +1837,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set((prev) => ({
         printers: prev.printers.map((p) => (p.id === id ? updated : p)),
       }));
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('PRINTERS');
     },
 
     deletePrinter: (id) => {
       set((prev) => ({
         printers: prev.printers.filter((p) => p.id !== id),
       }));
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('PRINTERS');
     },
 
     discoverLanPrinters: async (port = 9100) => {
@@ -2104,7 +1950,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           stations: [...catalog.stations, station],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
       return station;
     },
 
@@ -2129,7 +1975,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deleteStation: (id) => {
@@ -2153,7 +1999,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         })),
         kdsStationAssignments: nextAssignments,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     assignProductsToStation: (stationId, productIds, mode) => {
@@ -2202,7 +2048,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           overrides: nextOverrides,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     resetCatalogToDefaultSeed: () => {
@@ -2227,7 +2073,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         activePageId: fresh.defaultPages[0]?.id ?? 'ALL',
         kdsStationAssignments: {},
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     checkOrderPrintStatus: (order, kind) => {
@@ -2406,7 +2252,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         updatedAt: new Date().toISOString(),
       };
       set({ staffMembers: [...existing, member] });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('STAFF');
       return member;
     },
 
@@ -2459,7 +2305,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             : m
         ),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('STAFF');
     },
 
     openShift: (openingCashCents, openedByName) => {
@@ -2473,7 +2319,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const safeOpening = Math.max(0, Math.round(openingCashCents));
       const newShift: ShiftRecord = {
         id: createUuid(),
-        storeId: catalog?.storeId ?? 'store-local',
+        storeId: catalog?.storeId ?? TAQUERIA_IDS.store,
         openedByName:
           openedByName?.trim() ||
           activeOperatorName ||
@@ -2491,7 +2337,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         closedSummary: null,
       };
       set({ shifts: [newShift, ...shifts] });
-      persistUiPrefs();
+      void getPosRepository()
+        .saveShift(newShift.storeId, newShift)
+        .catch(() => {
+          // Best-effort offline repository persistence
+        });
       return newShift;
     },
 
@@ -2524,7 +2374,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           : s
       );
       set({ shifts: nextShifts });
-      persistUiPrefs();
+      void getPosRepository()
+        .saveCashMovement(activeShift.id, movement)
+        .catch(() => {
+          // Best-effort offline repository persistence
+        });
       return movement;
     },
 
@@ -2554,7 +2408,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         s.id === activeShift.id ? closedShift : s
       );
       set({ shifts: nextShifts });
-      persistUiPrefs();
+      void getPosRepository()
+        .saveShift(closedShift.storeId, closedShift)
+        .catch(() => {
+          // Best-effort offline repository persistence
+        });
       return closedShift;
     },
 
@@ -2595,6 +2453,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       // If cash refund during an open shift, automatically record a PAY_OUT in the cash drawer
       const openShift = shifts.find((s) => s.status === 'OPEN');
+      let refundMovement: CashMovementRecord | null = null;
       const nextShifts =
         openShift && methodType === 'CASH'
           ? shifts.map((s) => {
@@ -2608,6 +2467,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                 actorName: catalog?.defaultUserName ?? 'Caja Principal',
                 createdAt: nowIso,
               };
+              refundMovement = mv;
               return { ...s, movements: [mv, ...s.movements] };
             })
           : shifts;
@@ -2616,7 +2476,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         refunds: [refund, ...refunds],
         shifts: nextShifts,
       });
-      persistUiPrefs();
+
+      const resolvedPmId =
+        catalog?.paymentMethods.find((m) => m.methodType === methodType)?.id ??
+        catalog?.paymentMethods[0]?.id ??
+        TAQUERIA_IDS.pmCash;
+      const repo = getPosRepository();
+      void repo.saveRefund(refund, resolvedPmId).catch(() => {
+        // Best-effort offline repository persistence
+      });
+      if (openShift && refundMovement) {
+        void repo.saveCashMovement(openShift.id, refundMovement).catch(() => {
+          // Best-effort offline repository persistence
+        });
+      }
       return refund;
     },
 
@@ -2634,7 +2507,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
       const nextPages = [...get().posPages, newPage];
       set({ posPages: nextPages, activePageId: newPage.id });
-      persistUiPrefs();
+      persistPosPagesAsync();
     },
 
     renamePosPage: (pageId, name) => {
@@ -2644,7 +2517,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         p.id === pageId ? { ...p, name: trimmed } : p
       );
       set({ posPages: nextPages });
-      persistUiPrefs();
+      persistPosPagesAsync();
     },
 
     setPageSlot: (pageId, slotIndex, productId) => {
@@ -2659,7 +2532,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         return { ...p, slots: nextSlots };
       });
       set({ posPages: nextPages });
-      persistUiPrefs();
+      persistPosPagesAsync();
     },
 
     swapPageSlots: (pageId, fromSlotIndex, toSlotIndex) => {
@@ -2683,7 +2556,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         return { ...p, slots: nextSlots };
       });
       set({ posPages: nextPages });
-      persistUiPrefs();
+      persistPosPagesAsync();
     },
 
     deletePosPage: (pageId) => {
@@ -2691,21 +2564,67 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       const nextActive =
         get().activePageId === pageId ? (nextPages[0]?.id ?? 'ALL') : get().activePageId;
       set({ posPages: nextPages, activePageId: nextActive });
-      persistUiPrefs();
+      persistPosPagesAsync();
     },
 
     triggerManualSync: async () => {
       await lanSyncClient.syncNow(get().orders, buildCatalogOverlaySnapshot(get()));
       const repo = getPosRepository();
-      const [repoCatalog, repoOrders] = await Promise.all([
-        repo.loadCatalog(),
-        repo.loadOrders(),
-      ]);
+      const [repoCatalog, repoStoreState, repoOrders, repoShifts, repoRefunds, repoPaymentInfo] =
+        await Promise.all([
+          repo.loadCatalog(),
+          repo.loadStoreState(),
+          repo.loadOrders(),
+          repo.loadShifts(),
+          repo.loadRefunds(),
+          repo.loadPaymentInfoByOrderId(),
+        ]);
       const current = get();
       const { merged } = mergeOrderLists(repoOrders, current.orders);
+      const clampedGrid = clampFloorGridConfig(
+        repoStoreState.floorMapGrid.cols,
+        repoStoreState.floorMapGrid.rows
+      );
+      const reconciledFloor = reconcileFloorRoomsAndTables(
+        repoCatalog.tables,
+        repoStoreState.floorRooms,
+        clampedGrid.cols,
+        clampedGrid.rows
+      );
+      const resolvedPages =
+        repoStoreState.posPages.length > 0
+          ? repoStoreState.posPages
+          : repoCatalog.defaultPages;
       set({
-        catalog: current.catalog ?? repoCatalog,
+        catalog: {
+          ...repoCatalog,
+          organizationName: repoStoreState.storeProfile.organizationName,
+          storeName: repoStoreState.storeProfile.storeName,
+          tables: reconciledFloor.tables,
+          defaultPages: resolvedPages,
+          customers: repoStoreState.customers,
+        },
+        storeProfile: repoStoreState.storeProfile,
+        kdsMode: repoStoreState.kdsMode,
+        pinSecurity: repoStoreState.pinSecurity,
+        autoPrintKitchenOnSend: repoStoreState.autoPrintKitchenOnSend,
+        catalogUpdatedAt: repoStoreState.catalogUpdatedAt,
+        floorRooms: reconciledFloor.rooms,
+        printers: repoStoreState.printers,
+        taxChargeRules: repoStoreState.taxChargeRules,
+        posPages: resolvedPages,
+        kdsStationAssignments: repoStoreState.kdsStationAssignments,
+        staffMembers: repoStoreState.staffMembers,
+        customers: repoStoreState.customers,
         orders: merged,
+        shifts: repoShifts,
+        refunds: repoRefunds,
+        paymentInfoByOrderId: repoPaymentInfo,
+        posLayoutPrefs: {
+          ...current.posLayoutPrefs,
+          floorMapCols: clampedGrid.cols,
+          floorMapRows: clampedGrid.rows,
+        },
         lastSyncedAt: new Date().toISOString(),
       });
     },
@@ -2726,7 +2645,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
       const nextCustomers = [newCustomer, ...get().customers];
       set({ customers: nextCustomers });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CUSTOMERS');
       return newCustomer;
     },
 
@@ -3901,12 +3820,17 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (pendingEvents.length > 0) {
         await repo.saveOrder(updatedOrder, pendingEvents);
       }
+      const openShiftAtPay = get().shifts.find((s) => s.status === 'OPEN') ?? null;
       const paymentId = createUuid();
       await repo.recordPayment(
         {
           id: paymentId,
           orderId: order.id,
+          shiftId: openShiftAtPay?.id ?? null,
           paymentMethodId,
+          paymentMethodNameSnapshot: methodMeta?.name ?? 'Pago',
+          methodTypeSnapshot: methodMeta?.methodType ?? 'OTHER',
+          commissionBpsSnapshot: methodMeta?.commissionBps ?? 0,
           idempotencyKey: createUuid(),
           amountCents: cashResult.appliedAmountCents,
           tenderedCents: cashResult.tenderedCents,
@@ -3964,7 +3888,6 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           activeCourseNumber: shouldReset ? 1 : prev.activeCourseNumber,
         };
       });
-      persistUiPrefs();
       lanSyncClient.publishOrder(updatedOrder);
       if (dispatchedBatchId) {
         dispatchAutoKitchenPrints(updatedOrder, dispatchedBatchId);
@@ -4126,7 +4049,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           },
         };
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
     },
 
     addCategory: (name, color, imageUrl = null) => {
@@ -4147,7 +4070,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           categories: [...catalog.categories, newCat],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     updateCategory: (categoryId, name, color, imageUrl) => {
@@ -4169,7 +4092,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     addProduct: ({
@@ -4263,7 +4186,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
         posPages: nextPages,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     saveComboProduct: (input) => {
@@ -4310,7 +4233,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
         posPages: nextPages,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
       return updated.savedProductId;
     },
 
@@ -4364,7 +4287,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
         posPages: nextPages,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     updateProductAppearance: (productId, patch) => {
@@ -4444,7 +4367,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           productModifierGroups: nextLinks,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     addVariant: (productId, { option1Value, priceCents }) => {
@@ -4490,7 +4413,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           overrides: [...catalog.overrides, newOverride],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     updateVariant: (variantId, patch) => {
@@ -4516,7 +4439,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deleteVariant: (variantId) => {
@@ -4548,7 +4471,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           overrides: catalog.overrides.filter((o) => o.variantId !== variantId),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     addModifierGroup: ({ name, isRequired, minSelect, maxSelect }) => {
@@ -4585,7 +4508,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifierGroups: [...catalog.modifierGroups, newGroup],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
       return groupId;
     },
 
@@ -4628,7 +4551,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           }),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deleteModifierGroup: (groupId) => {
@@ -4648,7 +4571,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     addModifier: (
@@ -4692,7 +4615,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifiers: [...catalog.modifiers, newMod],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     updateModifier: (modifierId, patch) => {
@@ -4734,7 +4657,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deleteModifier: (modifierId) => {
@@ -4746,7 +4669,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifiers: catalog.modifiers.filter((m) => m.id !== modifierId),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     setModifierGroupParentTriggers: (groupId, parentModifierIds) => {
@@ -4776,7 +4699,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           modifiers: updatedModifiers,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     addTable: ({
@@ -4832,7 +4755,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     updateTable: (
@@ -4887,7 +4810,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     moveTableOnFloor: (tableId, gridX, gridY) => {
@@ -4920,7 +4843,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables.map((t) => movedById.get(t.id) ?? t),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     resizeTableOnFloor: (tableId, spanW, spanH) => {
@@ -4953,7 +4876,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables.map((t) => resizedById.get(t.id) ?? t),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     rotateTableOnFloor: (tableId) => {
@@ -4986,7 +4909,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables.map((t) => rotatedById.get(t.id) ?? t),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     setFloorMapDimensions: (cols, rows) => {
@@ -5021,7 +4944,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reconciled.tables,
         },
       });
-      broadcastSharedCatalogUpdate();
+      persistUiPrefs();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     addFloorRoom: (name) => {
@@ -5047,7 +4971,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set({
         floorRooms: [...floorRooms, newRoom],
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
       return newRoom;
     },
 
@@ -5066,7 +4990,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           ),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     deleteFloorRoom: (roomId) => {
@@ -5086,7 +5010,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           .filter((r) => r.id !== roomId)
           .map((r, i) => ({ ...r, sortOrder: i + 1 })),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     addFloorElement: (roomId, type, label) => {
@@ -5109,7 +5033,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           r.id === roomId ? { ...r, elements: [...r.elements, element] } : r
         ),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
       return element;
     },
 
@@ -5135,7 +5059,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             : r
         ),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     moveFloorElement: (roomId, elementId, x, y) => {
@@ -5156,7 +5080,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
         }),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     resizeFloorElement: (roomId, elementId, spanW, spanH) => {
@@ -5185,7 +5109,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
         }),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     deleteFloorElement: (roomId, elementId) => {
@@ -5197,7 +5121,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             : r
         ),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     rotateFloorElement: (roomId, elementId) => {
@@ -5229,7 +5153,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
         }),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     moveTableOrder: (tableId, direction) => {
@@ -5249,7 +5173,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: reindexed,
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     deleteTable: (tableId) => {
@@ -5267,7 +5191,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           tables: catalog.tables.filter((t) => t.id !== tableId),
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('FLOOR');
     },
 
     addDiningOption: ({
@@ -5298,7 +5222,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           diningOptions: [...catalog.diningOptions, newOpt],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     updateDiningOption: (diningOptionId, patch) => {
@@ -5352,7 +5276,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         catalog: { ...catalog, diningOptions: nextOptions },
         draftDiningOptionId: currentDraftStillActive ? activeDraft : nextDefault,
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deleteDiningOption: (diningOptionId) => {
@@ -5382,7 +5306,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           diningOptionIds: rule.diningOptionIds.filter((id) => id !== diningOptionId),
         })),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     addPaymentMethod: ({
@@ -5414,7 +5338,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           paymentMethods: [...catalog.paymentMethods, newMethod],
         },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     updatePaymentMethod: (paymentMethodId, patch) => {
@@ -5458,7 +5382,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       set({
         catalog: { ...catalog, paymentMethods: nextMethods },
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('CATALOG');
     },
 
     deletePaymentMethod: (paymentMethodId) => {
@@ -5490,7 +5414,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           paymentMethodIds: rule.paymentMethodIds.filter((id) => id !== paymentMethodId),
         })),
       });
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('BUNDLE');
     },
 
     addTaxChargeRule: (input) => {
@@ -5517,8 +5441,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         set((prev) => ({
           orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
         }));
+        const repo = getPosRepository();
+        for (const ord of updatedMap.values()) {
+          void repo.saveOrder(ord).catch(() => {});
+        }
       }
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('TAX_RULES');
       return created;
     },
 
@@ -5564,8 +5492,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         set((prev) => ({
           orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
         }));
+        const repo = getPosRepository();
+        for (const ord of updatedMap.values()) {
+          void repo.saveOrder(ord).catch(() => {});
+        }
       }
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('TAX_RULES');
     },
 
     deleteTaxChargeRule: (ruleId) => {
@@ -5580,8 +5512,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         set((prev) => ({
           orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
         }));
+        const repo = getPosRepository();
+        for (const ord of updatedMap.values()) {
+          void repo.saveOrder(ord).catch(() => {});
+        }
       }
-      broadcastSharedCatalogUpdate();
+      broadcastSharedCatalogUpdate('TAX_RULES');
     },
   };
 });

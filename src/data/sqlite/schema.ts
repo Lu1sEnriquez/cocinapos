@@ -5,6 +5,95 @@
  *   INTEGER / BOOLEAN -> INTEGER
  */
 
+export interface AdditiveColumnMigration {
+  table: string;
+  column: string;
+  definition: string;
+}
+
+export const SQLITE_PRODUCTS_TABLE_COLUMNS: readonly string[] = [
+  'id',
+  'organization_id',
+  'category_id',
+  'name',
+  'description',
+  'product_type',
+  'prep_minutes',
+  'sell_standalone',
+  'track_stock',
+  'tile_form',
+  'tile_color',
+  'image_url',
+  'option1_name',
+  'option2_name',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+];
+
+export const SQLITE_PRODUCTS_TABLE_BODY = `(
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL REFERENCES organizations(id),
+    category_id TEXT REFERENCES categories(id),
+    name TEXT NOT NULL,
+    description TEXT,
+    product_type TEXT NOT NULL CHECK (product_type IN ('SINGLE','COMBO')),
+    prep_minutes INTEGER NOT NULL DEFAULT 0,
+    sell_standalone INTEGER NOT NULL DEFAULT 1,
+    track_stock INTEGER NOT NULL DEFAULT 0,
+    tile_form TEXT NOT NULL DEFAULT 'SQUARE' CHECK (tile_form IN ('SQUARE','CIRCLE','HEXAGON','STAR')),
+    tile_color TEXT NOT NULL DEFAULT '#E2E8F0',
+    image_url TEXT,
+    option1_name TEXT,
+    option2_name TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  )`;
+
+export const SQLITE_ADDITIVE_COLUMN_MIGRATIONS: readonly AdditiveColumnMigration[] = [
+  { table: 'stores', column: 'slug', definition: 'TEXT' },
+  { table: 'categories', column: 'image_url', definition: 'TEXT' },
+  { table: 'dining_options', column: 'price_markup_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'dining_options', column: 'commission_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'dining_options', column: 'fixed_fee_cents', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'payment_methods', column: 'commission_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'payment_methods', column: 'surcharge_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'payment_methods', column: 'pass_fee_to_customer', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'dining_tables', column: 'room_id', definition: 'TEXT REFERENCES floor_rooms(id)' },
+  { table: 'dining_tables', column: 'color', definition: 'TEXT' },
+  {
+    table: 'dining_tables',
+    column: 'shape',
+    definition: "TEXT NOT NULL DEFAULT 'SQUARE' CHECK (shape IN ('SQUARE','RECTANGLE','ROUND','OVAL'))",
+  },
+  { table: 'dining_tables', column: 'grid_x', definition: 'INTEGER' },
+  { table: 'dining_tables', column: 'grid_y', definition: 'INTEGER' },
+  { table: 'dining_tables', column: 'span_w', definition: 'INTEGER' },
+  { table: 'dining_tables', column: 'span_h', definition: 'INTEGER' },
+  { table: 'dining_tables', column: 'rotation_deg', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'modifiers', column: 'icon_name', definition: 'TEXT' },
+  { table: 'modifiers', column: 'image_url', definition: 'TEXT' },
+  { table: 'shifts', column: 'opened_by_name', definition: 'TEXT' },
+  { table: 'shifts', column: 'closed_by_name', definition: 'TEXT' },
+  { table: 'shifts', column: 'closing_notes', definition: 'TEXT' },
+  { table: 'shifts', column: 'closed_summary_json', definition: 'TEXT' },
+  { table: 'cash_movements', column: 'actor_name', definition: 'TEXT' },
+  { table: 'payments', column: 'payment_method_name_snapshot', definition: 'TEXT' },
+  {
+    table: 'payments',
+    column: 'method_type_snapshot',
+    definition: "TEXT CHECK (method_type_snapshot IN ('CASH','CARD','TRANSFER','OTHER'))",
+  },
+  { table: 'payments', column: 'commission_bps_snapshot', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'refunds', column: 'order_display_number', definition: 'TEXT' },
+  {
+    table: 'refunds',
+    column: 'method_type',
+    definition: "TEXT NOT NULL DEFAULT 'CASH' CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER'))",
+  },
+];
+
 export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS organizations (
     id TEXT PRIMARY KEY,
@@ -18,6 +107,7 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS stores (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL REFERENCES organizations(id),
+    slug TEXT,
     name TEXT NOT NULL,
     address TEXT,
     phone TEXT,
@@ -77,13 +167,49 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     deleted_at TEXT
   );`,
 
+  `CREATE TABLE IF NOT EXISTS floor_rooms (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    cols INTEGER NOT NULL DEFAULT 12,
+    rows INTEGER NOT NULL DEFAULT 10,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS floor_elements (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES floor_rooms(id),
+    element_type TEXT NOT NULL CHECK (element_type IN ('WALL','BAR','DOOR','STAIRS','PILLAR')),
+    label TEXT,
+    x INTEGER NOT NULL DEFAULT 0,
+    y INTEGER NOT NULL DEFAULT 0,
+    span_w INTEGER NOT NULL DEFAULT 1,
+    span_h INTEGER NOT NULL DEFAULT 1,
+    rotation_deg INTEGER NOT NULL DEFAULT 0,
+    color TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
   `CREATE TABLE IF NOT EXISTS dining_tables (
     id TEXT PRIMARY KEY,
     store_id TEXT NOT NULL REFERENCES stores(id),
+    room_id TEXT REFERENCES floor_rooms(id),
     zone TEXT NOT NULL DEFAULT 'Salón',
     name TEXT NOT NULL,
     capacity INTEGER NOT NULL DEFAULT 4,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    color TEXT,
+    shape TEXT NOT NULL DEFAULT 'SQUARE' CHECK (shape IN ('SQUARE','RECTANGLE','ROUND','OVAL')),
+    grid_x INTEGER,
+    grid_y INTEGER,
+    span_w INTEGER,
+    span_h INTEGER,
+    rotation_deg INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -95,6 +221,7 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     organization_id TEXT NOT NULL REFERENCES organizations(id),
     name TEXT NOT NULL,
     color TEXT NOT NULL DEFAULT '#475569',
+    image_url TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -102,25 +229,7 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     deleted_at TEXT
   );`,
 
-  `CREATE TABLE IF NOT EXISTS products (
-    id TEXT PRIMARY KEY,
-    organization_id TEXT NOT NULL REFERENCES organizations(id),
-    category_id TEXT REFERENCES categories(id),
-    name TEXT NOT NULL,
-    description TEXT,
-    product_type TEXT NOT NULL CHECK (product_type IN ('SINGLE','COMBO')),
-    prep_minutes INTEGER NOT NULL DEFAULT 0,
-    sell_standalone INTEGER NOT NULL DEFAULT 1,
-    track_stock INTEGER NOT NULL DEFAULT 0,
-    tile_form TEXT NOT NULL DEFAULT 'SQUARE' CHECK (tile_form IN ('SQUARE','CIRCLE','HEXAGON')),
-    tile_color TEXT NOT NULL DEFAULT '#E2E8F0',
-    image_url TEXT,
-    option1_name TEXT,
-    option2_name TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    deleted_at TEXT
-  );`,
+  `CREATE TABLE IF NOT EXISTS products ${SQLITE_PRODUCTS_TABLE_BODY};`,
 
   `CREATE TABLE IF NOT EXISTS product_variants (
     id TEXT PRIMARY KEY,
@@ -145,6 +254,9 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     is_default INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
+    price_markup_bps INTEGER NOT NULL DEFAULT 0,
+    commission_bps INTEGER NOT NULL DEFAULT 0,
+    fixed_fee_cents INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT
@@ -188,6 +300,8 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     is_default INTEGER NOT NULL DEFAULT 0,
     is_available INTEGER NOT NULL DEFAULT 1,
     triggers_group_id TEXT REFERENCES modifier_groups(id),
+    icon_name TEXT,
+    image_url TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -269,8 +383,80 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     name TEXT NOT NULL,
     method_type TEXT NOT NULL CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER')),
     opens_cash_drawer INTEGER NOT NULL DEFAULT 0,
+    commission_bps INTEGER NOT NULL DEFAULT 0,
+    surcharge_bps INTEGER NOT NULL DEFAULT 0,
+    pass_fee_to_customer INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS printers (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    name TEXT NOT NULL,
+    model_id TEXT,
+    model_name TEXT,
+    driver_protocol TEXT NOT NULL DEFAULT 'ESC_POS' CHECK (driver_protocol IN ('ESC_POS','STAR_PRNT')),
+    connection_type TEXT NOT NULL CHECK (connection_type IN ('TCP_LAN','BLUETOOTH')),
+    address TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 9100,
+    paper_width_mm INTEGER NOT NULL DEFAULT 80 CHECK (paper_width_mm IN (58,80)),
+    auto_cut INTEGER NOT NULL DEFAULT 1,
+    feed_lines INTEGER NOT NULL DEFAULT 3,
+    prints_receipts INTEGER NOT NULL DEFAULT 1,
+    prints_kitchen INTEGER NOT NULL DEFAULT 0,
+    auto_print_receipts INTEGER NOT NULL DEFAULT 0,
+    print_single_item_per_ticket INTEGER NOT NULL DEFAULT 0,
+    group_identical_kitchen_items INTEGER NOT NULL DEFAULT 1,
+    opens_cash_drawer INTEGER NOT NULL DEFAULT 0,
+    station_ids_json TEXT NOT NULL DEFAULT '[]',
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS tax_charge_rules (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    name TEXT NOT NULL,
+    rate_bps INTEGER NOT NULL DEFAULT 0,
+    tax_type TEXT NOT NULL CHECK (tax_type IN ('INCLUDED','ADDED')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    scope TEXT NOT NULL DEFAULT 'ALL_ITEMS' CHECK (scope IN ('ALL_ITEMS','CATEGORIES','PRODUCTS')),
+    category_ids_json TEXT NOT NULL DEFAULT '[]',
+    product_ids_json TEXT NOT NULL DEFAULT '[]',
+    excluded_category_ids_json TEXT NOT NULL DEFAULT '[]',
+    excluded_product_ids_json TEXT NOT NULL DEFAULT '[]',
+    payment_method_ids_json TEXT NOT NULL DEFAULT '[]',
+    dining_option_ids_json TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS pos_pages (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    name TEXT NOT NULL,
+    columns INTEGER NOT NULL DEFAULT 4,
+    rows INTEGER NOT NULL DEFAULT 4,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    slots_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS kds_station_assignments (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id),
+    device_code TEXT NOT NULL,
+    station_ids_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT
@@ -404,7 +590,9 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     store_id TEXT NOT NULL REFERENCES stores(id),
     device_id TEXT REFERENCES devices(id),
     opened_by TEXT NOT NULL REFERENCES users(id),
+    opened_by_name TEXT,
     closed_by TEXT REFERENCES users(id),
+    closed_by_name TEXT,
     opening_cash_cents INTEGER NOT NULL DEFAULT 0,
     cash_payments_cents INTEGER NOT NULL DEFAULT 0,
     cash_refunds_cents INTEGER NOT NULL DEFAULT 0,
@@ -418,6 +606,8 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     net_sales_cents INTEGER NOT NULL DEFAULT 0,
     tips_cents INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','CLOSED')),
+    closing_notes TEXT,
+    closed_summary_json TEXT,
     opened_at TEXT NOT NULL,
     closed_at TEXT,
     created_at TEXT NOT NULL,
@@ -430,6 +620,9 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     order_id TEXT NOT NULL REFERENCES orders(id),
     shift_id TEXT REFERENCES shifts(id),
     payment_method_id TEXT NOT NULL REFERENCES payment_methods(id),
+    payment_method_name_snapshot TEXT,
+    method_type_snapshot TEXT CHECK (method_type_snapshot IN ('CASH','CARD','TRANSFER','OTHER')),
+    commission_bps_snapshot INTEGER NOT NULL DEFAULT 0,
     idempotency_key TEXT,
     amount_cents INTEGER NOT NULL,
     tendered_cents INTEGER NOT NULL DEFAULT 0,
@@ -448,6 +641,7 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     type TEXT NOT NULL CHECK (type IN ('PAY_IN','PAY_OUT')),
     amount_cents INTEGER NOT NULL,
     reason TEXT NOT NULL,
+    actor_name TEXT,
     created_by TEXT REFERENCES users(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -460,6 +654,8 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     shift_id TEXT REFERENCES shifts(id),
     original_payment_id TEXT REFERENCES payments(id),
     payment_method_id TEXT NOT NULL REFERENCES payment_methods(id),
+    order_display_number TEXT,
+    method_type TEXT NOT NULL DEFAULT 'CASH' CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER')),
     total_refund_cents INTEGER NOT NULL,
     reason TEXT NOT NULL,
     restock_inventory INTEGER NOT NULL DEFAULT 0,
@@ -527,6 +723,8 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
   );`,
 
   // Partial unique indexes (safe with soft delete)
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_stores_slug_active
+    ON stores(slug) WHERE slug IS NOT NULL AND deleted_at IS NULL;`,
   `CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_store_code_active
     ON devices(store_id, device_code) WHERE deleted_at IS NULL;`,
   `CREATE UNIQUE INDEX IF NOT EXISTS uq_user_store_memberships_active
@@ -541,8 +739,12 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     ON orders(store_id, business_date, display_number) WHERE deleted_at IS NULL;`,
   `CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_idempotency_active
     ON payments(idempotency_key) WHERE idempotency_key IS NOT NULL AND deleted_at IS NULL;`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_kds_station_assignments_active
+    ON kds_station_assignments(store_id, device_code) WHERE deleted_at IS NULL;`,
 
   // Query performance indexes
+  `CREATE INDEX IF NOT EXISTS idx_floor_elements_room
+    ON floor_elements(room_id) WHERE deleted_at IS NULL;`,
   `CREATE INDEX IF NOT EXISTS idx_orders_store_status
     ON orders(store_id, status) WHERE deleted_at IS NULL;`,
   `CREATE INDEX IF NOT EXISTS idx_order_items_order
