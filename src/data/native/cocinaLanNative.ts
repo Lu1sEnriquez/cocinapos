@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Platform } from 'react-native';
+import { PermissionsAndroid, Platform, type Permission } from 'react-native';
 
 export interface NativeHostStatus {
   ok?: boolean;
@@ -144,6 +144,43 @@ export async function discoverNativeTcpPrinters(
   return nativeModule.discoverTcpPrinters(port, timeoutMs);
 }
 
+async function ensureAndroidBluetoothPermission(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  if (Platform.OS !== 'android') return { ok: true };
+  const apiLevel =
+    typeof Platform.Version === 'number'
+      ? Platform.Version
+      : Number.parseInt(String(Platform.Version), 10) || 0;
+  if (apiLevel < 31) return { ok: true };
+
+  const connectPerm = (PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT ??
+    'android.permission.BLUETOOTH_CONNECT') as Permission;
+  const scanPerm = (PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN ??
+    'android.permission.BLUETOOTH_SCAN') as Permission;
+
+  try {
+    const alreadyGranted = await PermissionsAndroid.check(connectPerm);
+    if (alreadyGranted) return { ok: true };
+
+    const results = await PermissionsAndroid.requestMultiple([connectPerm, scanPerm]);
+    if (results[connectPerm] === PermissionsAndroid.RESULTS.GRANTED) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error:
+        'Permite el acceso a Dispositivos cercanos (Bluetooth) para buscar e imprimir en tiqueteras.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'No se pudo verificar el permiso de Bluetooth en Android.',
+    };
+  }
+}
+
 export async function listNativeBluetoothPrinters(): Promise<NativeBluetoothListResult> {
   if (!nativeModule) {
     return {
@@ -151,6 +188,14 @@ export async function listNativeBluetoothPrinters(): Promise<NativeBluetoothList
       devices: [],
       error:
         'Bluetooth directo requiere la app compilada (APK nativo / Play Store).',
+    };
+  }
+  const perm = await ensureAndroidBluetoothPermission();
+  if (!perm.ok) {
+    return {
+      ok: false,
+      devices: [],
+      error: perm.error,
     };
   }
   return nativeModule.listPairedBluetoothPrinters();
@@ -165,6 +210,13 @@ export async function sendNativeBluetoothRaw(params: {
       ok: false,
       error:
         'Impresión Bluetooth directa requiere la app compilada (APK nativo / Play Store).',
+    };
+  }
+  const perm = await ensureAndroidBluetoothPermission();
+  if (!perm.ok) {
+    return {
+      ok: false,
+      error: perm.error,
     };
   }
   return nativeModule.sendBluetoothRaw(params.address, params.payloadBase64);
