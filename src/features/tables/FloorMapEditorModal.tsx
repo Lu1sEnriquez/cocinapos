@@ -1,9 +1,10 @@
-import { Check, Minus, Pencil, Plus, X } from 'lucide-react-native';
+import { Check, Eye, Pencil, Plus, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { SeedDiningTable, TableShape } from '@/data/seed/taqueriaSeed';
 import {
-  clampFloorGridConfig,
+  MAX_FLOOR_COLS,
+  MAX_FLOOR_ROWS,
   normalizeTableShape,
 } from '@/domain/tables/floorMap';
 import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
@@ -11,10 +12,11 @@ import { useAppTheme } from '@/ui/useAppTheme';
 import { FloorMapView } from './FloorMapView';
 
 const SPAN_PRESETS: { spanW: number; spanH: number; label: string }[] = [
-  { spanW: 1, spanH: 1, label: '1×1' },
-  { spanW: 2, spanH: 1, label: '2×1' },
-  { spanW: 1, spanH: 2, label: '1×2' },
-  { spanW: 2, spanH: 2, label: '2×2' },
+  { spanW: 2, spanH: 2, label: 'Normal' },
+  { spanW: 4, spanH: 2, label: 'Ancha (2)' },
+  { spanW: 6, spanH: 2, label: 'Larga (3)' },
+  { spanW: 2, spanH: 4, label: 'Vertical' },
+  { spanW: 4, spanH: 4, label: 'Grande (4)' },
 ];
 
 const SHAPE_PRESETS: { id: TableShape; label: string }[] = [
@@ -30,10 +32,11 @@ interface FloorMapEditorModalProps {
   gridCols: number;
   gridRows: number;
   showChairs: boolean;
+  initialEditMode?: boolean;
   onClose: () => void;
-  onChangeGridSize: (cols: number, rows: number) => void;
   onToggleChairs: (next: boolean) => void;
   onMoveTable: (tableId: string, gridX: number, gridY: number) => void;
+  onResizeTable: (tableId: string, spanW: number, spanH: number) => void;
   onUpdateTableQuick: (
     tableId: string,
     patch: {
@@ -53,24 +56,27 @@ export function FloorMapEditorModal({
   gridCols,
   gridRows,
   showChairs,
+  initialEditMode = false,
   onClose,
-  onChangeGridSize,
   onToggleChairs,
   onMoveTable,
+  onResizeTable,
   onUpdateTableQuick,
   onOpenNewTable,
   onOpenEditTable,
 }: FloorMapEditorModalProps) {
   const { colors } = useAppTheme();
+  const [editMode, setEditMode] = useState(initialEditMode);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
 
   if (!visible) return null;
 
-  const selectedTable = selectedTableId
-    ? (tables.find((t) => t.id === selectedTableId) ?? null)
-    : null;
-  const currentSpanW = selectedTable?.spanW ?? 1;
-  const currentSpanH = selectedTable?.spanH ?? 1;
+  const selectedTable =
+    editMode && selectedTableId
+      ? (tables.find((t) => t.id === selectedTableId) ?? null)
+      : null;
+  const currentSpanW = selectedTable?.spanW ?? 2;
+  const currentSpanH = selectedTable?.spanH ?? 2;
   const currentShape = selectedTable ? normalizeTableShape(selectedTable.shape) : 'SQUARE';
 
   return (
@@ -80,7 +86,7 @@ export function FloorMapEditorModal({
       presentationStyle="fullScreen"
       onRequestClose={onClose}>
       <ModalSafeAreaView style={[styles.root, { backgroundColor: colors.canvas }]}>
-        {/* Top Bar */}
+        {/* Clean Header: View Mode vs Edit Mode */}
         <View
           style={[
             styles.header,
@@ -89,103 +95,70 @@ export function FloorMapEditorModal({
           <Pressable
             onPress={onClose}
             style={[
-              styles.doneBtn,
-              { backgroundColor: colors.primary },
+              styles.closeIconBtn,
+              { backgroundColor: colors.surfaceSubtle },
             ]}>
-            <Check size={16} color="#FFFFFF" />
-            <Text style={styles.doneBtnText}>Listo</Text>
+            <X size={18} color={colors.ink} />
           </Pressable>
 
           <Text style={[styles.headerTitle, { color: colors.ink }]} numberOfLines={1}>
-            Editor de croquis
+            {editMode ? 'Editando croquis' : 'Mapa del salón'}
           </Text>
 
-          <Pressable
-            onPress={onOpenNewTable}
-            style={[
-              styles.addBtn,
-              {
-                borderColor: colors.primaryBorder,
-                backgroundColor: colors.primarySoft,
-              },
-            ]}>
-            <Plus size={15} color={colors.primary} />
-            <Text style={[styles.addBtnText, { color: colors.primary }]}>Mesa</Text>
-          </Pressable>
+          <View style={styles.headerRight}>
+            {editMode ? (
+              <Pressable
+                onPress={onOpenNewTable}
+                style={[
+                  styles.addBtn,
+                  {
+                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.primarySoft,
+                  },
+                ]}>
+                <Plus size={15} color={colors.primary} />
+                <Text style={[styles.addBtnText, { color: colors.primary }]}>Mesa</Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                setEditMode((prev) => !prev);
+                setSelectedTableId(null);
+              }}
+              style={[
+                styles.modeBtn,
+                {
+                  backgroundColor: editMode ? colors.primary : colors.surfaceSubtle,
+                  borderColor: editMode ? colors.primary : colors.borderStrong,
+                },
+              ]}>
+              {editMode ? (
+                <Check size={15} color="#FFFFFF" />
+              ) : (
+                <Pencil size={14} color={colors.ink} />
+              )}
+              <Text
+                style={[
+                  styles.modeBtnText,
+                  { color: editMode ? '#FFFFFF' : colors.ink },
+                ]}>
+                {editMode ? 'Listo' : 'Editar'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
-        {/* Compact Scale & Options Toolbar */}
-        <View
-          style={[
-            styles.toolbar,
-            { backgroundColor: colors.surface, borderBottomColor: colors.border },
-          ]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.toolbarScroll}>
-            <View style={styles.scaleGroup}>
-              <Text style={[styles.scaleLabel, { color: colors.inkSecondary }]}>
-                Ancho X:
-              </Text>
-              <Pressable
-                onPress={() => {
-                  const next = clampFloorGridConfig(gridCols - 1, gridRows);
-                  onChangeGridSize(next.cols, next.rows);
-                }}
-                style={[
-                  styles.stepBtn,
-                  { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-                ]}>
-                <Minus size={13} color={colors.ink} />
-              </Pressable>
-              <Text style={[styles.scaleValue, { color: colors.ink }]}>{gridCols}</Text>
-              <Pressable
-                onPress={() => {
-                  const next = clampFloorGridConfig(gridCols + 1, gridRows);
-                  onChangeGridSize(next.cols, next.rows);
-                }}
-                style={[
-                  styles.stepBtn,
-                  { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-                ]}>
-                <Plus size={13} color={colors.ink} />
-              </Pressable>
-            </View>
-
-            <View style={[styles.vSep, { backgroundColor: colors.border }]} />
-
-            <View style={styles.scaleGroup}>
-              <Text style={[styles.scaleLabel, { color: colors.inkSecondary }]}>
-                Largo Y:
-              </Text>
-              <Pressable
-                onPress={() => {
-                  const next = clampFloorGridConfig(gridCols, gridRows - 1);
-                  onChangeGridSize(next.cols, next.rows);
-                }}
-                style={[
-                  styles.stepBtn,
-                  { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-                ]}>
-                <Minus size={13} color={colors.ink} />
-              </Pressable>
-              <Text style={[styles.scaleValue, { color: colors.ink }]}>{gridRows}</Text>
-              <Pressable
-                onPress={() => {
-                  const next = clampFloorGridConfig(gridCols, gridRows + 1);
-                  onChangeGridSize(next.cols, next.rows);
-                }}
-                style={[
-                  styles.stepBtn,
-                  { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-                ]}>
-                <Plus size={13} color={colors.ink} />
-              </Pressable>
-            </View>
-
-            <View style={[styles.vSep, { backgroundColor: colors.border }]} />
-
+        {/* Secondary minimal options strip only when editing */}
+        {editMode ? (
+          <View
+            style={[
+              styles.editStrip,
+              { backgroundColor: colors.surface, borderBottomColor: colors.border },
+            ]}>
+            <Text style={[styles.editStripHint, { color: colors.inkSecondary }]} numberOfLines={1}>
+              Arrastra mesas para moverlas o juntarlas · Toca una para estirar su forma
+            </Text>
             <Pressable
               onPress={() => onToggleChairs(!showChairs)}
               style={[
@@ -205,29 +178,33 @@ export function FloorMapEditorModal({
                 {showChairs ? 'Con sillas' : 'Sin sillas'}
               </Text>
             </Pressable>
-          </ScrollView>
-        </View>
+          </View>
+        ) : null}
 
-        {/* Full-screen Drag Canvas */}
+        {/* Full-screen Map Canvas */}
         <View style={styles.canvasWrap}>
           <FloorMapView
             tables={tables}
             gridCols={gridCols}
             gridRows={gridRows}
-            editable
+            editable={editMode}
             fillHeight
             showChairs={showChairs}
             showZoneAndCapacity
             selectedTableId={selectedTableId}
             onMoveTable={onMoveTable}
+            onResizeTable={onResizeTable}
             onPressTable={(tableId) => {
+              if (!editMode) {
+                setEditMode(true);
+              }
               setSelectedTableId((prev) => (prev === tableId ? null : tableId));
             }}
           />
         </View>
 
-        {/* Quick-Resize / Shape Bottom Inspector or Drag Hint */}
-        {selectedTable ? (
+        {/* Selected table quick shape/size bar in edit mode */}
+        {editMode && selectedTable ? (
           <View
             style={[
               styles.inspectorBar,
@@ -235,7 +212,7 @@ export function FloorMapEditorModal({
             ]}>
             <View style={styles.inspectorHeader}>
               <Text style={[styles.inspectorTitle, { color: colors.ink }]} numberOfLines={1}>
-                {selectedTable.name} · {selectedTable.capacity}p
+                {selectedTable.name} · {selectedTable.capacity}p · ({currentSpanW}×{currentSpanH})
               </Text>
               <View style={styles.inspectorHeaderActions}>
                 <Pressable
@@ -267,7 +244,7 @@ export function FloorMapEditorModal({
               contentContainerStyle={styles.inspectorControls}>
               <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>Tamaño:</Text>
               {SPAN_PRESETS.filter(
-                (p) => p.spanW <= gridCols && p.spanH <= gridRows
+                (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
               ).map((preset) => {
                 const active =
                   currentSpanW === preset.spanW && currentSpanH === preset.spanH;
@@ -275,11 +252,7 @@ export function FloorMapEditorModal({
                   <Pressable
                     key={preset.label}
                     onPress={() =>
-                      onUpdateTableQuick(selectedTable.id, {
-                        name: selectedTable.name,
-                        spanW: preset.spanW,
-                        spanH: preset.spanH,
-                      })
+                      onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
                     }
                     style={[
                       styles.inspectorChip,
@@ -336,18 +309,18 @@ export function FloorMapEditorModal({
               })}
             </ScrollView>
           </View>
-        ) : (
+        ) : !editMode ? (
           <View
             style={[
-              styles.hintBar,
+              styles.viewFooter,
               { backgroundColor: colors.surface, borderTopColor: colors.border },
             ]}>
-            <Text style={[styles.hintText, { color: colors.inkSecondary }]}>
-              Arrastra una mesa para moverla · Toca una mesa para agrandarla (2×1, 2×2) o
-              editarla
+            <Eye size={14} color={colors.inkMuted} />
+            <Text style={[styles.viewFooterText, { color: colors.inkSecondary }]}>
+              Vista previa ({tables.length} mesas) · Toca Editar para mover, unir o agregar
             </Text>
           </View>
-        )}
+        ) : null}
       </ModalSafeAreaView>
     </Modal>
   );
@@ -366,24 +339,22 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     gap: 10,
   },
-  doneBtn: {
-    flexDirection: 'row',
+  closeIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
-  },
-  doneBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 16,
     fontWeight: '800',
     flex: 1,
-    textAlign: 'center',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   addBtn: {
     flexDirection: 'row',
@@ -398,65 +369,58 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
-  toolbar: {
-    borderBottomWidth: 1,
-    paddingVertical: 8,
-  },
-  toolbarScroll: {
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    gap: 12,
-  },
-  scaleGroup: {
+  modeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  scaleLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  stepBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  scaleValue: {
-    fontSize: 14,
+  modeBtnText: {
+    fontSize: 13,
     fontWeight: '800',
-    minWidth: 20,
-    textAlign: 'center',
   },
-  vSep: {
-    width: 1,
-    height: 20,
+  editStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    gap: 10,
+  },
+  editStripHint: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
   },
   chairsTogglePill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1,
   },
   chairsToggleText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   canvasWrap: {
     flex: 1,
   },
-  hintBar: {
+  viewFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderTopWidth: 1,
-    alignItems: 'center',
   },
-  hintText: {
+  viewFooterText: {
     fontSize: 12,
     fontWeight: '600',
-    textAlign: 'center',
   },
   inspectorBar: {
     paddingHorizontal: 14,
@@ -504,6 +468,11 @@ const styles = StyleSheet.create({
   inspectorControls: {
     alignItems: 'center',
     gap: 7,
+  },
+  vSep: {
+    width: 1,
+    height: 18,
+    marginHorizontal: 2,
   },
   miniLabel: {
     fontSize: 11,

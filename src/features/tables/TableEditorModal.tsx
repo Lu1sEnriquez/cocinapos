@@ -34,10 +34,11 @@ const SHAPE_OPTIONS: { id: TableShape; label: string }[] = [
 ];
 
 const SPAN_OPTIONS: { spanW: number; spanH: number; label: string }[] = [
-  { spanW: 1, spanH: 1, label: '1×1 Normal' },
-  { spanW: 2, spanH: 1, label: '2×1 Ancha' },
-  { spanW: 1, spanH: 2, label: '1×2 Larga' },
-  { spanW: 2, spanH: 2, label: '2×2 Grande' },
+  { spanW: 2, spanH: 2, label: 'Normal (1)' },
+  { spanW: 4, spanH: 2, label: 'Ancha (2)' },
+  { spanW: 6, spanH: 2, label: 'Larga (3)' },
+  { spanW: 2, spanH: 4, label: 'Vertical' },
+  { spanW: 4, spanH: 4, label: 'Grande (4)' },
 ];
 
 const QUICK_CAPACITIES = [2, 4, 6, 8, 10, 12];
@@ -124,8 +125,8 @@ function TableEditorForm({
     onClose();
   };
 
-  const previewW = spanW > spanH ? 184 : spanH > spanW ? 114 : 132;
-  const previewH = spanH > spanW ? 168 : spanW > spanH ? 112 : 132;
+  const previewW = spanW > spanH ? 196 : spanH > spanW ? 116 : 136;
+  const previewH = spanH > spanW ? 176 : spanW > spanH ? 106 : 136;
 
   const sheetBody = (
     <View
@@ -184,8 +185,7 @@ function TableEditorForm({
             showZoneAndCapacity
           />
           <Text style={[styles.previewHint, { color: colors.inkMuted }]}>
-            Vista previa · {capacity} {capacity === 1 ? 'silla' : 'sillas'} · escala{' '}
-            {spanW}×{spanH}
+            Vista previa · {capacity} {capacity === 1 ? 'silla' : 'sillas'}
           </Text>
         </View>
 

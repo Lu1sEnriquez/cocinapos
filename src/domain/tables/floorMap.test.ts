@@ -5,6 +5,7 @@ import {
   computeChairPositions,
   getDefaultTableSpan,
   moveTableOnFloorGrid,
+  resizeTableOnFloorGrid,
   resolveFloorTableRects,
 } from './floorMap';
 
@@ -25,7 +26,7 @@ function makeTable(
 }
 
 describe('floorMap domain helpers', () => {
-  it('assigns non-overlapping rects automatically when coordinates are unset', () => {
+  it('assigns non-overlapping rects with 2x2 default square and 4x2 rectangle spans', () => {
     const tables: SeedDiningTable[] = [
       makeTable('t1', { shape: 'SQUARE' }),
       makeTable('t2', { shape: 'RECTANGLE' }),
@@ -33,13 +34,12 @@ describe('floorMap domain helpers', () => {
       makeTable('t4', { shape: 'ROUND' }),
     ];
 
-    const rects = resolveFloorTableRects(tables, { cols: 4, rows: 3 });
+    const rects = resolveFloorTableRects(tables, { cols: 12, rows: 10 });
     expect(rects).toHaveLength(4);
-    // Rectangle & Oval default to 2x1 spans
-    expect(rects[1].spanW).toBe(2);
-    expect(rects[2].spanW).toBe(2);
+    expect(rects[0].spanW).toBe(2);
+    expect(rects[1].spanW).toBe(4);
+    expect(rects[2].spanW).toBe(4);
 
-    // Check zero overlaps across all pairs
     for (let i = 0; i < rects.length; i += 1) {
       for (let j = i + 1; j < rects.length; j += 1) {
         const a = rects[i];
@@ -54,29 +54,64 @@ describe('floorMap domain helpers', () => {
     }
   });
 
-  it('clamps grid dimensions inside supported floor-map bounds', () => {
-    expect(clampFloorGridConfig(1, 20)).toEqual({ cols: 4, rows: 10 });
-    expect(clampFloorGridConfig(8, 6)).toEqual({ cols: 8, rows: 6 });
-    expect(getDefaultTableSpan('RECTANGLE')).toEqual({ spanW: 2, spanH: 1 });
-    expect(getDefaultTableSpan('OVAL')).toEqual({ spanW: 2, spanH: 1 });
-    expect(getDefaultTableSpan('ROUND')).toEqual({ spanW: 1, spanH: 1 });
+  it('clamps grid dimensions inside fine floor-map bounds', () => {
+    expect(clampFloorGridConfig(2, 40)).toEqual({ cols: 8, rows: 24 });
+    expect(clampFloorGridConfig(14, 10)).toEqual({ cols: 14, rows: 10 });
+    expect(getDefaultTableSpan('RECTANGLE')).toEqual({ spanW: 4, spanH: 2 });
+    expect(getDefaultTableSpan('OVAL')).toEqual({ spanW: 4, spanH: 2 });
+    expect(getDefaultTableSpan('ROUND')).toEqual({ spanW: 2, spanH: 2 });
   });
 
-  it('moves a table onto an empty cell and swaps cleanly on direct collision', () => {
+  it('moves tables flush side-by-side, auto-grows bounds, and swaps on collision', () => {
     const tables: SeedDiningTable[] = [
-      makeTable('t1', { gridX: 0, gridY: 0, spanW: 1, spanH: 1 }),
-      makeTable('t2', { gridX: 2, gridY: 1, spanW: 1, spanH: 1 }),
+      makeTable('t1', { gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+      makeTable('t2', { gridX: 4, gridY: 2, spanW: 2, spanH: 2 }),
     ];
 
-    // Move t1 onto empty (3, 2)
-    const movedEmpty = moveTableOnFloorGrid(tables, 't1', 3, 2, { cols: 6, rows: 5 });
-    expect(movedEmpty[0]).toMatchObject({ gridX: 3, gridY: 2 });
-    expect(movedEmpty[1]).toMatchObject({ gridX: 2, gridY: 1 });
+    // Place t1 flush next to t2 at (2, 2)
+    const flush = moveTableOnFloorGrid(tables, 't1', 2, 2, { cols: 12, rows: 10 });
+    expect(flush.tables[0]).toMatchObject({ gridX: 2, gridY: 2 });
+    expect(flush.tables[1]).toMatchObject({ gridX: 4, gridY: 2 });
 
-    // Move t1 onto t2 (2, 1) -> should swap coordinates cleanly
-    const swapped = moveTableOnFloorGrid(tables, 't1', 2, 1, { cols: 6, rows: 5 });
-    expect(swapped[0]).toMatchObject({ gridX: 2, gridY: 1 });
-    expect(swapped[1]).toMatchObject({ gridX: 0, gridY: 0 });
+    // Drag past bottom edge -> grows rows automatically
+    const grown = moveTableOnFloorGrid(flush.tables, 't1', 2, 10, {
+      cols: 12,
+      rows: 10,
+    });
+    expect(grown.rows).toBe(12);
+    expect(grown.tables[0]).toMatchObject({ gridX: 2, gridY: 10 });
+
+    // Swap when dragged onto single colliding table
+    const swapped = moveTableOnFloorGrid(tables, 't1', 4, 2, { cols: 12, rows: 10 });
+    expect(swapped.tables[0]).toMatchObject({ gridX: 4, gridY: 2 });
+    expect(swapped.tables[1]).toMatchObject({ gridX: 0, gridY: 0 });
+  });
+
+  it('resizes a table interactively and adapts shape proportions automatically', () => {
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', { shape: 'SQUARE', gridX: 0, gridY: 0, spanW: 2, spanH: 2 }),
+      makeTable('t2', { shape: 'ROUND', gridX: 6, gridY: 0, spanW: 2, spanH: 2 }),
+    ];
+
+    const stretchedRect = resizeTableOnFloorGrid(tables, 't1', 4, 2, {
+      cols: 12,
+      rows: 10,
+    });
+    expect(stretchedRect.tables[0]).toMatchObject({
+      shape: 'RECTANGLE',
+      spanW: 4,
+      spanH: 2,
+    });
+
+    const stretchedOval = resizeTableOnFloorGrid(stretchedRect.tables, 't2', 3, 2, {
+      cols: 12,
+      rows: 10,
+    });
+    expect(stretchedOval.tables[1]).toMatchObject({
+      shape: 'OVAL',
+      spanW: 3,
+      spanH: 2,
+    });
   });
 
   it('distributes exact chair count around every table shape', () => {

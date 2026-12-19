@@ -105,8 +105,10 @@ import {
   DEFAULT_FLOOR_COLS,
   DEFAULT_FLOOR_ROWS,
   getDefaultTableSpan,
+  MIN_FLOOR_COLS,
   moveTableOnFloorGrid,
-  resolveFloorTableRects,
+  resizeTableOnFloorGrid,
+  resolveFloorTableRectsWithBounds,
 } from '@/domain/tables/floorMap';
 import {
   buildEscPosPayload,
@@ -590,6 +592,7 @@ interface PosStoreState {
     }
   ) => void;
   moveTableOnFloor: (tableId: string, gridX: number, gridY: number) => void;
+  resizeTableOnFloor: (tableId: string, spanW: number, spanH: number) => void;
   setFloorMapDimensions: (cols: number, rows: number) => void;
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
@@ -1423,10 +1426,37 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           thermalLogoRaster: prefs.storeProfile?.thermalLogoRaster ?? null,
         };
 
+        const rawFloorCols = prefs.posLayoutPrefs?.floorMapCols;
+        const rawFloorRows = prefs.posLayoutPrefs?.floorMapRows;
+        const needsFineScaleMigration =
+          typeof rawFloorCols === 'number' && rawFloorCols < MIN_FLOOR_COLS;
+        const migratedGrid = clampFloorGridConfig(
+          needsFineScaleMigration ? rawFloorCols * 2 : rawFloorCols,
+          needsFineScaleMigration && typeof rawFloorRows === 'number'
+            ? rawFloorRows * 2
+            : rawFloorRows
+        );
+
         const posLayoutPrefs: PosLayoutPrefs = {
           ...DEFAULT_POS_LAYOUT_PREFS,
           ...prefs.posLayoutPrefs,
+          floorMapCols: migratedGrid.cols,
+          floorMapRows: migratedGrid.rows,
         };
+
+        const rawSavedTables =
+          prefs.tables && prefs.tables.length > 0 ? prefs.tables : null;
+        const migratedTables = rawSavedTables
+          ? needsFineScaleMigration
+            ? rawSavedTables.map((t) => ({
+                ...t,
+                gridX: typeof t.gridX === 'number' ? t.gridX * 2 : t.gridX,
+                gridY: typeof t.gridY === 'number' ? t.gridY * 2 : t.gridY,
+                spanW: typeof t.spanW === 'number' ? t.spanW * 2 : t.spanW,
+                spanH: typeof t.spanH === 'number' ? t.spanH * 2 : t.spanH,
+              }))
+            : rawSavedTables
+          : catalog.tables;
 
         const freshSeed = buildTaqueriaSeedData();
         const isUntouchedLegacySeed =
@@ -1459,8 +1489,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             prefs.paymentMethods && prefs.paymentMethods.length > 0
               ? prefs.paymentMethods
               : catalog.paymentMethods,
-          tables:
-            prefs.tables && prefs.tables.length > 0 ? prefs.tables : catalog.tables,
+          tables: migratedTables,
           products:
             !isUntouchedLegacySeed && prefs.products && prefs.products.length > 0
               ? prefs.products
@@ -4726,24 +4755,29 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         spanH: spanH ?? defaults.spanH,
       };
       const nextTables = [...catalog.tables, draftTable];
-      const rects = resolveFloorTableRects(nextTables, {
+      const resolved = resolveFloorTableRectsWithBounds(nextTables, {
         cols: posLayoutPrefs.floorMapCols,
         rows: posLayoutPrefs.floorMapRows,
       });
-      const assigned = rects[rects.length - 1];
-      const finalTable: SeedDiningTable = assigned
-        ? {
-            ...draftTable,
-            gridX: assigned.x,
-            gridY: assigned.y,
-            spanW: assigned.spanW,
-            spanH: assigned.spanH,
-          }
-        : draftTable;
+      const rectById = new Map(resolved.rects.map((r) => [r.tableId, r]));
       set({
+        posLayoutPrefs:
+          resolved.cols !== posLayoutPrefs.floorMapCols ||
+          resolved.rows !== posLayoutPrefs.floorMapRows
+            ? {
+                ...posLayoutPrefs,
+                floorMapCols: resolved.cols,
+                floorMapRows: resolved.rows,
+              }
+            : posLayoutPrefs,
         catalog: {
           ...catalog,
-          tables: [...catalog.tables, finalTable],
+          tables: nextTables.map((t) => {
+            const r = rectById.get(t.id);
+            return r
+              ? { ...t, gridX: r.x, gridY: r.y, spanW: r.spanW, spanH: r.spanH }
+              : t;
+          }),
         },
       });
       broadcastSharedCatalogUpdate();
@@ -4776,12 +4810,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           spanH: spanH ?? (shape && shape !== t.shape ? defaults.spanH : t.spanH),
         };
       });
-      const rects = resolveFloorTableRects(updated, {
+      const resolved = resolveFloorTableRectsWithBounds(updated, {
         cols: posLayoutPrefs.floorMapCols,
         rows: posLayoutPrefs.floorMapRows,
       });
-      const rectById = new Map(rects.map((r) => [r.tableId, r]));
+      const rectById = new Map(resolved.rects.map((r) => [r.tableId, r]));
       set({
+        posLayoutPrefs:
+          resolved.cols !== posLayoutPrefs.floorMapCols ||
+          resolved.rows !== posLayoutPrefs.floorMapRows
+            ? {
+                ...posLayoutPrefs,
+                floorMapCols: resolved.cols,
+                floorMapRows: resolved.rows,
+              }
+            : posLayoutPrefs,
         catalog: {
           ...catalog,
           tables: updated.map((t) => {
@@ -4798,14 +4841,54 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     moveTableOnFloor: (tableId, gridX, gridY) => {
       const { catalog, posLayoutPrefs } = get();
       if (!catalog) return;
-      const nextTables = moveTableOnFloorGrid(catalog.tables, tableId, gridX, gridY, {
+      const moved = moveTableOnFloorGrid(catalog.tables, tableId, gridX, gridY, {
         cols: posLayoutPrefs.floorMapCols,
         rows: posLayoutPrefs.floorMapRows,
       });
       set({
+        posLayoutPrefs:
+          moved.cols !== posLayoutPrefs.floorMapCols ||
+          moved.rows !== posLayoutPrefs.floorMapRows
+            ? {
+                ...posLayoutPrefs,
+                floorMapCols: moved.cols,
+                floorMapRows: moved.rows,
+              }
+            : posLayoutPrefs,
         catalog: {
           ...catalog,
-          tables: nextTables,
+          tables: moved.tables,
+        },
+      });
+      broadcastSharedCatalogUpdate();
+    },
+
+    resizeTableOnFloor: (tableId, spanW, spanH) => {
+      const { catalog, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const resized = resizeTableOnFloorGrid(
+        catalog.tables,
+        tableId,
+        spanW,
+        spanH,
+        {
+          cols: posLayoutPrefs.floorMapCols,
+          rows: posLayoutPrefs.floorMapRows,
+        }
+      );
+      set({
+        posLayoutPrefs:
+          resized.cols !== posLayoutPrefs.floorMapCols ||
+          resized.rows !== posLayoutPrefs.floorMapRows
+            ? {
+                ...posLayoutPrefs,
+                floorMapCols: resized.cols,
+                floorMapRows: resized.rows,
+              }
+            : posLayoutPrefs,
+        catalog: {
+          ...catalog,
+          tables: resized.tables,
         },
       });
       broadcastSharedCatalogUpdate();
@@ -4824,10 +4907,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         persistUiPrefs();
         return;
       }
-      const rects = resolveFloorTableRects(catalog.tables, clamped);
-      const rectById = new Map(rects.map((r) => [r.tableId, r]));
+      const resolved = resolveFloorTableRectsWithBounds(catalog.tables, clamped);
+      const rectById = new Map(resolved.rects.map((r) => [r.tableId, r]));
       set({
-        posLayoutPrefs: nextPrefs,
+        posLayoutPrefs: {
+          ...nextPrefs,
+          floorMapCols: resolved.cols,
+          floorMapRows: resolved.rows,
+        },
         catalog: {
           ...catalog,
           tables: catalog.tables.map((t) => {

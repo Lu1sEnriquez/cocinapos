@@ -1,11 +1,14 @@
 import type { SeedDiningTable, TableShape } from '@/data/seed/taqueriaSeed';
 
-export const MIN_FLOOR_COLS = 4;
-export const MAX_FLOOR_COLS = 12;
-export const MIN_FLOOR_ROWS = 3;
-export const MAX_FLOOR_ROWS = 10;
-export const DEFAULT_FLOOR_COLS = 6;
-export const DEFAULT_FLOOR_ROWS = 5;
+export const MIN_FLOOR_COLS = 8;
+export const MAX_FLOOR_COLS = 28;
+export const MIN_FLOOR_ROWS = 6;
+export const MAX_FLOOR_ROWS = 24;
+export const DEFAULT_FLOOR_COLS = 12;
+export const DEFAULT_FLOOR_ROWS = 10;
+
+export const MIN_TABLE_SPAN = 1;
+export const MAX_TABLE_SPAN = 10;
 
 export interface FloorGridConfig {
   cols: number;
@@ -40,14 +43,18 @@ export function normalizeTableShape(shape?: string | null): TableShape {
   }
 }
 
+/**
+ * Default footprint in fine grid units (where 2x2 units = 1 standard table,
+ * allowing tables to sit flush together or leave 1-unit half-table walkways).
+ */
 export function getDefaultTableSpan(shape?: TableShape): {
   spanW: number;
   spanH: number;
 } {
   if (shape === 'RECTANGLE' || shape === 'OVAL') {
-    return { spanW: 2, spanH: 1 };
+    return { spanW: 4, spanH: 2 };
   }
-  return { spanW: 1, spanH: 1 };
+  return { spanW: 2, spanH: 2 };
 }
 
 export function clampFloorGridConfig(
@@ -94,31 +101,41 @@ function canPlaceRect(
 }
 
 /**
- * Resolves valid, non-overlapping floor-grid rectangles for all tables.
- * Tables with saved grid coordinates keep them when valid; remaining tables
- * are placed deterministically in the first available cells.
+ * Resolves non-overlapping floor-grid rectangles for all tables, growing `rows`
+ * automatically if needed when tables exceed current bounds.
  */
-export function resolveFloorTableRects(
+export function resolveFloorTableRectsWithBounds(
   tables: readonly SeedDiningTable[],
   grid: FloorGridConfig
-): TableGridRect[] {
-  const { cols, rows } = clampFloorGridConfig(grid.cols, grid.rows);
+): { rects: TableGridRect[]; cols: number; rows: number } {
+  let { cols, rows } = clampFloorGridConfig(grid.cols, grid.rows);
   const placed: TableGridRect[] = [];
   const pending: SeedDiningTable[] = [];
 
   for (const tbl of tables) {
     const shape = normalizeTableShape(tbl.shape);
     const defaults = getDefaultTableSpan(shape);
-    const spanW = Math.min(cols, Math.max(1, Math.round(tbl.spanW ?? defaults.spanW)));
-    const spanH = Math.min(rows, Math.max(1, Math.round(tbl.spanH ?? defaults.spanH)));
+    const spanW = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanW ?? defaults.spanW))
+    );
+    const spanH = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanH ?? defaults.spanH))
+    );
+
+    if (spanW > cols) cols = Math.min(MAX_FLOOR_COLS, spanW);
 
     if (typeof tbl.gridX === 'number' && typeof tbl.gridY === 'number') {
       const clampedX = Math.max(0, Math.min(cols - spanW, Math.round(tbl.gridX)));
-      const clampedY = Math.max(0, Math.min(rows - spanH, Math.round(tbl.gridY)));
+      const clampedY = Math.max(0, Math.round(tbl.gridY));
+      if (clampedY + spanH > rows) {
+        rows = Math.min(MAX_FLOOR_ROWS, clampedY + spanH);
+      }
       const candidate: TableGridRect = {
         tableId: tbl.id,
         x: clampedX,
-        y: clampedY,
+        y: Math.min(rows - spanH, clampedY),
         spanW,
         spanH,
       };
@@ -133,8 +150,14 @@ export function resolveFloorTableRects(
   for (const tbl of pending) {
     const shape = normalizeTableShape(tbl.shape);
     const defaults = getDefaultTableSpan(shape);
-    const spanW = Math.min(cols, Math.max(1, Math.round(tbl.spanW ?? defaults.spanW)));
-    const spanH = Math.min(rows, Math.max(1, Math.round(tbl.spanH ?? defaults.spanH)));
+    const spanW = Math.min(
+      cols,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanW ?? defaults.spanW))
+    );
+    const spanH = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanH ?? defaults.spanH))
+    );
 
     let assigned: TableGridRect | null = null;
     for (let y = 0; y <= rows - spanH && !assigned; y += 1) {
@@ -148,7 +171,7 @@ export function resolveFloorTableRects(
     }
 
     if (!assigned) {
-      // Expand downwards safely if a salon has more tables than configured rows.
+      // Automatically grow floor height so newly added tables always fit cleanly.
       let extraY = Math.max(0, rows - spanH + 1);
       while (!assigned) {
         for (let x = 0; x <= cols - spanW; x += 1) {
@@ -165,6 +188,7 @@ export function resolveFloorTableRects(
             )
           ) {
             assigned = candidate;
+            rows = Math.max(rows, extraY + spanH);
             break;
           }
         }
@@ -176,14 +200,23 @@ export function resolveFloorTableRects(
   }
 
   const byId = new Map(placed.map((r) => [r.tableId, r]));
-  return tables.map((t) => byId.get(t.id)!);
+  return {
+    rects: tables.map((t) => byId.get(t.id)!),
+    cols,
+    rows,
+  };
+}
+
+export function resolveFloorTableRects(
+  tables: readonly SeedDiningTable[],
+  grid: FloorGridConfig
+): TableGridRect[] {
+  return resolveFloorTableRectsWithBounds(tables, grid).rects;
 }
 
 /**
- * Moves a table to (targetX, targetY) on the floor grid.
- * - If target footprint is free, moves cleanly.
- * - If it hits a single other table and swapping fits cleanly, swaps their positions.
- * - Otherwise snaps to the closest free cell to the drop point.
+ * Moves a table to (targetX, targetY) on the floor grid, auto-growing grid bounds
+ * if the user drags past the current right or bottom edge.
  */
 export function moveTableOnFloorGrid(
   tables: readonly SeedDiningTable[],
@@ -191,19 +224,30 @@ export function moveTableOnFloorGrid(
   targetX: number,
   targetY: number,
   grid: FloorGridConfig
-): SeedDiningTable[] {
-  const { cols, rows } = clampFloorGridConfig(grid.cols, grid.rows);
-  const currentRects = resolveFloorTableRects(tables, { cols, rows });
+): { tables: SeedDiningTable[]; cols: number; rows: number } {
+  const resolved = resolveFloorTableRectsWithBounds(tables, grid);
+  const currentRects = resolved.rects;
+  let { cols, rows } = resolved;
   const moving = currentRects.find((r) => r.tableId === tableId);
-  if (!moving) return [...tables];
+  if (!moving) return { tables: [...tables], cols, rows };
 
-  const desiredX = Math.max(0, Math.min(cols - moving.spanW, Math.round(targetX)));
-  const desiredY = Math.max(0, Math.min(rows - moving.spanH, Math.round(targetY)));
+  const desiredX = Math.max(0, Math.round(targetX));
+  const desiredY = Math.max(0, Math.round(targetY));
+
+  if (desiredX + moving.spanW > cols) {
+    cols = Math.min(MAX_FLOOR_COLS, desiredX + moving.spanW);
+  }
+  if (desiredY + moving.spanH > rows) {
+    rows = Math.min(MAX_FLOOR_ROWS, desiredY + moving.spanH);
+  }
+
+  const boundedX = Math.min(cols - moving.spanW, desiredX);
+  const boundedY = Math.min(rows - moving.spanH, desiredY);
 
   const candidate: TableGridRect = {
     ...moving,
-    x: desiredX,
-    y: desiredY,
+    x: boundedX,
+    y: boundedY,
   };
   const others = currentRects.filter((r) => r.tableId !== tableId);
   const collisions = others.filter((r) => rectsOverlap(candidate, r));
@@ -230,14 +274,13 @@ export function moveTableOnFloorGrid(
   }
 
   if (nextRectMap.get(tableId) === moving) {
-    // Fallback: pick nearest empty slot to drop point
     let bestRect: TableGridRect | null = null;
     let bestDist = Infinity;
     for (let y = 0; y <= rows - moving.spanH; y += 1) {
       for (let x = 0; x <= cols - moving.spanW; x += 1) {
         const probe: TableGridRect = { ...moving, x, y };
         if (canPlaceRect(probe, others, cols, rows)) {
-          const dist = Math.hypot(x - desiredX, y - desiredY);
+          const dist = Math.hypot(x - boundedX, y - boundedY);
           if (dist < bestDist) {
             bestDist = dist;
             bestRect = probe;
@@ -250,17 +293,89 @@ export function moveTableOnFloorGrid(
     }
   }
 
-  return tables.map((tbl) => {
-    const rect = nextRectMap.get(tbl.id);
-    if (!rect) return tbl;
+  return {
+    tables: tables.map((tbl) => {
+      const rect = nextRectMap.get(tbl.id);
+      if (!rect) return tbl;
+      return {
+        ...tbl,
+        gridX: rect.x,
+        gridY: rect.y,
+        spanW: rect.spanW,
+        spanH: rect.spanH,
+      };
+    }),
+    cols,
+    rows,
+  };
+}
+
+/**
+ * Resizes a table interactively to draw its exact span on the floor grid.
+ * Adapts SQUARE <-> RECTANGLE and ROUND <-> OVAL naturally with proportions,
+ * and grows grid bounds if needed.
+ */
+export function resizeTableOnFloorGrid(
+  tables: readonly SeedDiningTable[],
+  tableId: string,
+  nextSpanW: number,
+  nextSpanH: number,
+  grid: FloorGridConfig
+): { tables: SeedDiningTable[]; cols: number; rows: number } {
+  const resolved = resolveFloorTableRectsWithBounds(tables, grid);
+  let { cols, rows } = resolved;
+  const targetRect = resolved.rects.find((r) => r.tableId === tableId);
+  if (!targetRect) return { tables: [...tables], cols, rows };
+
+  const spanW = Math.max(MIN_TABLE_SPAN, Math.min(MAX_TABLE_SPAN, Math.round(nextSpanW)));
+  const spanH = Math.max(MIN_TABLE_SPAN, Math.min(MAX_TABLE_SPAN, Math.round(nextSpanH)));
+
+  if (targetRect.x + spanW > cols) {
+    cols = Math.min(MAX_FLOOR_COLS, targetRect.x + spanW);
+  }
+  if (targetRect.y + spanH > rows) {
+    rows = Math.min(MAX_FLOOR_ROWS, targetRect.y + spanH);
+  }
+
+  const nextX = Math.max(0, Math.min(cols - spanW, targetRect.x));
+  const nextY = Math.max(0, Math.min(rows - spanH, targetRect.y));
+  const candidate: TableGridRect = { tableId, x: nextX, y: nextY, spanW, spanH };
+  const others = resolved.rects.filter((r) => r.tableId !== tableId);
+
+  const adaptedTables = tables.map((tbl) => {
+    if (tbl.id !== tableId) return tbl;
+    const currentShape = normalizeTableShape(tbl.shape);
+    let nextShape: TableShape = currentShape;
+    if (currentShape === 'SQUARE' && spanW !== spanH) {
+      nextShape = 'RECTANGLE';
+    } else if (currentShape === 'RECTANGLE' && spanW === spanH) {
+      nextShape = 'SQUARE';
+    } else if (currentShape === 'ROUND' && spanW !== spanH) {
+      nextShape = 'OVAL';
+    } else if (currentShape === 'OVAL' && spanW === spanH) {
+      nextShape = 'ROUND';
+    }
     return {
       ...tbl,
-      gridX: rect.x,
-      gridY: rect.y,
-      spanW: rect.spanW,
-      spanH: rect.spanH,
+      shape: nextShape,
+      spanW,
+      spanH,
+      gridX: canPlaceRect(candidate, others, cols, rows) ? nextX : tbl.gridX,
+      gridY: canPlaceRect(candidate, others, cols, rows) ? nextY : tbl.gridY,
     };
   });
+
+  const finalResolved = resolveFloorTableRectsWithBounds(adaptedTables, { cols, rows });
+  const finalById = new Map(finalResolved.rects.map((r) => [r.tableId, r]));
+
+  return {
+    tables: adaptedTables.map((t) => {
+      const r = finalById.get(t.id);
+      return r ? { ...t, gridX: r.x, gridY: r.y, spanW: r.spanW, spanH: r.spanH } : t;
+    }),
+    cols: finalResolved.cols,
+    rows: finalResolved.rows,
+  };
 }
 
 /**
@@ -300,8 +415,6 @@ export function computeChairPositions(params: {
     return anchors;
   }
 
-  // SQUARE / RECTANGLE: distribute evenly by side proportions
-  // Order: Top -> Bottom -> Right -> Left so 2 chairs sit opposite and 4 sit balanced.
   const isWide = params.tableWidth >= params.tableHeight * 1.3;
   const isTall = params.tableHeight >= params.tableWidth * 1.3;
 

@@ -188,7 +188,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     addTable,
     updateTable,
     moveTableOnFloor,
-    setFloorMapDimensions,
+    resizeTableOnFloor,
     moveTableOrder,
     deleteTable,
     addDiningOption,
@@ -231,6 +231,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
   // Tables & floor-map modal state
   const [floorMapEditorOpen, setFloorMapEditorOpen] = useState(false);
+  const [floorEditorInitialEdit, setFloorEditorInitialEdit] = useState(false);
   const [returnToFloorEditor, setReturnToFloorEditor] = useState(false);
   const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
@@ -1886,16 +1887,18 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                     Croquis visual del salón
                   </Text>
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    Escala actual: {posLayoutPrefs.floorMapCols} ×{' '}
-                    {posLayoutPrefs.floorMapRows} celdas. Abre el editor en pantalla
-                    completa para acomodar mesas o ajustar su tamaño (1×1, 2×1, 2×2).
+                    Abre el mapa del salón para verlo y entra en modo edición para mover,
+                    unir o agregar mesas; el croquis crece automático si agregas más.
                   </Text>
                 </View>
               </View>
 
               <View style={styles.floorActionButtons}>
                 <Pressable
-                  onPress={() => setFloorMapEditorOpen(true)}
+                  onPress={() => {
+                    setFloorEditorInitialEdit(false);
+                    setFloorMapEditorOpen(true);
+                  }}
                   style={[
                     styles.primaryBtn,
                     styles.flexBtn,
@@ -1903,7 +1906,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   ]}>
                   <MapIcon size={16} color="#FFFFFF" />
                   <Text style={styles.primaryBtnText}>
-                    Abrir editor en pantalla completa
+                    Ver y editar croquis
                   </Text>
                 </Pressable>
 
@@ -2007,8 +2010,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                           {tbl.name}
                         </Text>
                         <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
-                          {tbl.zone || 'Salón'} · {tbl.capacity} pers. · {tbl.spanW ?? 1}×
-                          {tbl.spanH ?? 1}
+                          {tbl.zone || 'Salón'} · {tbl.capacity} pers.
                         </Text>
                       </View>
                     </View>
@@ -2294,10 +2296,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         gridCols={posLayoutPrefs.floorMapCols}
         gridRows={posLayoutPrefs.floorMapRows}
         showChairs={posLayoutPrefs.showFloorChairs}
-        onClose={() => setFloorMapEditorOpen(false)}
-        onChangeGridSize={(cols, rows) => {
-          setFloorMapDimensions(cols, rows);
-          patchDraftLayout({ floorMapCols: cols, floorMapRows: rows });
+        initialEditMode={floorEditorInitialEdit}
+        onClose={() => {
+          setFloorMapEditorOpen(false);
+          setFloorEditorInitialEdit(false);
         }}
         onToggleChairs={(next) => {
           updatePosLayoutPrefs({ showFloorChairs: next });
@@ -2307,9 +2309,13 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           moveTableOnFloor(tableId, gridX, gridY);
           setToast('Posición actualizada en el croquis');
         }}
+        onResizeTable={(tableId, spanW, spanH) => {
+          resizeTableOnFloor(tableId, spanW, spanH);
+          setToast('Forma actualizada en el croquis');
+        }}
         onUpdateTableQuick={(tableId, patch) => {
           updateTable(tableId, patch);
-          setToast('Tamaño o forma actualizada');
+          setToast('Mesa actualizada en el croquis');
         }}
         onOpenNewTable={() => {
           setEditingTableId(null);
@@ -2347,6 +2353,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           setEditingTableId(null);
           if (returnToFloorEditor) {
             setReturnToFloorEditor(false);
+            setFloorEditorInitialEdit(true);
             setFloorMapEditorOpen(true);
           }
         }}
@@ -2382,6 +2389,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             setEditingTableId(null);
             if (returnToFloorEditor) {
               setReturnToFloorEditor(false);
+              setFloorEditorInitialEdit(true);
               setFloorMapEditorOpen(true);
             }
             setToast('Mesa eliminada');

@@ -52,22 +52,19 @@ export function TableShapeSvg({
   const hasReady = status?.hasReady ?? false;
   const hasHeld = status?.hasHeld ?? false;
 
-  // Give the tabletop maximum breathing space when external chairs are hidden
+  // Minimal 1.5px inset lets adjacent tables sit flush ("pegaditas") side-by-side
   const insetPad = showChairs
-    ? Math.max(11, Math.min(18, Math.min(width, height) * 0.15))
-    : 4;
-  const rawTableW = Math.max(44, width - insetPad * 2);
-  const rawTableH = Math.max(44, height - insetPad * 2);
-  const squareSide = Math.min(rawTableW, rawTableH);
+    ? Math.max(10, Math.min(16, Math.min(width, height) * 0.14))
+    : 1.5;
+  const rawTableW = Math.max(34, width - insetPad * 2);
+  const rawTableH = Math.max(34, height - insetPad * 2);
 
   let tableWidth = rawTableW;
   let tableHeight = rawTableH;
-  if (shape === 'SQUARE' || shape === 'ROUND') {
+  if ((shape === 'SQUARE' || shape === 'ROUND') && Math.abs(rawTableW - rawTableH) <= 6) {
+    const squareSide = Math.min(rawTableW, rawTableH);
     tableWidth = squareSide;
     tableHeight = squareSide;
-  } else if (Math.abs(rawTableW - rawTableH) < 10) {
-    // Distinguish RECTANGLE / OVAL even when placed in a 1x1 cell
-    tableHeight = Math.max(44, Math.round(rawTableH * 0.72));
   }
 
   const cx = width / 2;
@@ -132,6 +129,7 @@ export function TableShapeSvg({
 
   const seatPillBg = isDark ? 'rgba(255,255,255,0.08)' : '#F1F5F9';
   const seatPillFg = isDark ? '#CBD5E1' : '#475569';
+  const cornerRadius = shape === 'SQUARE' ? 8 : 12;
 
   return (
     <View
@@ -168,7 +166,7 @@ export function TableShapeSvg({
             r={Math.min(tableWidth, tableHeight) / 2}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
+            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
           />
         ) : shape === 'OVAL' ? (
           <Ellipse
@@ -178,7 +176,7 @@ export function TableShapeSvg({
             ry={tableHeight / 2}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
+            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
           />
         ) : (
           <Rect
@@ -186,17 +184,16 @@ export function TableShapeSvg({
             y={top}
             width={tableWidth}
             height={tableHeight}
-            rx={16}
-            ry={16}
+            rx={cornerRadius}
+            ry={cornerRadius}
             fill={tableFill}
             stroke={strokeColor}
-            strokeWidth={isSelected ? 3 : isOccupied || hasReady ? 2.5 : 1.6}
+            strokeWidth={isSelected ? 2.8 : isOccupied || hasReady ? 2.4 : 1.5}
           />
         )}
 
-        {/* Small color cue dot when free */}
         {!isOccupied && !hasReady ? (
-          <Circle cx={cx} cy={top + 10} r={3.5} fill={accentColor} />
+          <Circle cx={cx} cy={top + 9} r={3.2} fill={accentColor} />
         ) : null}
       </Svg>
 
@@ -205,8 +202,8 @@ export function TableShapeSvg({
         style={[
           styles.labelOverlay,
           {
-            width: Math.max(40, tableWidth - 14),
-            maxHeight: Math.max(36, tableHeight - 12),
+            width: Math.max(30, tableWidth - 10),
+            maxHeight: Math.max(26, tableHeight - 10),
           },
         ]}>
         {badgeText ? (
@@ -225,7 +222,7 @@ export function TableShapeSvg({
           ]}
           numberOfLines={1}
           adjustsFontSizeToFit
-          minimumFontScale={0.75}>
+          minimumFontScale={0.7}>
           {table.name}
         </Text>
 
@@ -237,10 +234,10 @@ export function TableShapeSvg({
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.75}>
+            minimumFontScale={0.7}>
             {formatCurrencyCents(status.totalCents)}
           </Text>
-        ) : showZoneAndCapacity ? (
+        ) : showZoneAndCapacity && tableHeight >= 56 ? (
           <View style={[styles.seatChip, { backgroundColor: seatPillBg }]}>
             <Text style={[styles.seatChipText, { color: seatPillFg }]} numberOfLines={1}>
               {table.capacity}p
@@ -262,13 +259,13 @@ const styles = StyleSheet.create({
       ? {
           shadowColor: '#0F172A',
           shadowOpacity: 0.08,
-          shadowRadius: 6,
+          shadowRadius: 5,
           shadowOffset: { width: 0, height: 2 },
         }
       : {
           shadowColor: '#0F172A',
-          shadowOpacity: 0.1,
-          shadowRadius: 5,
+          shadowOpacity: 0.09,
+          shadowRadius: 4,
           shadowOffset: { width: 0, height: 2 },
           elevation: 2,
         },
@@ -286,19 +283,19 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   statusPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
     borderRadius: 999,
     marginBottom: 1,
   },
   statusPillText: {
     color: '#FFFFFF',
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: '900',
-    letterSpacing: 0.3,
+    letterSpacing: 0.25,
   },
   tableName: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '800',
     textAlign: 'center',
   },
@@ -306,18 +303,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   totalText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '900',
     textAlign: 'center',
   },
   seatChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 1.5,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     borderRadius: 999,
-    marginTop: 1,
   },
   seatChipText: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '700',
   },
 });
