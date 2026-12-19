@@ -1,13 +1,22 @@
 import {
   Check,
+  Pencil,
   QrCode,
   Radio,
   RefreshCw,
   Smartphone,
   Wifi,
+  X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import {
   normalizeHubWsUrl,
   sanitizeDeviceCode,
@@ -85,6 +94,31 @@ export function LanSyncPanel({
   const [syncing, setSyncing] = useState(false);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [editingIdentity, setEditingIdentity] = useState(false);
+
+  const localIpDisplay = useMemo(() => {
+    if (nativeHostIp && nativeHostIp.trim().length > 0) {
+      return nativeHostIp.trim();
+    }
+    const candidate = lanConfig.hubUrl?.trim() ?? '';
+    const match = candidate.match(/^(?:wss?|https?):\/\/([^/:]+)/i);
+    if (
+      match?.[1] &&
+      match[1] !== 'localhost' &&
+      match[1] !== '127.0.0.1' &&
+      currentRole === 'HOST'
+    ) {
+      return match[1];
+    }
+    return null;
+  }, [nativeHostIp, lanConfig.hubUrl, currentRole]);
+
+  const roleBadgeLabel =
+    currentRole === 'HOST'
+      ? 'Anfitrión'
+      : currentRole === 'CLIENT'
+        ? 'Cliente LAN'
+        : 'Individual';
 
   const shareableHostUrl = useMemo(() => {
     if (nativeHostRunning && nativeHostIp) {
@@ -187,20 +221,33 @@ export function LanSyncPanel({
     }
   };
 
-  const handleSaveIdentityAndAddress = () => {
-    const cleanUrl = normalizeHubWsUrl(hubUrlInput);
+  const handleSaveIdentity = () => {
     const cleanCode = sanitizeDeviceCode(deviceCodeInput);
     const cleanName = deviceNameInput.trim() || 'Terminal POS';
-    setHubUrlInput(cleanUrl);
     setDeviceCodeInput(cleanCode);
     setDeviceNameInput(cleanName);
     onUpdateConfig({
-      hubUrl: currentRole === 'HOST' && nativeHostRunning ? lanConfig.hubUrl : cleanUrl,
       deviceCode: cleanCode,
       deviceName: cleanName,
     });
     onReconnect();
-    onToast(`Guardado (${cleanCode} · ${cleanName})`);
+    setEditingIdentity(false);
+    onToast(`Identidad actualizada (${cleanCode} · ${cleanName})`);
+  };
+
+  const handleSaveManualAddress = () => {
+    const trimmed = hubUrlInput.trim();
+    if (!trimmed) {
+      onToast('Escribe la IP del equipo Anfitrión (ej. 192.168.1.50).');
+      return;
+    }
+    const cleanUrl = normalizeHubWsUrl(trimmed);
+    setHubUrlInput(cleanUrl);
+    onUpdateConfig({
+      hubUrl: cleanUrl,
+    });
+    onReconnect();
+    onToast(`Conectando a ${cleanUrl}`);
   };
 
   const handleManualSync = async () => {
@@ -217,6 +264,169 @@ export function LanSyncPanel({
 
   return (
     <View style={styles.stack}>
+      {/* Compact Device Identity & IP Header Card (Editable on demand) */}
+      <View
+        style={[
+          styles.panel,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.identityHeaderRow}>
+          <View
+            style={[
+              styles.identityIconWrap,
+              { backgroundColor: colors.primarySoft },
+            ]}>
+            {currentRole === 'HOST' ? (
+              <Radio size={18} color={colors.primary} />
+            ) : currentRole === 'CLIENT' ? (
+              <Wifi size={18} color={colors.primary} />
+            ) : (
+              <Smartphone size={18} color={colors.primary} />
+            )}
+          </View>
+
+          <View style={styles.identityInfoCol}>
+            <Text
+              style={[styles.identityTitle, { color: colors.ink }]}
+              numberOfLines={1}>
+              {lanConfig.deviceCode} · {lanConfig.deviceName}
+            </Text>
+            <View style={styles.identityMetaRow}>
+              <Text style={[styles.identityMeta, { color: colors.inkSecondary }]}>
+                {roleBadgeLabel}
+              </Text>
+              <Text style={[styles.identityMetaDot, { color: colors.inkMuted }]}>
+                ·
+              </Text>
+              <Text
+                style={[
+                  styles.identityIpText,
+                  { color: localIpDisplay ? colors.primary : colors.inkMuted },
+                ]}
+                numberOfLines={1}>
+                {localIpDisplay
+                  ? `IP: ${localIpDisplay}`
+                  : 'IP disponible en APK / red local'}
+              </Text>
+            </View>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={editingIdentity ? 'Cerrar edición' : 'Editar identidad'}
+            onPress={() => {
+              if (!editingIdentity) {
+                setDeviceCodeInput(lanConfig.deviceCode);
+                setDeviceNameInput(lanConfig.deviceName);
+              }
+              setEditingIdentity((prev) => !prev);
+            }}
+            style={[
+              styles.identityEditBtn,
+              {
+                borderColor: editingIdentity
+                  ? colors.borderStrong
+                  : colors.primaryBorder,
+                backgroundColor: editingIdentity
+                  ? colors.surfaceSubtle
+                  : colors.primarySoft,
+              },
+            ]}>
+            {editingIdentity ? (
+              <X size={15} color={colors.inkSecondary} />
+            ) : (
+              <Pencil size={13} color={colors.primary} />
+            )}
+            <Text
+              style={[
+                styles.identityEditText,
+                { color: editingIdentity ? colors.inkSecondary : colors.primary },
+              ]}>
+              {editingIdentity ? 'Cerrar' : 'Editar'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {editingIdentity ? (
+          <View
+            style={[
+              styles.identityForm,
+              { borderTopColor: colors.border },
+            ]}>
+            <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Código de terminal (prefijo de folios, ej. A-001, M1-001)
+              </Text>
+              <View style={styles.presetsRow}>
+                {DEVICE_CODE_PRESETS.map((preset) => {
+                  const active = sanitizeDeviceCode(deviceCodeInput) === preset.code;
+                  return (
+                    <Pressable
+                      key={preset.code}
+                      onPress={() => setDeviceCodeInput(preset.code)}
+                      style={[
+                        styles.presetPill,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.presetPillText,
+                          { color: active ? '#FFFFFF' : colors.ink },
+                        ]}>
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                value={deviceCodeInput}
+                onChangeText={(txt) =>
+                  setDeviceCodeInput(
+                    txt.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+                  )
+                }
+                placeholder="A"
+                placeholderTextColor={colors.inkMuted}
+                maxLength={6}
+                style={[
+                  styles.input,
+                  { borderColor: colors.borderStrong, color: colors.ink },
+                ]}
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Nombre de este dispositivo
+              </Text>
+              <TextInput
+                value={deviceNameInput}
+                onChangeText={setDeviceNameInput}
+                placeholder="Ej. Tablet Caja Principal"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  { borderColor: colors.borderStrong, color: colors.ink },
+                ]}
+              />
+            </View>
+
+            <Pressable
+              onPress={handleSaveIdentity}
+              style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
+              <Check size={15} color="#FFFFFF" />
+              <Text style={styles.primaryBtnText}>Guardar identidad</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
       {/* Adaptable 3-mode Selector */}
       <View
         style={[
@@ -383,7 +593,7 @@ export function LanSyncPanel({
         </View>
       ) : null}
 
-      {/* CLIENT Quick QR Scan CTA */}
+      {/* CLIENT Quick QR Scan + Direct IP (port 8787 optional) */}
       {currentRole === 'CLIENT' ? (
         <View
           style={[
@@ -403,9 +613,39 @@ export function LanSyncPanel({
             <QrCode size={18} color="#FFFFFF" />
             <Text style={styles.scanQrBtnText}>Escanear QR del Anfitrión</Text>
           </Pressable>
-          <Text style={[styles.hint, { color: colors.inkMuted }]}>
-            Asegúrate de estar en el mismo Wi-Fi del local que la tablet Anfitrión.
-          </Text>
+
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              O escribe solo la IP del Anfitrión
+            </Text>
+            <View style={styles.ipConnectRow}>
+              <TextInput
+                value={hubUrlInput}
+                onChangeText={setHubUrlInput}
+                placeholder="Ej. 192.168.1.50"
+                placeholderTextColor={colors.inkMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={handleSaveManualAddress}
+                style={[
+                  styles.input,
+                  styles.ipInputFlex,
+                  { borderColor: colors.borderStrong, color: colors.ink },
+                ]}
+              />
+              <Pressable
+                onPress={handleSaveManualAddress}
+                style={[styles.ipConnectBtn, { backgroundColor: colors.primary }]}>
+                <Check size={15} color="#FFFFFF" />
+                <Text style={styles.ipConnectBtnText}>Conectar</Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.hint, { color: colors.inkMuted }]}>
+              Puedes omitir el puerto: se usa {hostPort} en automático. Ambos equipos deben
+              estar en el mismo Wi-Fi.
+            </Text>
+          </View>
         </View>
       ) : null}
 
@@ -417,23 +657,30 @@ export function LanSyncPanel({
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}>
           <View style={styles.connectedHeader}>
-            <Text style={[styles.panelTitle, { color: colors.ink }]}>
+            <Text
+              style={[styles.panelTitle, styles.connectedTitle, { color: colors.ink }]}
+              numberOfLines={2}>
               Dispositivos vistos en red ({connectedDevices.length})
             </Text>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Actualizar dispositivos"
               disabled={syncing}
               onPress={() => void handleManualSync()}
+              hitSlop={6}
               style={[
                 styles.miniSyncBtn,
                 {
                   borderColor: colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
+                  opacity: syncing ? 0.65 : 1,
                 },
               ]}>
-              <RefreshCw size={13} color={colors.primary} />
-              <Text style={[styles.miniSyncText, { color: colors.primary }]}>
-                {syncing ? 'Sincronizando...' : 'Actualizar'}
-              </Text>
+              {syncing ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <RefreshCw size={16} color={colors.primary} />
+              )}
             </Pressable>
           </View>
 
@@ -476,105 +723,46 @@ export function LanSyncPanel({
         </View>
       ) : null}
 
-      {/* Terminal Identity & Manual Hub Address */}
-      <View
-        style={[
-          styles.panel,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}>
-        <Text style={[styles.panelTitle, { color: colors.ink }]}>
-          Identidad de este equipo
-        </Text>
-
-        <View style={styles.field}>
-          <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-            Código de terminal (prefijo de folios, ej. A-001, M1-001)
-          </Text>
-          <View style={styles.presetsRow}>
-            {DEVICE_CODE_PRESETS.map((preset) => {
-              const active = sanitizeDeviceCode(deviceCodeInput) === preset.code;
-              return (
-                <Pressable
-                  key={preset.code}
-                  onPress={() => setDeviceCodeInput(preset.code)}
-                  style={[
-                    styles.presetPill,
-                    {
-                      borderColor: active ? colors.primary : colors.borderStrong,
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.presetPillText,
-                      { color: active ? '#FFFFFF' : colors.ink },
-                    ]}>
-                    {preset.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <TextInput
-            value={deviceCodeInput}
-            onChangeText={(txt) =>
-              setDeviceCodeInput(txt.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
-            }
-            placeholder="A"
-            placeholderTextColor={colors.inkMuted}
-            maxLength={6}
-            style={[
-              styles.input,
-              { borderColor: colors.borderStrong, color: colors.ink },
-            ]}
-          />
-        </View>
-
-        <View style={styles.field}>
-          <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-            Nombre de este dispositivo
-          </Text>
-          <TextInput
-            value={deviceNameInput}
-            onChangeText={setDeviceNameInput}
-            placeholder="Ej. Tablet Caja Principal"
-            placeholderTextColor={colors.inkMuted}
-            style={[
-              styles.input,
-              { borderColor: colors.borderStrong, color: colors.ink },
-            ]}
-          />
-        </View>
-
-        {currentRole === 'CLIENT' || (currentRole === 'HOST' && !nativeHostRunning) ? (
+      {/* Optional manual hub address when hosting without native server (e.g. Expo Go / Web) */}
+      {currentRole === 'HOST' && !nativeHostRunning ? (
+        <View
+          style={[
+            styles.panel,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}>
           <View style={styles.field}>
             <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              IP / Dirección manual del Anfitrión
+              IP / Dirección manual del Hub LAN (opcional en pruebas)
             </Text>
-            <TextInput
-              value={hubUrlInput}
-              onChangeText={setHubUrlInput}
-              placeholder="Ej. 192.168.1.50 o ws://192.168.1.50:8787"
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.input,
-                { borderColor: colors.borderStrong, color: colors.ink },
-              ]}
-            />
+            <View style={styles.ipConnectRow}>
+              <TextInput
+                value={hubUrlInput}
+                onChangeText={setHubUrlInput}
+                placeholder="Ej. 192.168.1.50"
+                placeholderTextColor={colors.inkMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={handleSaveManualAddress}
+                style={[
+                  styles.input,
+                  styles.ipInputFlex,
+                  { borderColor: colors.borderStrong, color: colors.ink },
+                ]}
+              />
+              <Pressable
+                onPress={handleSaveManualAddress}
+                style={[styles.ipConnectBtn, { backgroundColor: colors.primary }]}>
+                <Check size={15} color="#FFFFFF" />
+                <Text style={styles.ipConnectBtnText}>Guardar</Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.hint, { color: colors.inkMuted }]}>
+              Puedes omitir el puerto: se usa {hostPort} en automático.
+            </Text>
           </View>
-        ) : null}
-
-        <Pressable
-          onPress={handleSaveIdentityAndAddress}
-          style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
-          <Check size={15} color="#FFFFFF" />
-          <Text style={styles.primaryBtnText}>Guardar cambios</Text>
-        </Pressable>
-      </View>
+        </View>
+      ) : null}
 
       <QrScannerModal
         visible={scannerOpen}
@@ -701,20 +889,101 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
+  },
+  connectedTitle: {
+    flex: 1,
+    minWidth: 0,
   },
   miniSyncBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    flexShrink: 0,
+  },
+  identityHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  identityIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  identityInfoCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  identityTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  identityMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  identityMeta: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  identityMetaDot: {
+    fontSize: 12,
+  },
+  identityIpText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  identityEditBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 9,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
+    flexShrink: 0,
   },
-  miniSyncText: {
+  identityEditText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  identityForm: {
+    borderTopWidth: 1,
+    paddingTop: 12,
+    gap: 12,
+  },
+  ipConnectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  ipInputFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  ipConnectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 10,
+    flexShrink: 0,
+  },
+  ipConnectBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   devicesList: {
     gap: 8,
