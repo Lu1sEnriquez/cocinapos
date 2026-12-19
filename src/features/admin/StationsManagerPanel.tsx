@@ -569,6 +569,7 @@ const styles = StyleSheet.create({
   panelTitle: {
     fontSize: 16,
     fontWeight: '800',
+    flexShrink: 1,
   },
   panelSub: {
     fontSize: 12.5,

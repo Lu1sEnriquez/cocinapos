@@ -358,6 +358,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    maxWidth: '100%',
   },
   kitchenMono: {
     fontFamily: Platform.select({

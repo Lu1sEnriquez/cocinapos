@@ -102,7 +102,8 @@ export function ReceiptConfigPanel({
 }: ReceiptConfigPanelProps) {
   const { colors } = useAppTheme();
   const { width: viewportWidth } = useWindowDimensions();
-  const isCompact = viewportWidth < 460;
+  const [panelWidth, setPanelWidth] = useState(0);
+  const isCompact = (panelWidth > 0 ? panelWidth : viewportWidth) < 520;
 
   const [previewWidthMm, setPreviewWidthMm] =
     useState<ThermalPaperWidth>(defaultPaperWidthMm);
@@ -256,7 +257,9 @@ export function ReceiptConfigPanel({
   );
 
   return (
-    <View style={styles.stack}>
+    <View
+      style={styles.stack}
+      onLayout={(e) => setPanelWidth(e.nativeEvent.layout.width)}>
       {/* 1. Thermal Logo Conversion & 1-bit Preview */}
       <View
         style={[
@@ -960,17 +963,21 @@ const styles = StyleSheet.create({
   },
   compareLabelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
+    rowGap: 2,
   },
   compareLabel: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
   },
   compareMeta: {
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
   },
   compareBox: {
     height: 126,
@@ -1033,10 +1040,12 @@ const styles = StyleSheet.create({
   },
   pillRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   segPill: {
     flex: 1,
+    minWidth: 140,
     borderRadius: 10,
     borderWidth: 1,
     paddingVertical: 9,
@@ -1074,12 +1083,14 @@ const styles = StyleSheet.create({
   presetRow: {
     flex: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 5,
   },
   presetChip: {
     flex: 1,
+    minWidth: 64,
     paddingVertical: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
     borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',

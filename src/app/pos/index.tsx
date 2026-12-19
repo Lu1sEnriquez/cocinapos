@@ -1752,7 +1752,9 @@ export default function PosScreen() {
                     borderColor: colors.border,
                   },
                 ]}>
-                <Text style={[styles.compactSelectText, { color: colors.ink }]}>
+                <Text
+                  style={[styles.compactSelectText, { color: colors.ink }]}
+                  numberOfLines={1}>
                   {activeDiningOption?.name ?? 'Aquí'}
                   {activeChannelMarkupBps > 0
                     ? ` (+${formatBpsPercent(activeChannelMarkupBps)})`
@@ -3526,6 +3528,8 @@ const styles = StyleSheet.create({
   compactSelect: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
     gap: 6,
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -3535,9 +3539,11 @@ const styles = StyleSheet.create({
   compactSelectText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
   },
   tableBadgeBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3550,6 +3556,7 @@ const styles = StyleSheet.create({
   tableBadgeText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
   },
   mobileSeatBar: {
     paddingHorizontal: 12,
@@ -4003,6 +4010,7 @@ const styles = StyleSheet.create({
   croquisTriggerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 4,
     borderWidth: 1,
     borderRadius: 999,

@@ -2019,11 +2019,15 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         ]}>
                         <Utensils size={13} color="#FFFFFF" />
                       </View>
-                      <View>
-                        <Text style={[styles.catName, { color: colors.ink }]}>
+                      <View style={styles.catTextCol}>
+                        <Text
+                          style={[styles.catName, { color: colors.ink }]}
+                          numberOfLines={1}>
                           {tbl.name}
                         </Text>
-                        <Text style={[styles.prodMeta, { color: colors.inkSecondary }]}>
+                        <Text
+                          style={[styles.prodMeta, { color: colors.inkSecondary }]}
+                          numberOfLines={1}>
                           {tbl.zone || 'Sala'} · {tbl.capacity} pers.
                         </Text>
                       </View>
@@ -2593,6 +2597,8 @@ const styles = StyleSheet.create({
   },
   desktopRail: {
     width: 248,
+    flexGrow: 0,
+    flexShrink: 0,
     borderRightWidth: 1,
   },
   desktopRailContent: {
@@ -2619,6 +2625,7 @@ const styles = StyleSheet.create({
   },
   detailScroll: {
     flex: 1,
+    minWidth: 0,
   },
   tabBar: {
     flexDirection: 'row',
@@ -2887,14 +2894,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
   },
   catLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  catTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   catName: {
     fontSize: 15,
@@ -2939,6 +2953,7 @@ const styles = StyleSheet.create({
   tableRowActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 8,
   },
   deleteIconBtn: {
@@ -2953,6 +2968,7 @@ const styles = StyleSheet.create({
   },
   detailCol: {
     flex: 1,
+    minWidth: 0,
   },
   contentWithSaveBar: {
     paddingBottom: 92,

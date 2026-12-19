@@ -159,6 +159,7 @@ export default function ReceiptsScreen() {
     <View
       style={[
         styles.listPane,
+        isWide && styles.listPaneWide,
         isWide && { borderRightWidth: 1, borderRightColor: colors.border },
         { backgroundColor: colors.surface },
       ]}>
@@ -845,6 +846,9 @@ const styles = StyleSheet.create({
   },
   listPane: {
     flex: 1,
+    minWidth: 0,
+  },
+  listPaneWide: {
     maxWidth: 420,
   },
   searchToolbar: {
@@ -938,9 +942,11 @@ const styles = StyleSheet.create({
   },
   detailPane: {
     flex: 1.5,
+    minWidth: 0,
   },
   detailEmpty: {
     flex: 1.5,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
