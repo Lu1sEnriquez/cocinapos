@@ -44,6 +44,7 @@ interface TableEditorModalProps {
   existingZones: readonly string[];
   maxCols: number;
   maxRows: number;
+  suggestedName?: string;
   showChairs?: boolean;
   onClose: () => void;
   onSave: (input: {
@@ -66,6 +67,7 @@ function TableEditorForm({
   existingZones,
   maxCols,
   maxRows,
+  suggestedName,
   showChairs = false,
   onClose,
   onSave,
@@ -91,6 +93,9 @@ function TableEditorForm({
     Math.min(maxRows, table?.spanH ?? initialDefaults.spanH)
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const fallbackName = (suggestedName ?? '').trim() || 'Mesa 1';
 
   const handleSelectShape = (nextShape: TableShape) => {
     setShape(nextShape);
@@ -99,9 +104,9 @@ function TableEditorForm({
     setSpanH(Math.min(maxRows, defaults.spanH));
   };
 
-  const handleConfirm = () => {
-    const trimmed = name.trim();
-    if (!trimmed) {
+  const handleConfirm = (keepOpenForAnother = false) => {
+    const resolvedName = name.trim() || (!table ? fallbackName : '');
+    if (!resolvedName) {
       const msg = 'Escribe el nombre de la mesa (ej. Mesa 1)';
       setValidationError(msg);
       onToast(msg);
@@ -110,7 +115,7 @@ function TableEditorForm({
     setValidationError(null);
     onSave({
       tableId: table?.id,
-      name: trimmed,
+      name: resolvedName,
       zone: zone.trim(),
       capacity: Math.max(1, Math.min(24, capacity)),
       color,
@@ -118,6 +123,11 @@ function TableEditorForm({
       spanW: Math.min(maxCols, Math.max(1, spanW)),
       spanH: Math.min(maxRows, Math.max(1, spanH)),
     });
+    if (keepOpenForAnother && !table) {
+      setName('');
+      setConfirmingDelete(false);
+      return;
+    }
     onClose();
   };
 
@@ -167,7 +177,7 @@ function TableEditorForm({
           ]}>
           <TableShapeSvg
             table={{
-              name: name.trim() || 'Mesa',
+              name: name.trim() || (!table ? fallbackName : 'Mesa'),
               zone: zone.trim(),
               capacity,
               color,
@@ -198,7 +208,7 @@ function TableEditorForm({
                 setName(text);
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Ej. Mesa 1, Terraza 2, Barra 1..."
+              placeholder={!table ? fallbackName : 'Ej. Mesa 1, Terraza 2...'}
               placeholderTextColor={colors.inkMuted}
               returnKeyType="done"
               style={[
@@ -210,6 +220,11 @@ function TableEditorForm({
                 },
               ]}
             />
+            {!table && !name.trim() ? (
+              <Text style={[styles.helperHint, { color: colors.inkMuted }]}>
+                Si lo dejas vacío se creará como «{fallbackName}».
+              </Text>
+            ) : null}
           </View>
 
           {validationError ? (
@@ -225,11 +240,11 @@ function TableEditorForm({
           ) : null}
 
           <View style={styles.field}>
-            <Text style={[styles.label, { color: colors.ink }]}>Zona / Área</Text>
+            <Text style={[styles.label, { color: colors.ink }]}>Sala</Text>
             <TextInput
               value={zone}
               onChangeText={setZone}
-              placeholder="Ej. Salón, Terraza, Barra, Privado..."
+              placeholder="Ej. Salón, Terraza, Barra..."
               placeholderTextColor={colors.inkMuted}
               returnKeyType="done"
               style={[
@@ -359,7 +374,7 @@ function TableEditorForm({
 
           <View style={styles.field}>
             <Text style={[styles.label, { color: colors.ink }]}>
-              Escala en la cuadrícula (celdas X×Y)
+              Tamaño en el croquis
             </Text>
             <View style={styles.chipRow}>
               {SPAN_OPTIONS.filter(
@@ -422,34 +437,78 @@ function TableEditorForm({
           styles.footer,
           { backgroundColor: colors.surface, borderTopColor: colors.border },
         ]}>
-        {table && onDelete ? (
-          <Pressable
-            onPress={() => {
-              onDelete(table.id);
-            }}
-            style={[
-              styles.deleteBtn,
-              { borderColor: colors.dangerBorder, backgroundColor: colors.dangerSoft },
-            ]}>
-            <Trash2 size={16} color={colors.danger} />
-          </Pressable>
-        ) : null}
-        <Pressable
-          onPress={onClose}
-          style={[
-            styles.cancelBtn,
-            { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
-          ]}>
-          <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>Cancelar</Text>
-        </Pressable>
-        <Pressable
-          onPress={handleConfirm}
-          style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
-          <Check size={16} color="#FFFFFF" />
-          <Text style={styles.saveText}>
-            {table ? 'Guardar mesa' : 'Crear mesa'}
-          </Text>
-        </Pressable>
+        {table && onDelete && confirmingDelete ? (
+          <View style={styles.confirmDeleteRow}>
+            <Text style={[styles.confirmDeleteText, { color: colors.danger }]}>
+              ¿Eliminar mesa?
+            </Text>
+            <Pressable
+              onPress={() => setConfirmingDelete(false)}
+              style={[
+                styles.cancelBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
+              ]}>
+              <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>
+                Cancelar
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setConfirmingDelete(false);
+                onDelete(table.id);
+              }}
+              style={[styles.confirmDeleteBtn, { backgroundColor: colors.danger }]}>
+              <Trash2 size={14} color="#FFFFFF" />
+              <Text style={styles.saveText}>Eliminar</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            {table && onDelete ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Eliminar mesa"
+                onPress={() => setConfirmingDelete(true)}
+                style={[
+                  styles.deleteBtn,
+                  { borderColor: colors.dangerBorder, backgroundColor: colors.dangerSoft },
+                ]}>
+                <Trash2 size={16} color={colors.danger} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={onClose}
+              style={[
+                styles.cancelBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
+              ]}>
+              <Text style={[styles.cancelText, { color: colors.inkSecondary }]}>Cancelar</Text>
+            </Pressable>
+            {!table ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Crear mesa y agregar otra"
+                onPress={() => handleConfirm(true)}
+                style={[
+                  styles.addAnotherBtn,
+                  { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+                ]}>
+                <Plus size={15} color={colors.primary} />
+                <Text style={[styles.addAnotherText, { color: colors.primary }]}>
+                  Otra
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => handleConfirm(false)}
+              style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+              <Check size={16} color="#FFFFFF" />
+              <Text style={styles.saveText}>
+                {table ? 'Guardar' : 'Crear mesa'}
+              </Text>
+            </Pressable>
+          </>
+        )}
       </View>
     </View>
   );
@@ -478,6 +537,7 @@ export function TableEditorModal({
   existingZones,
   maxCols,
   maxRows,
+  suggestedName,
   showChairs = false,
   onClose,
   onSave,
@@ -502,6 +562,7 @@ export function TableEditorModal({
         existingZones={existingZones}
         maxCols={maxCols}
         maxRows={maxRows}
+        suggestedName={suggestedName}
         showChairs={showChairs}
         onClose={onClose}
         onSave={onSave}
@@ -697,6 +758,45 @@ const styles = StyleSheet.create({
   saveText: {
     color: '#FFFFFF',
     fontSize: 14,
+    fontWeight: '800',
+  },
+  helperHint: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  confirmDeleteRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  confirmDeleteText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  confirmDeleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 11,
+  },
+  addAnotherBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  addAnotherText: {
+    fontSize: 13.5,
     fontWeight: '800',
   },
 });

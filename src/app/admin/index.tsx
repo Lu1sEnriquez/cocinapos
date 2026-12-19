@@ -47,6 +47,11 @@ import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { PosViewMode } from '@/data/device-config/schemas';
 import { DEFAULT_THERMAL_LOGO_OPTIONS } from '@/domain/printing/thermalLogo';
+import {
+  buildNextTableName,
+  MAX_FLOOR_COLS,
+  MAX_FLOOR_ROWS,
+} from '@/domain/tables/floorMap';
 import type { KdsMode } from '@/domain/types';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
@@ -2396,8 +2401,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             : undefined
         }
         existingZones={floorRooms.map((r) => r.name)}
-        maxCols={posLayoutPrefs.floorMapCols}
-        maxRows={posLayoutPrefs.floorMapRows}
+        maxCols={MAX_FLOOR_COLS}
+        maxRows={MAX_FLOOR_ROWS}
+        suggestedName={buildNextTableName(catalog.tables.map((t) => t.name))}
         showChairs={posLayoutPrefs.showFloorChairs}
         onClose={() => {
           setTableEditorOpen(false);
@@ -2409,6 +2415,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           }
         }}
         onSave={(input) => {
+          const matchedRoom = floorRooms.find(
+            (r) => r.name.trim().toLowerCase() === input.zone.trim().toLowerCase()
+          );
           if (input.tableId) {
             updateTable(input.tableId, {
               name: input.name,
@@ -2424,14 +2433,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             addTable({
               name: input.name,
               zone: input.zone,
-              roomId: floorTargetRoomId ?? undefined,
+              roomId: matchedRoom?.id ?? floorTargetRoomId ?? undefined,
               capacity: input.capacity,
               color: input.color,
               shape: input.shape,
               spanW: input.spanW,
               spanH: input.spanH,
             });
-            setToast('Mesa agregada al croquis');
+            setToast(`Mesa «${input.name}» agregada`);
           }
         }}
         onDelete={(tableId) => {

@@ -261,6 +261,35 @@ export function recalculateRoomBounds(
 }
 
 /**
+ * Suggests the next sequential table name (e.g. "Mesa 5" when "Mesa 1".."Mesa 4" exist).
+ */
+export function buildNextTableName(
+  existingNames: readonly string[],
+  prefix = 'Mesa'
+): string {
+  const cleanPrefix = prefix.trim() || 'Mesa';
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`^${escaped}\\s+(\\d+)$`, 'i');
+  let maxNum = 0;
+  for (const raw of existingNames) {
+    const match = pattern.exec(raw.trim());
+    if (match) {
+      maxNum = Math.max(maxNum, Number(match[1]));
+    }
+  }
+  let candidateNum = maxNum + 1;
+  while (candidateNum < 10000) {
+    const candidate = `${cleanPrefix} ${candidateNum}`;
+    if (!taken.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    candidateNum += 1;
+  }
+  return `${cleanPrefix} ${existingNames.length + 1}`;
+}
+
+/**
  * Generates a unique duplicate table name, incrementing a trailing number when
  * present (e.g. "Mesa 1" -> "Mesa 5" if 1-4 exist) or appending " (copia)".
  */

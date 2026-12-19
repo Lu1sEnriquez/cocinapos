@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   buildDuplicateTableName,
+  buildNextTableName,
   clampFloorGridConfig,
   computeChairPositions,
   computeFitUnitSize,
@@ -387,5 +388,12 @@ describe('floorMap domain helpers', () => {
     expect(buildDuplicateTableName('VIP', ['VIP', 'VIP (copia)'])).toBe(
       'VIP (copia 2)'
     );
+  });
+
+  it('suggests the next sequential table name', () => {
+    expect(buildNextTableName([])).toBe('Mesa 1');
+    expect(buildNextTableName(['Mesa 1', 'Mesa 2', 'Mesa 4'])).toBe('Mesa 5');
+    expect(buildNextTableName(['Barra 1', 'VIP'])).toBe('Mesa 1');
+    expect(buildNextTableName(['mesa 3', 'Mesa 7'])).toBe('Mesa 8');
   });
 });
