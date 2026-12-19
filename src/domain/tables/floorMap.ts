@@ -169,6 +169,132 @@ export function clampFloorGridConfig(
   return { cols: safeCols, rows: safeRows };
 }
 
+export interface TightRoomSizeOptions {
+  minCols?: number;
+  minRows?: number;
+  maxCols?: number;
+  maxRows?: number;
+}
+
+/**
+ * Computes the tightest grid dimensions containing all tables and architectural
+ * elements, clamped to [MIN_FLOOR_COLS, MAX_FLOOR_COLS] and
+ * [MIN_FLOOR_ROWS, MAX_FLOOR_ROWS] (or caller-provided overrides within them).
+ */
+export function computeTightRoomSize(
+  tables: readonly SeedDiningTable[],
+  elements: readonly FloorElement[] = [],
+  options: TightRoomSizeOptions = {}
+): FloorGridConfig {
+  const minCols = Math.max(
+    MIN_FLOOR_COLS,
+    Math.min(MAX_FLOOR_COLS, Math.round(options.minCols ?? MIN_FLOOR_COLS))
+  );
+  const minRows = Math.max(
+    MIN_FLOOR_ROWS,
+    Math.min(MAX_FLOOR_ROWS, Math.round(options.minRows ?? MIN_FLOOR_ROWS))
+  );
+  const maxCols = Math.max(
+    minCols,
+    Math.min(MAX_FLOOR_COLS, Math.round(options.maxCols ?? MAX_FLOOR_COLS))
+  );
+  const maxRows = Math.max(
+    minRows,
+    Math.min(MAX_FLOOR_ROWS, Math.round(options.maxRows ?? MAX_FLOOR_ROWS))
+  );
+
+  let maxRight = 0;
+  let maxBottom = 0;
+
+  for (const tbl of tables) {
+    const shape = normalizeTableShape(tbl.shape);
+    const defaults = getDefaultTableSpan(shape);
+    const spanW = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanW ?? defaults.spanW))
+    );
+    const spanH = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(tbl.spanH ?? defaults.spanH))
+    );
+    const x =
+      typeof tbl.gridX === 'number' ? Math.max(0, Math.round(tbl.gridX)) : 0;
+    const y =
+      typeof tbl.gridY === 'number' ? Math.max(0, Math.round(tbl.gridY)) : 0;
+    maxRight = Math.max(maxRight, x + spanW);
+    maxBottom = Math.max(maxBottom, y + spanH);
+  }
+
+  for (const el of elements) {
+    const spanW = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(el.spanW))
+    );
+    const spanH = Math.min(
+      MAX_TABLE_SPAN,
+      Math.max(MIN_TABLE_SPAN, Math.round(el.spanH))
+    );
+    const x = Math.max(0, Math.round(el.x));
+    const y = Math.max(0, Math.round(el.y));
+    maxRight = Math.max(maxRight, x + spanW);
+    maxBottom = Math.max(maxBottom, y + spanH);
+  }
+
+  return {
+    cols: Math.max(minCols, Math.min(maxCols, maxRight)),
+    rows: Math.max(minRows, Math.min(maxRows, maxBottom)),
+  };
+}
+
+/**
+ * Returns a room updated with tight cols/rows bounds enclosing its tables and
+ * elements, preserving the original reference when dimensions already match.
+ */
+export function recalculateRoomBounds(
+  room: FloorRoom,
+  roomTables: readonly SeedDiningTable[],
+  options?: TightRoomSizeOptions
+): FloorRoom {
+  const tight = computeTightRoomSize(roomTables, room.elements, options);
+  if (room.cols === tight.cols && room.rows === tight.rows) return room;
+  return { ...room, cols: tight.cols, rows: tight.rows };
+}
+
+/**
+ * Generates a unique duplicate table name, incrementing a trailing number when
+ * present (e.g. "Mesa 1" -> "Mesa 5" if 1-4 exist) or appending " (copia)".
+ */
+export function buildDuplicateTableName(
+  sourceName: string,
+  existingNames: readonly string[]
+): string {
+  const trimmed = sourceName.trim() || 'Mesa';
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+
+  const numberMatch = /^(.*?)(\d+)$/.exec(trimmed);
+  if (numberMatch) {
+    const prefix = numberMatch[1];
+    let nextNum = Number(numberMatch[2]) + 1;
+    while (nextNum < 10000) {
+      const candidate = `${prefix}${nextNum}`;
+      if (!taken.has(candidate.trim().toLowerCase())) {
+        return candidate;
+      }
+      nextNum += 1;
+    }
+  }
+
+  const baseCopy = `${trimmed} (copia)`;
+  if (!taken.has(baseCopy.toLowerCase())) return baseCopy;
+  let suffix = 2;
+  while (suffix < 10000) {
+    const candidate = `${trimmed} (copia ${suffix})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+    suffix += 1;
+  }
+  return `${trimmed} (${Date.now()})`;
+}
+
 function normalizeRoomKey(name: string): string {
   return name.trim().toLowerCase() || 'salón';
 }

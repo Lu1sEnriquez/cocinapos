@@ -190,12 +190,18 @@ export function TableShapeSvg({
         isDragging && styles.draggingShadow,
       ]}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        <G rotation={rotationDeg} origin={`${cx}, ${cy}`}>
+        <G
+          transform={
+            rotationDeg ? `rotate(${rotationDeg} ${cx} ${cy})` : undefined
+          }>
           {chairs.map((chair, idx) => (
             <G
               key={idx}
-              rotation={chair.angleDeg}
-              origin={`${chair.x}, ${chair.y}`}>
+              transform={
+                chair.angleDeg
+                  ? `rotate(${chair.angleDeg} ${chair.x} ${chair.y})`
+                  : undefined
+              }>
               <Rect
                 x={chair.x - chair.width / 2}
                 y={chair.y - chair.height / 2}

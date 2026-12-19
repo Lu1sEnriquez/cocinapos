@@ -1,17 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
+  buildDuplicateTableName,
   clampFloorGridConfig,
   computeChairPositions,
   computeFitUnitSize,
+  computeTightRoomSize,
   getDefaultElementSpan,
   getDefaultTableSpan,
+  MAX_FLOOR_COLS,
+  MAX_FLOOR_ROWS,
+  MIN_FLOOR_COLS,
+  MIN_FLOOR_ROWS,
   moveTableOnFloorGrid,
+  recalculateRoomBounds,
   reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
   resolveFloorTableRects,
   rotateTableOnFloorGrid,
   TABLE_COLOR_PRESETS,
+  type FloorElement,
+  type FloorRoom,
 } from './floorMap';
 
 function makeTable(
@@ -297,5 +306,86 @@ describe('floorMap domain helpers', () => {
       fillHeight: true,
     });
     expect(tabletUnit).toBe(72);
+  });
+
+  it('grows and shrinks tight room bounds across tables and elements within min/max limits', () => {
+    const baseTables: SeedDiningTable[] = [
+      makeTable('t1', { gridX: 1, gridY: 1, spanW: 2, spanH: 2 }),
+    ];
+    const farElement: FloorElement = {
+      id: 'el-wall',
+      roomId: 'room-1',
+      type: 'WALL',
+      x: 12,
+      y: 9,
+      spanW: 4,
+      spanH: 1,
+    };
+
+    // Single compact table clamps to floor minimums
+    expect(computeTightRoomSize(baseTables, [])).toEqual({
+      cols: MIN_FLOOR_COLS,
+      rows: MIN_FLOOR_ROWS,
+    });
+
+    // Moving a table outward grows cols and rows tightly
+    const movedOut: SeedDiningTable[] = [
+      ...baseTables,
+      makeTable('t2', { gridX: 14, gridY: 10, spanW: 2, spanH: 2 }),
+    ];
+    expect(computeTightRoomSize(movedOut, [])).toEqual({
+      cols: 16,
+      rows: 12,
+    });
+
+    // Deleting or moving that table back inward shrinks bounds back to minimums
+    const movedIn: SeedDiningTable[] = [
+      ...baseTables,
+      makeTable('t2', { gridX: 3, gridY: 1, spanW: 2, spanH: 2 }),
+    ];
+    expect(computeTightRoomSize(movedIn, [])).toEqual({
+      cols: MIN_FLOOR_COLS,
+      rows: MIN_FLOOR_ROWS,
+    });
+
+    // Elements also drive room bounds (grow on add/move, shrink on delete)
+    expect(computeTightRoomSize(baseTables, [farElement])).toEqual({
+      cols: 16,
+      rows: 10,
+    });
+
+    // Oversized coordinates clamp to MAX_FLOOR_COLS / MAX_FLOOR_ROWS
+    const oversized: SeedDiningTable[] = [
+      makeTable('t-max', { gridX: 40, gridY: 40, spanW: 4, spanH: 4 }),
+    ];
+    expect(computeTightRoomSize(oversized, [])).toEqual({
+      cols: MAX_FLOOR_COLS,
+      rows: MAX_FLOOR_ROWS,
+    });
+
+    // recalculateRoomBounds shrinks an oversized room and preserves reference when unchanged
+    const oversizedRoom: FloorRoom = {
+      id: 'room-1',
+      name: 'Salón',
+      sortOrder: 1,
+      cols: 18,
+      rows: 14,
+      elements: [],
+    };
+    const shrunkRoom = recalculateRoomBounds(oversizedRoom, baseTables);
+    expect(shrunkRoom.cols).toBe(MIN_FLOOR_COLS);
+    expect(shrunkRoom.rows).toBe(MIN_FLOOR_ROWS);
+    expect(recalculateRoomBounds(shrunkRoom, baseTables)).toBe(shrunkRoom);
+  });
+
+  it('generates collision-free duplicate table names', () => {
+    expect(
+      buildDuplicateTableName('Mesa 1', ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4'])
+    ).toBe('Mesa 5');
+    expect(buildDuplicateTableName('Mesa 1', ['Mesa 1'])).toBe('Mesa 2');
+    expect(buildDuplicateTableName('VIP', ['VIP'])).toBe('VIP (copia)');
+    expect(buildDuplicateTableName('VIP', ['VIP', 'VIP (copia)'])).toBe(
+      'VIP (copia 2)'
+    );
   });
 });

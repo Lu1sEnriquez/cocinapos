@@ -191,10 +191,12 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     moveTableOnFloor,
     resizeTableOnFloor,
     rotateTableOnFloor,
+    duplicateTableOnFloor,
     addFloorRoom,
     renameFloorRoom,
     deleteFloorRoom,
     addFloorElement,
+    duplicateFloorElement,
     updateFloorElement,
     moveFloorElement,
     resizeFloorElement,
@@ -2339,6 +2341,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           rotateTableOnFloor(tableId);
           setToast('Mesa rotada');
         }}
+        onDuplicateTable={(tableId) => {
+          const cloned = duplicateTableOnFloor(tableId);
+          return cloned ? cloned.id : null;
+        }}
         onUpdateTableQuick={(tableId, patch) => {
           updateTable(tableId, patch);
           setToast('Mesa actualizada en el croquis');
@@ -2346,6 +2352,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         onAddElement={(roomId, type) => {
           const el = addFloorElement(roomId, type);
           return el ? el.id : null;
+        }}
+        onDuplicateElement={(roomId, elementId) => {
+          const cloned = duplicateFloorElement(roomId, elementId);
+          return cloned ? cloned.id : null;
         }}
         onUpdateElement={updateFloorElement}
         onMoveElement={moveFloorElement}

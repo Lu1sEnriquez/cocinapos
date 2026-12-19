@@ -117,6 +117,7 @@ import {
   type TaxChargeRule,
 } from '@/domain/pricing/taxCharges';
 import {
+  buildDuplicateTableName,
   clampFloorGridConfig,
   DEFAULT_FLOOR_COLS,
   DEFAULT_FLOOR_ROWS,
@@ -127,6 +128,7 @@ import {
   MAX_TABLE_SPAN,
   MIN_TABLE_SPAN,
   moveTableOnFloorGrid,
+  recalculateRoomBounds,
   reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
   rotateTableOnFloorGrid,
@@ -562,6 +564,7 @@ interface PosStoreState {
   moveTableOnFloor: (tableId: string, gridX: number, gridY: number) => void;
   resizeTableOnFloor: (tableId: string, spanW: number, spanH: number) => void;
   rotateTableOnFloor: (tableId: string) => void;
+  duplicateTableOnFloor: (tableId: string) => SeedDiningTable | null;
   setFloorMapDimensions: (cols: number, rows: number) => void;
   addFloorRoom: (name: string) => FloorRoom | null;
   renameFloorRoom: (roomId: string, name: string) => void;
@@ -573,6 +576,10 @@ interface PosStoreState {
     roomId: string,
     type: FloorElementType,
     label?: string
+  ) => FloorElement | null;
+  duplicateFloorElement: (
+    roomId: string,
+    elementId: string
   ) => FloorElement | null;
   updateFloorElement: (
     roomId: string,
@@ -4751,8 +4758,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         posLayoutPrefs.floorMapCols,
         posLayoutPrefs.floorMapRows
       );
+      const nextRooms = reconciled.rooms.map((r) =>
+        recalculateRoomBounds(
+          r,
+          reconciled.tables.filter((t) => t.roomId === r.id)
+        )
+      );
       set({
-        floorRooms: reconciled.rooms,
+        floorRooms: nextRooms,
         catalog: {
           ...catalog,
           tables: reconciled.tables,
@@ -4806,8 +4819,14 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         posLayoutPrefs.floorMapCols,
         posLayoutPrefs.floorMapRows
       );
+      const nextRooms = reconciled.rooms.map((r) =>
+        recalculateRoomBounds(
+          r,
+          reconciled.tables.filter((t) => t.roomId === r.id)
+        )
+      );
       set({
-        floorRooms: reconciled.rooms,
+        floorRooms: nextRooms,
         catalog: {
           ...catalog,
           tables: reconciled.tables,
@@ -4837,9 +4856,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         rows: room.rows,
       });
       const movedById = new Map(moved.tables.map((t) => [t.id, t]));
+      const nextRoom = recalculateRoomBounds(
+        { ...room, cols: moved.cols, rows: moved.rows },
+        moved.tables
+      );
       set({
         floorRooms: reconciled.rooms.map((r) =>
-          r.id === room.id ? { ...r, cols: moved.cols, rows: moved.rows } : r
+          r.id === room.id ? nextRoom : r
         ),
         catalog: {
           ...catalog,
@@ -4870,9 +4893,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         rows: room.rows,
       });
       const resizedById = new Map(resized.tables.map((t) => [t.id, t]));
+      const nextRoom = recalculateRoomBounds(
+        { ...room, cols: resized.cols, rows: resized.rows },
+        resized.tables
+      );
       set({
         floorRooms: reconciled.rooms.map((r) =>
-          r.id === room.id ? { ...r, cols: resized.cols, rows: resized.rows } : r
+          r.id === room.id ? nextRoom : r
         ),
         catalog: {
           ...catalog,
@@ -4903,9 +4930,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         rows: room.rows,
       });
       const rotatedById = new Map(rotated.tables.map((t) => [t.id, t]));
+      const nextRoom = recalculateRoomBounds(
+        { ...room, cols: rotated.cols, rows: rotated.rows },
+        rotated.tables
+      );
       set({
         floorRooms: reconciled.rooms.map((r) =>
-          r.id === room.id ? { ...r, cols: rotated.cols, rows: rotated.rows } : r
+          r.id === room.id ? nextRoom : r
         ),
         catalog: {
           ...catalog,
@@ -4913,6 +4944,49 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
       });
       broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    duplicateTableOnFloor: (tableId) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return null;
+      const source = catalog.tables.find((t) => t.id === tableId);
+      if (!source) return null;
+
+      const nextName = buildDuplicateTableName(
+        source.name,
+        catalog.tables.map((t) => t.name)
+      );
+      const clonedTable: SeedDiningTable = {
+        ...source,
+        id: createUuid(),
+        name: nextName,
+        sortOrder: catalog.tables.length + 1,
+        gridX: undefined,
+        gridY: undefined,
+      };
+      const reconciled = reconcileFloorRoomsAndTables(
+        [...catalog.tables, clonedTable],
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const nextRooms = reconciled.rooms.map((r) =>
+        recalculateRoomBounds(
+          r,
+          reconciled.tables.filter((t) => t.roomId === r.id)
+        )
+      );
+      const placed =
+        reconciled.tables.find((t) => t.id === clonedTable.id) ?? clonedTable;
+      set({
+        floorRooms: nextRooms,
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables,
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+      return placed;
     },
 
     setFloorMapDimensions: (cols, rows) => {
@@ -5081,7 +5155,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     addFloorElement: (roomId, type, label) => {
-      const { floorRooms } = get();
+      const { catalog, floorRooms } = get();
       const room = floorRooms.find((r) => r.id === roomId);
       if (!room) return null;
       const defaults = getDefaultElementSpan(type);
@@ -5095,13 +5169,61 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         spanW: defaults.spanW,
         spanH: defaults.spanH,
       };
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
       set({
         floorRooms: floorRooms.map((r) =>
-          r.id === roomId ? { ...r, elements: [...r.elements, element] } : r
+          r.id === roomId
+            ? recalculateRoomBounds(
+                { ...r, elements: [...r.elements, element] },
+                roomTables
+              )
+            : r
         ),
       });
       broadcastSharedCatalogUpdate('FLOOR');
       return element;
+    },
+
+    duplicateFloorElement: (roomId, elementId) => {
+      const { catalog, floorRooms } = get();
+      const room = floorRooms.find((r) => r.id === roomId);
+      if (!room) return null;
+      const source = room.elements.find((el) => el.id === elementId);
+      if (!source) return null;
+      const sw = Math.max(
+        MIN_TABLE_SPAN,
+        Math.min(MAX_TABLE_SPAN, Math.round(source.spanW))
+      );
+      const sh = Math.max(
+        MIN_TABLE_SPAN,
+        Math.min(MAX_TABLE_SPAN, Math.round(source.spanH))
+      );
+      const cloned: FloorElement = {
+        ...source,
+        id: createUuid(),
+        roomId,
+        x: Math.max(0, Math.min(MAX_FLOOR_COLS - sw, source.x + 1)),
+        y: Math.max(0, Math.min(MAX_FLOOR_ROWS - sh, source.y + 1)),
+        spanW: sw,
+        spanH: sh,
+      };
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
+      set({
+        floorRooms: floorRooms.map((r) =>
+          r.id === roomId
+            ? recalculateRoomBounds(
+                { ...r, elements: [...r.elements, cloned] },
+                roomTables
+              )
+            : r
+        ),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+      return cloned;
     },
 
     updateFloorElement: (roomId, elementId, patch) => {
@@ -5130,33 +5252,33 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     moveFloorElement: (roomId, elementId, x, y) => {
-      const { floorRooms } = get();
+      const { catalog, floorRooms } = get();
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
       set({
         floorRooms: floorRooms.map((r) => {
           if (r.id !== roomId) return r;
-          let nextCols = r.cols;
-          let nextRows = r.rows;
           const nextElements = r.elements.map((el) => {
             if (el.id !== elementId) return el;
             const nx = Math.max(0, Math.min(MAX_FLOOR_COLS - el.spanW, Math.round(x)));
             const ny = Math.max(0, Math.min(MAX_FLOOR_ROWS - el.spanH, Math.round(y)));
-            nextCols = Math.max(nextCols, nx + el.spanW);
-            nextRows = Math.max(nextRows, ny + el.spanH);
             return { ...el, x: nx, y: ny };
           });
-          return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
+          return recalculateRoomBounds({ ...r, elements: nextElements }, roomTables);
         }),
       });
       broadcastSharedCatalogUpdate('FLOOR');
     },
 
     resizeFloorElement: (roomId, elementId, spanW, spanH) => {
-      const { floorRooms } = get();
+      const { catalog, floorRooms } = get();
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
       set({
         floorRooms: floorRooms.map((r) => {
           if (r.id !== roomId) return r;
-          let nextCols = r.cols;
-          let nextRows = r.rows;
           const nextElements = r.elements.map((el) => {
             if (el.id !== elementId) return el;
             const sw = Math.max(
@@ -5169,22 +5291,26 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             );
             const nx = Math.max(0, Math.min(MAX_FLOOR_COLS - sw, el.x));
             const ny = Math.max(0, Math.min(MAX_FLOOR_ROWS - sh, el.y));
-            nextCols = Math.max(nextCols, nx + sw);
-            nextRows = Math.max(nextRows, ny + sh);
             return { ...el, x: nx, y: ny, spanW: sw, spanH: sh };
           });
-          return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
+          return recalculateRoomBounds({ ...r, elements: nextElements }, roomTables);
         }),
       });
       broadcastSharedCatalogUpdate('FLOOR');
     },
 
     deleteFloorElement: (roomId, elementId) => {
-      const { floorRooms } = get();
+      const { catalog, floorRooms } = get();
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
       set({
         floorRooms: floorRooms.map((r) =>
           r.id === roomId
-            ? { ...r, elements: r.elements.filter((el) => el.id !== elementId) }
+            ? recalculateRoomBounds(
+                { ...r, elements: r.elements.filter((el) => el.id !== elementId) },
+                roomTables
+              )
             : r
         ),
       });
@@ -5192,12 +5318,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     rotateFloorElement: (roomId, elementId) => {
-      const { floorRooms } = get();
+      const { catalog, floorRooms } = get();
+      const roomTables = catalog
+        ? catalog.tables.filter((t) => t.roomId === roomId)
+        : [];
       set({
         floorRooms: floorRooms.map((r) => {
           if (r.id !== roomId) return r;
-          let nextCols = r.cols;
-          let nextRows = r.rows;
           const nextElements = r.elements.map((el) => {
             if (el.id !== elementId) return el;
             if (el.spanW !== el.spanH) {
@@ -5211,13 +5338,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
               );
               const nx = Math.max(0, Math.min(MAX_FLOOR_COLS - sw, el.x));
               const ny = Math.max(0, Math.min(MAX_FLOOR_ROWS - sh, el.y));
-              nextCols = Math.max(nextCols, nx + sw);
-              nextRows = Math.max(nextRows, ny + sh);
               return { ...el, x: nx, y: ny, spanW: sw, spanH: sh };
             }
             return { ...el, rotationDeg: el.rotationDeg === 45 ? 0 : 45 };
           });
-          return { ...r, cols: nextCols, rows: nextRows, elements: nextElements };
+          return recalculateRoomBounds({ ...r, elements: nextElements }, roomTables);
         }),
       });
       broadcastSharedCatalogUpdate('FLOOR');
@@ -5244,7 +5369,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     deleteTable: (tableId) => {
-      const { catalog, orders } = get();
+      const { catalog, floorRooms, orders } = get();
       if (!catalog) return;
       const isOccupied = orders.some(
         (o) => o.status === 'OPEN' && o.tableId === tableId
@@ -5252,10 +5377,22 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (isOccupied) {
         throw new Error('No puedes eliminar una mesa que tiene un ticket abierto.');
       }
+      const deletedRoomId = catalog.tables.find((t) => t.id === tableId)?.roomId;
+      const remainingTables = catalog.tables.filter((t) => t.id !== tableId);
       set({
+        floorRooms: deletedRoomId
+          ? floorRooms.map((r) =>
+              r.id === deletedRoomId
+                ? recalculateRoomBounds(
+                    r,
+                    remainingTables.filter((t) => t.roomId === r.id)
+                  )
+                : r
+            )
+          : floorRooms,
         catalog: {
           ...catalog,
-          tables: catalog.tables.filter((t) => t.id !== tableId),
+          tables: remainingTables,
         },
       });
       broadcastSharedCatalogUpdate('FLOOR');

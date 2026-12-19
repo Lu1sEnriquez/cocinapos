@@ -1,6 +1,7 @@
 import {
   Check,
   ChevronDown,
+  Copy,
   Eye,
   Pencil,
   Plus,
@@ -57,11 +58,19 @@ const ELEMENT_ADD_OPTIONS: { type: FloorElementType; label: string }[] = [
   { type: 'PILLAR', label: 'Pilar' },
 ];
 
+const ELEMENT_TYPE_LABELS: Record<FloorElementType, string> = {
+  WALL: 'Pared',
+  BAR: 'Barra',
+  DOOR: 'Puerta',
+  STAIRS: 'Escaleras',
+  PILLAR: 'Pilar',
+};
+
 const WALL_SPAN_PRESETS: { spanW: number; spanH: number; label: string }[] = [
-  { spanW: 4, spanH: 1, label: 'Muro 4' },
-  { spanW: 8, spanH: 1, label: 'Muro 8' },
-  { spanW: 1, spanH: 4, label: 'Alto 4' },
-  { spanW: 1, spanH: 8, label: 'Alto 8' },
+  { spanW: 4, spanH: 1, label: '4×1' },
+  { spanW: 8, spanH: 1, label: '8×1' },
+  { spanW: 1, spanH: 4, label: '1×4' },
+  { spanW: 1, spanH: 8, label: '1×8' },
 ];
 
 export interface DeleteRoomOptions {
@@ -85,6 +94,7 @@ interface FloorMapEditorModalProps {
   onMoveTable: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable: (tableId: string, spanW: number, spanH: number) => void;
   onRotateTable: (tableId: string) => void;
+  onDuplicateTable?: (tableId: string) => string | null;
   onUpdateTableQuick: (
     tableId: string,
     patch: {
@@ -96,6 +106,7 @@ interface FloorMapEditorModalProps {
     }
   ) => void;
   onAddElement: (roomId: string, type: FloorElementType) => string | null;
+  onDuplicateElement?: (roomId: string, elementId: string) => string | null;
   onUpdateElement: (
     roomId: string,
     elementId: string,
@@ -131,8 +142,10 @@ export function FloorMapEditorModal({
   onMoveTable,
   onResizeTable,
   onRotateTable,
+  onDuplicateTable,
   onUpdateTableQuick,
   onAddElement,
+  onDuplicateElement,
   onUpdateElement,
   onMoveElement,
   onResizeElement,
@@ -470,47 +483,72 @@ export function FloorMapEditorModal({
                 <View style={styles.inspectorHeaderActions}>
                   <Pressable
                     onPress={() => onRotateTable(selectedTable.id)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Rotar"
                     style={[
-                      styles.iconActionBtn,
+                      styles.inspectorIconBtn,
                       {
                         borderColor: colors.borderStrong,
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <RotateCw size={13} color={colors.ink} />
-                    <Text style={[styles.iconActionText, { color: colors.ink }]}>
-                      Rotar
-                    </Text>
+                    <RotateCw size={15} color={colors.ink} />
                   </Pressable>
+
+                  {onDuplicateTable ? (
+                    <Pressable
+                      onPress={() => {
+                        const createdId = onDuplicateTable(selectedTable.id);
+                        if (createdId) {
+                          setConfirmDeleteTableId(null);
+                          setSelectedElementId(null);
+                          setSelectedTableId(createdId);
+                          notify('Mesa duplicada');
+                        }
+                      }}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel="Duplicar"
+                      style={[
+                        styles.inspectorIconBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Copy size={15} color={colors.ink} />
+                    </Pressable>
+                  ) : null}
 
                   <Pressable
                     onPress={() => onOpenEditTable(selectedTable.id)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Detalle"
                     style={[
-                      styles.editFullBtn,
+                      styles.inspectorIconBtn,
                       {
                         borderColor: colors.primaryBorder,
                         backgroundColor: colors.primarySoft,
                       },
                     ]}>
-                    <Pencil size={13} color={colors.primary} />
-                    <Text style={[styles.editFullText, { color: colors.primary }]}>
-                      Detalle
-                    </Text>
+                    <Pencil size={15} color={colors.primary} />
                   </Pressable>
 
                   <Pressable
                     onPress={() => setConfirmDeleteTableId(selectedTable.id)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Eliminar"
                     style={[
-                      styles.editFullBtn,
+                      styles.inspectorIconBtn,
                       {
                         borderColor: colors.dangerBorder,
                         backgroundColor: colors.dangerSoft,
                       },
                     ]}>
-                    <Trash2 size={13} color={colors.danger} />
-                    <Text style={[styles.editFullText, { color: colors.danger }]}>
-                      Eliminar
-                    </Text>
+                    <Trash2 size={15} color={colors.danger} />
                   </Pressable>
 
                   <Pressable
@@ -518,7 +556,9 @@ export function FloorMapEditorModal({
                       setConfirmDeleteTableId(null);
                       setSelectedTableId(null);
                     }}
-                    hitSlop={8}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cerrar"
                     style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
                     <X size={15} color={colors.inkSecondary} />
                   </Pressable>
@@ -568,113 +608,118 @@ export function FloorMapEditorModal({
                   </View>
                 </View>
               ) : (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.inspectorControls}>
-                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
-                    Tamaño:
-                  </Text>
-                  {SPAN_PRESETS.filter(
-                    (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
-                  ).map((preset) => {
-                    const active =
-                      currentSpanW === preset.spanW && currentSpanH === preset.spanH;
-                    return (
-                      <Pressable
-                        key={preset.label}
-                        onPress={() =>
-                          onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
-                        }
-                        style={[
-                          styles.inspectorChip,
-                          {
-                            borderColor: active ? colors.primary : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.inspectorChipText,
-                            { color: active ? '#FFFFFF' : colors.ink },
-                          ]}>
-                          {preset.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                <View style={styles.inspectorSections}>
+                  <View style={styles.inspectorSectionRow}>
+                    <Text style={[styles.sectionRowLabel, { color: colors.inkMuted }]}>
+                      Tamaño
+                    </Text>
+                    <View style={styles.inspectorWrapGroup}>
+                      {SPAN_PRESETS.filter(
+                        (p) => p.spanW <= MAX_FLOOR_COLS && p.spanH <= MAX_FLOOR_ROWS
+                      ).map((preset) => {
+                        const active =
+                          currentSpanW === preset.spanW && currentSpanH === preset.spanH;
+                        return (
+                          <Pressable
+                            key={preset.label}
+                            onPress={() =>
+                              onResizeTable(selectedTable.id, preset.spanW, preset.spanH)
+                            }
+                            style={[
+                              styles.inspectorChip,
+                              {
+                                borderColor: active ? colors.primary : colors.borderStrong,
+                                backgroundColor: active
+                                  ? colors.primary
+                                  : colors.surfaceSubtle,
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.inspectorChipText,
+                                { color: active ? '#FFFFFF' : colors.ink },
+                              ]}>
+                              {preset.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
 
-                  <View style={[styles.vSep, { backgroundColor: colors.border }]} />
+                  <View style={styles.inspectorSectionRow}>
+                    <Text style={[styles.sectionRowLabel, { color: colors.inkMuted }]}>
+                      Forma
+                    </Text>
+                    <View style={styles.inspectorWrapGroup}>
+                      {SHAPE_PRESETS.map((sh) => {
+                        const active = currentShape === sh.id;
+                        return (
+                          <Pressable
+                            key={sh.id}
+                            onPress={() =>
+                              onUpdateTableQuick(selectedTable.id, {
+                                name: selectedTable.name,
+                                shape: sh.id,
+                              })
+                            }
+                            style={[
+                              styles.inspectorChip,
+                              {
+                                borderColor: active ? colors.primary : colors.borderStrong,
+                                backgroundColor: active
+                                  ? colors.primarySoft
+                                  : colors.surfaceSubtle,
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.inspectorChipText,
+                                { color: active ? colors.primary : colors.ink },
+                              ]}>
+                              {sh.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
 
-                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
-                    Forma:
-                  </Text>
-                  {SHAPE_PRESETS.map((sh) => {
-                    const active = currentShape === sh.id;
-                    return (
-                      <Pressable
-                        key={sh.id}
-                        onPress={() =>
-                          onUpdateTableQuick(selectedTable.id, {
-                            name: selectedTable.name,
-                            shape: sh.id,
-                          })
-                        }
-                        style={[
-                          styles.inspectorChip,
-                          {
-                            borderColor: active ? colors.primary : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.inspectorChipText,
-                            { color: active ? colors.primary : colors.ink },
-                          ]}>
-                          {sh.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-
-                  <View style={[styles.vSep, { backgroundColor: colors.border }]} />
-
-                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
-                    Color:
-                  </Text>
-                  {TABLE_COLOR_PRESETS.map((hex) => {
-                    const active = currentColor.toLowerCase() === hex.toLowerCase();
-                    return (
-                      <Pressable
-                        key={hex}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Color ${hex}`}
-                        onPress={() =>
-                          onUpdateTableQuick(selectedTable.id, {
-                            name: selectedTable.name,
-                            color: hex,
-                          })
-                        }
-                        style={[
-                          styles.colorSwatch,
-                          { backgroundColor: hex },
-                          active && [
-                            styles.colorSwatchActive,
-                            { borderColor: colors.ink },
-                          ],
-                        ]}>
-                        {active ? (
-                          <Check size={13} color="#FFFFFF" strokeWidth={3} />
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                  <View style={styles.inspectorSectionRow}>
+                    <Text style={[styles.sectionRowLabel, { color: colors.inkMuted }]}>
+                      Color
+                    </Text>
+                    <View style={styles.inspectorWrapGroup}>
+                      {TABLE_COLOR_PRESETS.map((hex) => {
+                        const active = currentColor.toLowerCase() === hex.toLowerCase();
+                        return (
+                          <Pressable
+                            key={hex}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Color ${hex}`}
+                            onPress={() =>
+                              onUpdateTableQuick(selectedTable.id, {
+                                name: selectedTable.name,
+                                color: hex,
+                              })
+                            }
+                            style={[
+                              styles.colorSwatch,
+                              { backgroundColor: hex },
+                              active && [
+                                styles.colorSwatchActive,
+                                { borderColor: colors.ink },
+                              ],
+                            ]}>
+                            {active ? (
+                              <Check size={12} color="#FFFFFF" strokeWidth={3} />
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
               )}
             </View>
           ) : editMode && selectedElement ? (
@@ -687,102 +732,150 @@ export function FloorMapEditorModal({
                 <Text
                   style={[styles.inspectorTitle, { color: colors.ink }]}
                   numberOfLines={1}>
-                  Elemento ({selectedElement.spanW}×{selectedElement.spanH})
+                  {ELEMENT_TYPE_LABELS[selectedElement.type]} ({selectedElement.spanW}×
+                  {selectedElement.spanH})
                 </Text>
                 <View style={styles.inspectorHeaderActions}>
                   <Pressable
                     onPress={() =>
                       onRotateElement(activeRoom.id, selectedElement.id)
                     }
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Rotar"
                     style={[
-                      styles.iconActionBtn,
+                      styles.inspectorIconBtn,
                       {
                         borderColor: colors.borderStrong,
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <RotateCw size={13} color={colors.ink} />
-                    <Text style={[styles.iconActionText, { color: colors.ink }]}>
-                      Rotar
-                    </Text>
+                    <RotateCw size={15} color={colors.ink} />
                   </Pressable>
+
+                  {onDuplicateElement ? (
+                    <Pressable
+                      onPress={() => {
+                        const createdId = onDuplicateElement(
+                          activeRoom.id,
+                          selectedElement.id
+                        );
+                        if (createdId) {
+                          setSelectedTableId(null);
+                          setConfirmDeleteTableId(null);
+                          setSelectedElementId(createdId);
+                          notify('Elemento duplicado');
+                        }
+                      }}
+                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel="Duplicar"
+                      style={[
+                        styles.inspectorIconBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Copy size={15} color={colors.ink} />
+                    </Pressable>
+                  ) : null}
 
                   <Pressable
                     onPress={() => {
                       onDeleteElement(activeRoom.id, selectedElement.id);
                       setSelectedElementId(null);
                     }}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Eliminar"
                     style={[
-                      styles.editFullBtn,
+                      styles.inspectorIconBtn,
                       {
                         borderColor: colors.dangerBorder,
                         backgroundColor: colors.dangerSoft,
                       },
                     ]}>
-                    <Trash2 size={13} color={colors.danger} />
-                    <Text style={[styles.editFullText, { color: colors.danger }]}>
-                      Quitar
-                    </Text>
+                    <Trash2 size={15} color={colors.danger} />
                   </Pressable>
 
                   <Pressable
                     onPress={() => setSelectedElementId(null)}
-                    hitSlop={8}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cerrar"
                     style={[styles.deselectBtn, { backgroundColor: colors.surfaceSubtle }]}>
                     <X size={15} color={colors.inkSecondary} />
                   </Pressable>
                 </View>
               </View>
 
-              <View style={styles.elementInspectorRow}>
-                <TextInput
-                  value={selectedElement.label ?? ''}
-                  onChangeText={(txt) =>
-                    onUpdateElement(activeRoom.id, selectedElement.id, { label: txt })
-                  }
-                  placeholder="Etiqueta opcional (Barra, Cocina, WC...)"
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.elLabelInput,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-              </View>
+              <View style={styles.inspectorSections}>
+                <View style={styles.elementInspectorRow}>
+                  <TextInput
+                    value={selectedElement.label ?? ''}
+                    onChangeText={(txt) =>
+                      onUpdateElement(activeRoom.id, selectedElement.id, { label: txt })
+                    }
+                    placeholder="Etiqueta opcional (Barra, Cocina, WC...)"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.elLabelInput,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                </View>
 
-              {selectedElement.type === 'WALL' ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.inspectorControls}>
-                  {WALL_SPAN_PRESETS.map((wp) => (
-                    <Pressable
-                      key={wp.label}
-                      onPress={() =>
-                        onResizeElement(
-                          activeRoom.id,
-                          selectedElement.id,
-                          wp.spanW,
-                          wp.spanH
-                        )
-                      }
-                      style={[
-                        styles.inspectorChip,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <Text style={[styles.inspectorChipText, { color: colors.ink }]}>
-                        {wp.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : null}
+                {selectedElement.type === 'WALL' ? (
+                  <View style={styles.inspectorSectionRow}>
+                    <Text style={[styles.sectionRowLabel, { color: colors.inkMuted }]}>
+                      Tamaño
+                    </Text>
+                    <View style={styles.inspectorWrapGroup}>
+                      {WALL_SPAN_PRESETS.map((wp) => {
+                        const active =
+                          selectedElement.spanW === wp.spanW &&
+                          selectedElement.spanH === wp.spanH;
+                        return (
+                          <Pressable
+                            key={wp.label}
+                            onPress={() =>
+                              onResizeElement(
+                                activeRoom.id,
+                                selectedElement.id,
+                                wp.spanW,
+                                wp.spanH
+                              )
+                            }
+                            style={[
+                              styles.inspectorChip,
+                              {
+                                borderColor: active
+                                  ? colors.primary
+                                  : colors.borderStrong,
+                                backgroundColor: active
+                                  ? colors.primary
+                                  : colors.surfaceSubtle,
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.inspectorChipText,
+                                { color: active ? '#FFFFFF' : colors.ink },
+                              ]}>
+                              {wp.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+              </View>
             </View>
           ) : !editMode ? (
             <View
@@ -1314,61 +1407,45 @@ const styles = StyleSheet.create({
   inspectorBar: {
     paddingTop: 10,
     paddingBottom: 12,
+    paddingHorizontal: 12,
     borderTopWidth: 1,
-    gap: 9,
+    gap: 8,
   },
   inspectorHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
     gap: 8,
   },
   inspectorTitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '800',
-    flex: 1,
+    flexShrink: 1,
+    minWidth: 96,
   },
   inspectorHeaderActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
   },
-  iconActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+  inspectorIconBtn: {
+    width: 32,
+    height: 32,
     borderRadius: 8,
     borderWidth: 1,
-  },
-  iconActionText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  editFullBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  editFullText: {
-    fontSize: 11.5,
-    fontWeight: '800',
+    justifyContent: 'center',
   },
   deselectBtn: {
-    width: 28,
-    height: 28,
+    width: 32,
+    height: 32,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   inlineConfirmBox: {
-    marginHorizontal: 12,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
@@ -1403,34 +1480,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
-  inspectorControls: {
-    paddingHorizontal: 14,
-    alignItems: 'center',
+  inspectorSections: {
     gap: 7,
   },
-  vSep: {
-    width: 1,
-    height: 18,
-    marginHorizontal: 2,
+  inspectorSectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  miniLabel: {
-    fontSize: 11,
+  sectionRowLabel: {
+    width: 48,
+    fontSize: 11.5,
     fontWeight: '700',
   },
+  inspectorWrapGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
   inspectorChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 8,
     borderWidth: 1,
   },
   inspectorChipText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   elementInspectorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
     gap: 8,
   },
   elLabelInput: {

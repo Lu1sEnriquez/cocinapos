@@ -93,7 +93,7 @@ export function DonutChart({
             strokeWidth={strokeWidth}
             fill="none"
           />
-          <G rotation={-90} originX={cx} originY={cy}>
+          <G transform={`rotate(-90 ${cx} ${cy})`}>
             {segments.map(({ slice, length, offset }) => (
               <Circle
                 key={slice.key}
