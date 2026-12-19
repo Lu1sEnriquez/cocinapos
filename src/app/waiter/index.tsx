@@ -633,7 +633,7 @@ export default function WaiterScreen() {
 
     const topSection = (
       <>
-        {/* Compact 1-row KPI Strip */}
+        {/* Compact 1-row KPI Strip + Takeout quick action */}
         <View style={styles.kpiRow}>
           {kpiItems.map((kpi) => (
             <View
@@ -650,9 +650,20 @@ export default function WaiterScreen() {
               </Text>
             </View>
           ))}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Nuevo pedido para llevar"
+            onPress={() => handleOpenTable(null)}
+            style={[styles.takeoutKpiBtn, { backgroundColor: colors.primary }]}>
+            <Plus size={18} color="#FFFFFF" />
+            <Text style={styles.takeoutKpiText} numberOfLines={1}>
+              Para llevar
+            </Text>
+          </Pressable>
         </View>
 
-        {/* Zone filter + Takeout trigger */}
+        {/* Clean Rooms / Zones filter bar */}
         <View style={styles.zoneBar}>
           <ScrollView
             horizontal
@@ -739,48 +750,6 @@ export default function WaiterScreen() {
               </Text>
             </Pressable>
           </ScrollView>
-
-          <View style={[styles.zoneBarSep, { backgroundColor: colors.border }]} />
-
-          <Pressable
-            onPress={() =>
-              updatePosLayoutPrefs({ enableFloorMap: !posLayoutPrefs.enableFloorMap })
-            }
-            style={[
-              styles.viewModeToggleBtn,
-              {
-                borderColor: posLayoutPrefs.enableFloorMap
-                  ? colors.primaryBorder
-                  : colors.borderStrong,
-                backgroundColor: posLayoutPrefs.enableFloorMap
-                  ? colors.primarySoft
-                  : colors.surface,
-              },
-            ]}>
-            {posLayoutPrefs.enableFloorMap ? (
-              <LayoutGrid size={15} color={colors.primary} />
-            ) : (
-              <MapIcon size={15} color={colors.inkSecondary} />
-            )}
-            <Text
-              style={[
-                styles.viewModeToggleText,
-                {
-                  color: posLayoutPrefs.enableFloorMap
-                    ? colors.primary
-                    : colors.inkSecondary,
-                },
-              ]}>
-              {posLayoutPrefs.enableFloorMap ? 'Tarjetas' : 'Croquis'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => handleOpenTable(null)}
-            style={[styles.takeoutBtn, { backgroundColor: colors.primary }]}>
-            <Plus size={16} color="#FFFFFF" />
-            <Text style={styles.takeoutBtnText}>Para llevar</Text>
-          </Pressable>
         </View>
       </>
     );
@@ -2138,93 +2107,100 @@ export default function WaiterScreen() {
             ) : null}
           </View>
 
-          {isPhone ? (
-            <Menu
-              visible={waiterMenuOpen}
-              onDismiss={() => setWaiterMenuOpen(false)}
-              anchor={
-                <Pressable
-                  onPress={() => setWaiterMenuOpen(true)}
-                  style={styles.topIconBtn}
-                  hitSlop={8}>
-                  <MoreVertical size={18} color="#FFFFFF" />
-                </Pressable>
-              }>
-              {view === 'COMANDA' ? (
-                <Menu.Item
-                  onPress={() => {
-                    setWaiterMenuOpen(false);
-                    setView('MAP');
-                  }}
-                  title="Ver mapa de mesas"
-                />
-              ) : hasActiveSelection || activeOrder ? (
-                <Menu.Item
-                  onPress={() => {
-                    setWaiterMenuOpen(false);
-                    setView('COMANDA');
-                  }}
-                  title="Volver a comanda activa"
-                />
-              ) : null}
+          <Menu
+            visible={waiterMenuOpen}
+            onDismiss={() => setWaiterMenuOpen(false)}
+            anchor={
+              <Pressable
+                onPress={() => setWaiterMenuOpen(true)}
+                style={styles.topIconBtn}
+                hitSlop={8}>
+                <MoreVertical size={18} color="#FFFFFF" />
+              </Pressable>
+            }>
+            {view === 'COMANDA' ? (
               <Menu.Item
                 onPress={() => {
                   setWaiterMenuOpen(false);
-                  setOpenOrdersModalOpen(true);
+                  setView('MAP');
                 }}
-                title={`Unir / ver tickets (${openOrders.length})`}
+                title="Ver mapa de mesas"
               />
+            ) : hasActiveSelection || activeOrder ? (
+              <Menu.Item
+                onPress={() => {
+                  setWaiterMenuOpen(false);
+                  setView('COMANDA');
+                }}
+                title="Volver a comanda activa"
+              />
+            ) : null}
+            <Menu.Item
+              onPress={() => {
+                setWaiterMenuOpen(false);
+                setOpenOrdersModalOpen(true);
+              }}
+              title={`Unir / ver tickets (${openOrders.length})`}
+            />
+            {catalog.tables.length > 0 ? (
               <Menu.Item
                 leadingIcon={({ color }) =>
-                  isDark ? (
-                    <Sun size={17} color={color} />
+                  posLayoutPrefs.enableFloorMap ? (
+                    <LayoutGrid size={17} color={color} />
                   ) : (
-                    <Moon size={17} color={color} />
+                    <MapIcon size={17} color={color} />
                   )
                 }
                 onPress={() => {
                   setWaiterMenuOpen(false);
-                  setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+                  updatePosLayoutPrefs({
+                    enableFloorMap: !posLayoutPrefs.enableFloorMap,
+                  });
                 }}
-                title={isDark ? 'Tema claro' : 'Tema oscuro'}
+                title={
+                  posLayoutPrefs.enableFloorMap
+                    ? 'Ver en tarjetas'
+                    : 'Ver en croquis'
+                }
               />
-              <Divider />
-              <Menu.Item
-                onPress={() => {
-                  setWaiterMenuOpen(false);
-                  if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                    setPinPrompt({
-                      title: 'Cambiar estación',
-                      subtitle:
-                        'Ingresa PIN de Dueño o Gerente para cambiar la estación de este dispositivo.',
-                      requiredAction: 'SWITCH_DEVICE_MODE',
-                      onAuthorized: () => {
-                        setLockedDeviceMode(null);
-                        router.replace('/');
-                      },
-                    });
-                    return;
-                  }
-                  setLockedDeviceMode(null);
-                  router.replace('/');
-                }}
-                title="Cambiar estación"
-              />
-            </Menu>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
-              onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
-              style={styles.topIconBtn}
-              hitSlop={8}>
-              {isDark ? (
-                <Sun size={17} color="#FFFFFF" />
-              ) : (
-                <Moon size={17} color="#FFFFFF" />
-              )}
-            </Pressable>
-          )}
+            ) : null}
+            <Menu.Item
+              leadingIcon={({ color }) =>
+                isDark ? (
+                  <Sun size={17} color={color} />
+                ) : (
+                  <Moon size={17} color={color} />
+                )
+              }
+              onPress={() => {
+                setWaiterMenuOpen(false);
+                setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+              }}
+              title={isDark ? 'Tema claro' : 'Tema oscuro'}
+            />
+            <Divider />
+            <Menu.Item
+              onPress={() => {
+                setWaiterMenuOpen(false);
+                if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+                  setPinPrompt({
+                    title: 'Cambiar estación',
+                    subtitle:
+                      'Ingresa PIN de Dueño o Gerente para cambiar la estación de este dispositivo.',
+                    requiredAction: 'SWITCH_DEVICE_MODE',
+                    onAuthorized: () => {
+                      setLockedDeviceMode(null);
+                      router.replace('/');
+                    },
+                  });
+                  return;
+                }
+                setLockedDeviceMode(null);
+                router.replace('/');
+              }}
+              title="Cambiar estación"
+            />
+          </Menu>
         </View>
       </View>
 
@@ -2652,11 +2628,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  zoneBarSep: {
-    width: 1,
-    height: 22,
-    opacity: 0.9,
-  },
   zoneScroll: {
     gap: 8,
     paddingRight: 10,
@@ -2671,18 +2642,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  takeoutBtn: {
-    flexDirection: 'row',
+  takeoutKpiBtn: {
     alignItems: 'center',
-    gap: 5,
+    justifyContent: 'center',
+    gap: 2,
     paddingHorizontal: 11,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: 12,
     flexShrink: 0,
+    minWidth: 74,
   },
-  takeoutBtnText: {
+  takeoutKpiText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '800',
   },
   tableGrid: {
@@ -3189,19 +3161,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
-  },
-  viewModeToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  viewModeToggleText: {
-    fontSize: 12,
-    fontWeight: '800',
   },
   floorFullWrap: {
     flex: 1,
