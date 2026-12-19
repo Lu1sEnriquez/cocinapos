@@ -4,11 +4,13 @@ import {
   ArrowLeft,
   GitBranch,
   Layers,
+  Moon,
   Package,
   Pencil,
   Plus,
   Search,
   SlidersHorizontal,
+  Sun,
   Tag,
   Trash2,
   X,
@@ -74,11 +76,12 @@ function formatModifierGroupRule(group: ModifierGroup): string {
 }
 
 export default function ItemsCatalogScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const {
     isReady,
     catalog,
     bootstrap,
+    setColorSchemeMode,
     addCategory,
     updateCategory,
     addProduct,
@@ -178,12 +181,26 @@ export default function ItemsCatalogScreen() {
         <Text style={styles.topTitle} numberOfLines={1}>
           Artículos y catálogo
         </Text>
-        <Pressable
-          onPress={() => router.push('/admin')}
-          style={styles.backBtn}
-          hitSlop={8}>
-          <Text style={styles.backText}>Tienda</Text>
-        </Pressable>
+        <View style={styles.topRight}>
+          <Pressable
+            onPress={() => router.push('/admin')}
+            style={styles.backBtn}
+            hitSlop={8}>
+            <Text style={styles.backText}>Tienda</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+            onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+            style={styles.themeIconBtn}
+            hitSlop={8}>
+            {isDark ? (
+              <Sun size={16} color="#FFFFFF" />
+            ) : (
+              <Moon size={16} color="#FFFFFF" />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       {/* Scrollable non-truncating tabs */}
@@ -724,6 +741,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   topTitle: {
     color: '#FFFFFF',

@@ -6,7 +6,9 @@ import {
   ChefHat,
   Clock,
   Monitor,
+  Moon,
   ShoppingBag,
+  Sun,
   Utensils,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,7 +36,7 @@ import { playPosSound } from '@/utils/posSounds';
 type DisplayMode = 'COUNTER' | 'TV';
 
 export default function DeliveryDisplayScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const isTwoColumn = width >= 760;
 
@@ -51,6 +53,7 @@ export default function DeliveryDisplayScreen() {
     lanConnectionState,
     bootstrap,
     setLockedDeviceMode,
+    setColorSchemeMode,
     markOrderItemsServed,
   } = usePosStore();
 
@@ -188,6 +191,18 @@ export default function DeliveryDisplayScreen() {
             <Text style={styles.topActionText}>
               {displayMode === 'TV' ? 'Modo TV' : 'Modo Barra'}
             </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+            onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+            style={styles.topActionBtn}
+            hitSlop={8}>
+            {isDark ? (
+              <Sun size={16} color="#FFFFFF" />
+            ) : (
+              <Moon size={16} color="#FFFFFF" />
+            )}
           </Pressable>
         </View>
       </View>

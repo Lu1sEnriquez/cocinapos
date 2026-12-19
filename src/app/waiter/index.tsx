@@ -11,12 +11,14 @@ import {
   LayoutGrid,
   Map as MapIcon,
   Minus,
+  Moon,
   MoreVertical,
   Plus,
   ReceiptText,
   Search,
   Send,
   ShoppingBag,
+  Sun,
   Users,
   Utensils,
   X,
@@ -185,7 +187,7 @@ function getTableBadgeInfo(
 }
 
 export default function WaiterScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 860;
   const isPhone = width < 640;
@@ -212,6 +214,7 @@ export default function WaiterScreen() {
     lanConnectionState,
     bootstrap,
     setLockedDeviceMode,
+    setColorSchemeMode,
     setActiveSeatNumber,
     setActiveCourseNumber,
     openWaiterTable,
@@ -737,6 +740,8 @@ export default function WaiterScreen() {
             </Pressable>
           </ScrollView>
 
+          <View style={[styles.zoneBarSep, { backgroundColor: colors.border }]} />
+
           <Pressable
             onPress={() =>
               updatePosLayoutPrefs({ enableFloorMap: !posLayoutPrefs.enableFloorMap })
@@ -847,7 +852,7 @@ export default function WaiterScreen() {
                       </Text>
                       <Text
                         style={[styles.stackedRoomAction, { color: colors.primary }]}>
-                        Solo este piso →
+                        Solo esta sala →
                       </Text>
                     </Pressable>
                     <FloorMapView
@@ -1773,6 +1778,20 @@ export default function WaiterScreen() {
                     }}
                     title="Imprimir pre-cuenta"
                   />
+                  <Menu.Item
+                    leadingIcon={({ color }) =>
+                      isDark ? (
+                        <Sun size={17} color={color} />
+                      ) : (
+                        <Moon size={17} color={color} />
+                      )
+                    }
+                    onPress={() => {
+                      setComandaMenuOpen(false);
+                      setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+                    }}
+                    title={isDark ? 'Tema claro' : 'Tema oscuro'}
+                  />
                   <Divider />
                   <Menu.Item
                     titleStyle={{ color: colors.danger }}
@@ -2155,6 +2174,20 @@ export default function WaiterScreen() {
                 }}
                 title={`Unir / ver tickets (${openOrders.length})`}
               />
+              <Menu.Item
+                leadingIcon={({ color }) =>
+                  isDark ? (
+                    <Sun size={17} color={color} />
+                  ) : (
+                    <Moon size={17} color={color} />
+                  )
+                }
+                onPress={() => {
+                  setWaiterMenuOpen(false);
+                  setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+                }}
+                title={isDark ? 'Tema claro' : 'Tema oscuro'}
+              />
               <Divider />
               <Menu.Item
                 onPress={() => {
@@ -2178,7 +2211,20 @@ export default function WaiterScreen() {
                 title="Cambiar estación"
               />
             </Menu>
-          ) : null}
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+              onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+              style={styles.topIconBtn}
+              hitSlop={8}>
+              {isDark ? (
+                <Sun size={17} color="#FFFFFF" />
+              ) : (
+                <Moon size={17} color="#FFFFFF" />
+              )}
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -2606,9 +2652,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  zoneBarSep: {
+    width: 1,
+    height: 22,
+    opacity: 0.9,
+  },
   zoneScroll: {
     gap: 8,
-    paddingRight: 8,
+    paddingRight: 10,
   },
   zonePill: {
     paddingHorizontal: 13,

@@ -12,7 +12,9 @@ import {
   History,
   Landmark,
   Lock,
+  Moon,
   Plus,
+  Sun,
   Wallet,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
@@ -47,12 +49,13 @@ function formatDateTime(iso: string): string {
 }
 
 export default function ShiftCashCutScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const {
     isReady,
     catalog,
     shifts,
     bootstrap,
+    setColorSchemeMode,
     openShift,
     addCashMovement,
     closeShift,
@@ -154,16 +157,30 @@ export default function ShiftCashCutScreen() {
           <Text style={styles.backText}>Ventas</Text>
         </Pressable>
         <Text style={styles.topTitle}>Turno y corte de caja</Text>
-        <View style={styles.statusChipTop}>
-          <View
-            style={[
-              styles.statusDot,
-              { backgroundColor: activeShift ? '#4ADE80' : '#CBD5E1' },
-            ]}
-          />
-          <Text style={styles.statusChipText}>
-            {activeShift ? 'Abierto' : 'Cerrado'}
-          </Text>
+        <View style={styles.topRight}>
+          <View style={styles.statusChipTop}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: activeShift ? '#4ADE80' : '#CBD5E1' },
+              ]}
+            />
+            <Text style={styles.statusChipText}>
+              {activeShift ? 'Abierto' : 'Cerrado'}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+            onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+            style={styles.themeIconBtn}
+            hitSlop={8}>
+            {isDark ? (
+              <Sun size={16} color="#FFFFFF" />
+            ) : (
+              <Moon size={16} color="#FFFFFF" />
+            )}
+          </Pressable>
         </View>
       </View>
 
@@ -655,6 +672,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 17,
     fontWeight: '800',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   statusChipTop: {
     flexDirection: 'row',

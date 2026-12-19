@@ -5,11 +5,13 @@ import {
   BarChart3,
   Clock,
   Minus,
+  Moon,
   Package,
   PieChart,
   Plus,
   ReceiptText,
   ShieldAlert,
+  Sun,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -101,7 +103,7 @@ function formatHour(hour: number): string {
 }
 
 export default function SalesReportsScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 820;
 
@@ -112,6 +114,7 @@ export default function SalesReportsScreen() {
     refunds,
     shifts,
     paymentInfoByOrderId,
+    setColorSchemeMode,
     storeProfile,
     bootstrap,
   } = usePosStore();
@@ -282,13 +285,27 @@ export default function SalesReportsScreen() {
           <Text style={styles.topBtnText}>Ventas</Text>
         </Pressable>
         <Text style={styles.topTitle}>Reportes de ventas</Text>
-        <Pressable
-          onPress={() => router.push('/shift')}
-          style={styles.topBtn}
-          hitSlop={8}>
-          <Clock size={16} color="#FFFFFF" />
-          <Text style={styles.topBtnText}>Turnos</Text>
-        </Pressable>
+        <View style={styles.topRight}>
+          <Pressable
+            onPress={() => router.push('/shift')}
+            style={styles.topBtn}
+            hitSlop={8}>
+            <Clock size={16} color="#FFFFFF" />
+            <Text style={styles.topBtnText}>Turnos</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+            onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+            style={styles.themeIconBtn}
+            hitSlop={8}>
+            {isDark ? (
+              <Sun size={16} color="#FFFFFF" />
+            ) : (
+              <Moon size={16} color="#FFFFFF" />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -1020,6 +1037,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   topTitle: {
     color: '#FFFFFF',

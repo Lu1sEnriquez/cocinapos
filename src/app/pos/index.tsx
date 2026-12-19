@@ -11,6 +11,7 @@ import {
   Menu as MenuIcon,
   MessageSquare,
   Minus,
+  Moon,
   MoreVertical,
   Pencil,
   Plus,
@@ -18,6 +19,7 @@ import {
   Search,
   Send,
   ShoppingBag,
+  Sun,
   Ticket,
   Trash2,
   User,
@@ -96,7 +98,7 @@ export default function PosScreen() {
   const isWide = width >= 860;
   const isPhone = width < 640;
   const theme = useAppTheme();
-  const { colors } = theme;
+  const { colors, isDark } = theme;
 
   const {
     isReady,
@@ -129,6 +131,7 @@ export default function PosScreen() {
     pinSecurity,
     bootstrap,
     setLockedDeviceMode,
+    setColorSchemeMode,
     openShift,
     dismissShiftPrompt,
     updatePosLayoutPrefs,
@@ -1587,6 +1590,16 @@ export default function PosScreen() {
           title={isEditingLayout ? 'Terminar de acomodar' : 'Acomodar botones'}
         />
       ) : null}
+      <Menu.Item
+        leadingIcon={({ color }) =>
+          isDark ? <Sun size={17} color={color} /> : <Moon size={17} color={color} />
+        }
+        onPress={() => {
+          closeMenu();
+          setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+        }}
+        title={isDark ? 'Tema claro' : 'Tema oscuro'}
+      />
       <Menu.Item
         leadingIcon={({ color }) => <RefreshCw size={17} color={color} />}
         onPress={() => {

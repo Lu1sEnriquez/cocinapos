@@ -3,6 +3,7 @@ import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   clampFloorGridConfig,
   computeChairPositions,
+  computeFitUnitSize,
   getDefaultElementSpan,
   getDefaultTableSpan,
   moveTableOnFloorGrid,
@@ -10,6 +11,7 @@ import {
   resizeTableOnFloorGrid,
   resolveFloorTableRects,
   rotateTableOnFloorGrid,
+  TABLE_COLOR_PRESETS,
 } from './floorMap';
 
 function makeTable(
@@ -223,5 +225,77 @@ describe('floorMap domain helpers', () => {
         expect(overlap).toBe(false);
       }
     }
+  });
+
+  it('fits a 12x10 room completely inside a 360x500 phone viewport without overflowing', () => {
+    expect(TABLE_COLOR_PRESETS).toHaveLength(8);
+
+    const boardPadding = 16;
+    const unit = computeFitUnitSize({
+      containerWidth: 360,
+      containerHeight: 500,
+      cols: 12,
+      rows: 10,
+      boardPadding,
+      bottomReserved: 54,
+      editable: false,
+      fillHeight: true,
+    });
+
+    expect(unit).toBe(27);
+    expect(boardPadding * 2 + 12 * unit).toBeLessThanOrEqual(360);
+    expect(boardPadding + 10 * unit + 62).toBeLessThanOrEqual(500);
+
+    // Tall room constrains vertically when fillHeight is enabled
+    const tallUnit = computeFitUnitSize({
+      containerWidth: 360,
+      containerHeight: 500,
+      cols: 10,
+      rows: 18,
+      boardPadding,
+      bottomReserved: 54,
+      editable: false,
+      fillHeight: true,
+    });
+    expect(tallUnit).toBe(23);
+    expect(boardPadding + 18 * tallUnit + 62).toBeLessThanOrEqual(500);
+
+    // Very wide room in read-only mode drops below legacy 44px floor down to min 16px
+    const widePhoneUnit = computeFitUnitSize({
+      containerWidth: 360,
+      containerHeight: 500,
+      cols: 18,
+      rows: 10,
+      boardPadding,
+      bottomReserved: 54,
+      editable: false,
+      fillHeight: true,
+    });
+    expect(widePhoneUnit).toBe(18);
+    expect(boardPadding * 2 + 18 * widePhoneUnit).toBeLessThanOrEqual(360);
+
+    // Edit mode keeps a comfortable minimum dragging unit size
+    const editUnit = computeFitUnitSize({
+      containerWidth: 360,
+      containerHeight: 500,
+      cols: 20,
+      rows: 10,
+      boardPadding,
+      editable: true,
+      fillHeight: true,
+    });
+    expect(editUnit).toBe(26);
+
+    // Large tablet caps cleanly at maxBaseUnit = 72
+    const tabletUnit = computeFitUnitSize({
+      containerWidth: 1280,
+      containerHeight: 900,
+      cols: 10,
+      rows: 8,
+      boardPadding,
+      editable: false,
+      fillHeight: true,
+    });
+    expect(tabletUnit).toBe(72);
   });
 });

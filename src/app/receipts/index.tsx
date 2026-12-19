@@ -3,10 +3,12 @@ import { router } from 'expo-router';
 import {
   ArrowLeft,
   Check,
+  Moon,
   Printer,
   ReceiptText,
   RotateCcw,
   Search,
+  Sun,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
@@ -54,7 +56,7 @@ function getReceiptLabel(order: PersistedOrderRecord): string {
 }
 
 export default function ReceiptsScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const isWide = width >= 820;
 
@@ -66,6 +68,7 @@ export default function ReceiptsScreen() {
     paymentInfoByOrderId,
     storeProfile,
     posLayoutPrefs,
+    setColorSchemeMode,
     staffMembers,
     activeStaffId,
     pinSecurity,
@@ -709,8 +712,22 @@ export default function ReceiptsScreen() {
           <Text style={styles.backText}>Ventas</Text>
         </Pressable>
         <Text style={styles.topTitle}>Recibos</Text>
-        <View style={styles.countBadgeTop}>
-          <Text style={styles.countBadgeText}>{paidOrders.length}</Text>
+        <View style={styles.topRight}>
+          <View style={styles.countBadgeTop}>
+            <Text style={styles.countBadgeText}>{paidOrders.length}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isDark ? 'Tema claro' : 'Tema oscuro'}
+            onPress={() => setColorSchemeMode(isDark ? 'LIGHT' : 'DARK')}
+            style={styles.themeIconBtn}
+            hitSlop={8}>
+            {isDark ? (
+              <Sun size={16} color="#FFFFFF" />
+            ) : (
+              <Moon size={16} color="#FFFFFF" />
+            )}
+          </Pressable>
         </View>
       </View>
 
@@ -828,6 +845,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 17,
     fontWeight: '800',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  themeIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   countBadgeTop: {
     paddingHorizontal: 10,

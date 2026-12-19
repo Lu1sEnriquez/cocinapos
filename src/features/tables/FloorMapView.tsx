@@ -20,6 +20,7 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
+  computeFitUnitSize,
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   MAX_FLOOR_ZOOM,
@@ -600,6 +601,7 @@ export function FloorMapView({
 }: FloorMapViewProps) {
   const { colors, isDark } = useAppTheme();
   const [containerWidth, setContainerWidth] = useState(0);
+  const [containerHeight, setContainerHeight] = useState(0);
   const [hoverPreview, setHoverPreview] = useState<TableGridRect | null>(null);
   const [scrollLocked, setScrollLocked] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -630,59 +632,67 @@ export function FloorMapView({
     [tables, gridCols, gridRows]
   );
 
-  const displayCols = useMemo(() => {
+  const contentBounds = useMemo(() => {
     let maxElRight = 0;
+    let maxElBottom = 0;
     for (const el of elements) {
       maxElRight = Math.max(maxElRight, el.x + el.spanW);
+      maxElBottom = Math.max(maxElBottom, el.y + el.spanH);
     }
+    return {
+      cols: Math.min(MAX_FLOOR_COLS, Math.max(resolved.cols, maxElRight)),
+      rows: Math.min(MAX_FLOOR_ROWS, Math.max(resolved.rows, maxElBottom)),
+    };
+  }, [resolved.cols, resolved.rows, elements]);
+
+  const displayCols = useMemo(() => {
     const extra = editable ? 2 : 0;
     const previewRight = hoverPreview ? hoverPreview.x + hoverPreview.spanW : 0;
     return Math.min(
       MAX_FLOOR_COLS,
-      Math.max(resolved.cols + extra, maxElRight + extra, previewRight)
+      Math.max(contentBounds.cols + extra, previewRight)
     );
-  }, [resolved.cols, elements, editable, hoverPreview]);
+  }, [contentBounds.cols, editable, hoverPreview]);
 
   const displayRows = useMemo(() => {
-    let maxElBottom = 0;
-    for (const el of elements) {
-      maxElBottom = Math.max(maxElBottom, el.y + el.spanH);
-    }
     const extra = editable ? 2 : 0;
     const previewBottom = hoverPreview ? hoverPreview.y + hoverPreview.spanH : 0;
     return Math.min(
       MAX_FLOOR_ROWS,
-      Math.max(resolved.rows + extra, maxElBottom + extra, previewBottom)
+      Math.max(contentBounds.rows + extra, previewBottom)
     );
-  }, [resolved.rows, elements, editable, hoverPreview]);
+  }, [contentBounds.rows, editable, hoverPreview]);
 
   const handleLayout = (evt: LayoutChangeEvent) => {
     const nextWidth = Math.floor(evt.nativeEvent.layout.width);
+    const nextHeight = Math.floor(evt.nativeEvent.layout.height);
     if (nextWidth > 0 && Math.abs(nextWidth - containerWidth) > 2) {
       setContainerWidth(nextWidth);
     }
+    if (nextHeight > 0 && Math.abs(nextHeight - containerHeight) > 2) {
+      setContainerHeight(nextHeight);
+    }
   };
 
-  const baseAvailable = Math.max(320, containerWidth || 380);
-  const fitUnitSize = Math.floor(
-    (baseAvailable - BOARD_PADDING * 2) / Math.max(8, resolved.cols)
-  );
-  const baseUnitSize = Math.max(44, Math.min(66, fitUnitSize));
+  const baseUnitSize = computeFitUnitSize({
+    containerWidth: containerWidth > 0 ? containerWidth : 360,
+    containerHeight,
+    cols: editable ? contentBounds.cols : displayCols,
+    rows: editable ? contentBounds.rows : displayRows,
+    boardPadding: BOARD_PADDING,
+    bottomReserved: showZoomControls ? 54 : 0,
+    editable,
+    fillHeight,
+    minBaseUnit: editable ? 26 : 16,
+    maxBaseUnit: 72,
+  });
   const unitSize = Math.max(
-    24,
-    Math.min(110, Math.round(baseUnitSize * zoom))
+    12,
+    Math.min(120, Math.round(baseUnitSize * zoom))
   );
 
   const handleFitRoom = () => {
-    const neededCols = Math.max(resolved.cols, displayCols - (editable ? 2 : 0));
-    const exactFitUnit = Math.floor(
-      (baseAvailable - BOARD_PADDING * 2) / Math.max(4, neededCols)
-    );
-    const targetZoom = Math.max(
-      MIN_FLOOR_ZOOM,
-      Math.min(MAX_FLOOR_ZOOM, Number((exactFitUnit / baseUnitSize).toFixed(2)))
-    );
-    setZoom(targetZoom);
+    setZoom(1);
   };
 
   const boardWidth = BOARD_PADDING * 2 + displayCols * unitSize;
@@ -725,6 +735,7 @@ export function FloorMapView({
             <ScrollView
               horizontal
               scrollEnabled={!scrollLocked}
+              style={styles.hScroll}
               showsHorizontalScrollIndicator
               contentContainerStyle={styles.hScrollContent}>
               <View
@@ -953,9 +964,13 @@ const styles = StyleSheet.create({
   gestureFlex: {
     flex: 1,
   },
+  hScroll: {
+    width: '100%',
+  },
   vScrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
+    alignItems: 'center',
   },
   hScrollContent: {
     flexGrow: 1,

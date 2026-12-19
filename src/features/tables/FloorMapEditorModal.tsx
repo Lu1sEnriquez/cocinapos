@@ -26,6 +26,7 @@ import {
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   normalizeTableShape,
+  TABLE_COLOR_PRESETS,
   type FloorElementType,
   type FloorRoom,
 } from '@/domain/tables/floorMap';
@@ -91,6 +92,7 @@ interface FloorMapEditorModalProps {
       shape?: TableShape;
       spanW?: number;
       spanH?: number;
+      color?: string;
     }
   ) => void;
   onAddElement: (roomId: string, type: FloorElementType) => string | null;
@@ -212,6 +214,7 @@ export function FloorMapEditorModal({
   const currentShape = selectedTable
     ? normalizeTableShape(selectedTable.shape)
     : 'SQUARE';
+  const currentColor = selectedTable?.color ?? TABLE_COLOR_PRESETS[0];
 
   const roomToDelete = confirmDeleteRoomId
     ? (rooms.find((r) => r.id === confirmDeleteRoomId) ?? null)
@@ -635,6 +638,39 @@ export function FloorMapEditorModal({
                           ]}>
                           {sh.label}
                         </Text>
+                      </Pressable>
+                    );
+                  })}
+
+                  <View style={[styles.vSep, { backgroundColor: colors.border }]} />
+
+                  <Text style={[styles.miniLabel, { color: colors.inkMuted }]}>
+                    Color:
+                  </Text>
+                  {TABLE_COLOR_PRESETS.map((hex) => {
+                    const active = currentColor.toLowerCase() === hex.toLowerCase();
+                    return (
+                      <Pressable
+                        key={hex}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Color ${hex}`}
+                        onPress={() =>
+                          onUpdateTableQuick(selectedTable.id, {
+                            name: selectedTable.name,
+                            color: hex,
+                          })
+                        }
+                        style={[
+                          styles.colorSwatch,
+                          { backgroundColor: hex },
+                          active && [
+                            styles.colorSwatchActive,
+                            { borderColor: colors.ink },
+                          ],
+                        ]}>
+                        {active ? (
+                          <Check size={13} color="#FFFFFF" strokeWidth={3} />
+                        ) : null}
                       </Pressable>
                     );
                   })}
@@ -1658,5 +1694,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  colorSwatch: {
+    width: 26,
+    height: 26,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colorSwatchActive: {
+    borderWidth: 2.5,
   },
 });

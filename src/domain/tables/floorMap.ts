@@ -13,6 +13,61 @@ export const MAX_TABLE_SPAN = 12;
 export const MIN_FLOOR_ZOOM = 0.55;
 export const MAX_FLOOR_ZOOM = 1.85;
 
+export const TABLE_COLOR_PRESETS = [
+  '#0F4C5C',
+  '#256D43',
+  '#C2410C',
+  '#6D28D9',
+  '#B91C1C',
+  '#0284C7',
+  '#D97706',
+  '#334155',
+] as const;
+
+export interface FitUnitSizeParams {
+  containerWidth: number;
+  containerHeight?: number;
+  cols: number;
+  rows: number;
+  boardPadding?: number;
+  bottomReserved?: number;
+  editable?: boolean;
+  fillHeight?: boolean;
+  minBaseUnit?: number;
+  maxBaseUnit?: number;
+}
+
+export function computeFitUnitSize({
+  containerWidth,
+  containerHeight = 0,
+  cols,
+  rows,
+  boardPadding = 16,
+  bottomReserved = 0,
+  editable = false,
+  fillHeight = false,
+  minBaseUnit,
+  maxBaseUnit = 72,
+}: FitUnitSizeParams): number {
+  const safeCols = Math.max(4, cols);
+  const safeRows = Math.max(4, rows);
+  const availableWidth = Math.max(120, containerWidth - boardPadding * 2);
+  const fitWidth = Math.floor(availableWidth / safeCols);
+
+  let fitUnit = fitWidth;
+  if (fillHeight && containerHeight > 0) {
+    const availableHeight = Math.max(
+      120,
+      containerHeight - boardPadding * 2 - bottomReserved
+    );
+    const fitHeight = Math.floor(availableHeight / safeRows);
+    fitUnit = Math.min(fitWidth, fitHeight);
+  }
+
+  const effectiveMin = minBaseUnit ?? (editable ? 26 : 16);
+  return Math.max(effectiveMin, Math.min(maxBaseUnit, fitUnit));
+}
+
 export type FloorElementType = 'WALL' | 'BAR' | 'DOOR' | 'STAIRS' | 'PILLAR';
 
 export interface FloorElement {

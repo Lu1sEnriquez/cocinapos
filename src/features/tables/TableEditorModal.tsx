@@ -11,20 +11,14 @@ import {
   View,
 } from 'react-native';
 import type { SeedDiningTable, TableShape } from '@/data/seed/taqueriaSeed';
-import { getDefaultTableSpan, normalizeTableShape } from '@/domain/tables/floorMap';
+import {
+  getDefaultTableSpan,
+  normalizeTableShape,
+  TABLE_COLOR_PRESETS,
+} from '@/domain/tables/floorMap';
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { TableShapeSvg } from './TableShapeSvg';
-
-const TABLE_COLORS = [
-  '#0F4C5C',
-  '#256D43',
-  '#C2410C',
-  '#6D28D9',
-  '#B91C1C',
-  '#0284C7',
-  '#334155',
-];
 
 const SHAPE_OPTIONS: { id: TableShape; label: string }[] = [
   { id: 'SQUARE', label: 'Cuadrada' },
@@ -88,7 +82,7 @@ function TableEditorForm({
   const [name, setName] = useState(table?.name ?? '');
   const [zone, setZone] = useState(table?.zone ?? defaultZone ?? 'Salón');
   const [capacity, setCapacity] = useState(table?.capacity ?? 4);
-  const [color, setColor] = useState(table?.color ?? TABLE_COLORS[0]);
+  const [color, setColor] = useState(table?.color ?? TABLE_COLOR_PRESETS[0]);
   const [shape, setShape] = useState<TableShape>(initialShape);
   const [spanW, setSpanW] = useState(
     Math.min(maxCols, table?.spanW ?? initialDefaults.spanW)
@@ -404,7 +398,7 @@ function TableEditorForm({
           <View style={styles.field}>
             <Text style={[styles.label, { color: colors.ink }]}>Color</Text>
             <View style={styles.swatchRow}>
-              {TABLE_COLORS.map((hex) => (
+              {TABLE_COLOR_PRESETS.map((hex) => (
                 <Pressable
                   key={hex}
                   onPress={() => setColor(hex)}

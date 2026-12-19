@@ -8,8 +8,10 @@ import {
   ChefHat,
   Clock,
   Layers,
+  Moon,
   MoreVertical,
   RotateCcw,
+  Sun,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -42,7 +44,7 @@ const SLA_WARN_MINUTES = 8;
 const SLA_DANGER_MINUTES = 15;
 
 export default function KdsScreen() {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
   const isWideKds = width >= 900;
   const isCompactHeader = width < 820;
@@ -62,6 +64,7 @@ export default function KdsScreen() {
     kdsStationAssignments,
     bootstrap,
     setLockedDeviceMode,
+    setColorSchemeMode,
     setKdsMode,
     advanceKitchenItem,
     completeKitchenTicket,
@@ -359,6 +362,20 @@ export default function KdsScreen() {
                 />
               </>
             ) : null}
+            <Menu.Item
+              leadingIcon={({ color }) =>
+                isDark ? (
+                  <Sun size={17} color={color} />
+                ) : (
+                  <Moon size={17} color={color} />
+                )
+              }
+              onPress={() => {
+                setKdsMenuOpen(false);
+                setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+              }}
+              title={isDark ? 'Tema claro' : 'Tema oscuro'}
+            />
             <Divider />
             <Menu.Item
               onPress={() => {
