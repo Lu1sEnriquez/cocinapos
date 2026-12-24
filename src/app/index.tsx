@@ -26,6 +26,7 @@ import {
   type ProtectedAction,
 } from '@/domain/auth/pinAuth';
 import { PinPadModal } from '@/features/auth/PinPadModal';
+import { FirstRunSetupModal } from '@/features/onboarding/FirstRunSetupModal';
 import { usePosStore } from '@/store/usePosStore';
 import { APP_BRAND_NAME, AppBrandMark } from '@/ui/AppBrandLogo';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -106,10 +107,12 @@ export default function DeviceStationLauncherScreen() {
     activeStaffId,
     pinSecurity,
     lockedDeviceMode,
+    onboardingCompleted,
     posLayoutPrefs,
     bootstrap,
     setActiveStaff,
     setLockedDeviceMode,
+    completeOnboarding,
   } = usePosStore();
 
   const [pendingOption, setPendingOption] = useState<StationOption | null>(null);
@@ -362,6 +365,15 @@ export default function DeviceStationLauncherScreen() {
         onAuthorized={(member) => {
           setActiveStaff(member.id);
           setSwitchUserOpen(false);
+        }}
+      />
+
+      <FirstRunSetupModal
+        visible={isReady && !lockedDeviceMode && !onboardingCompleted}
+        defaultOrgName={storeProfile.organizationName}
+        defaultStoreName={storeProfile.storeName}
+        onComplete={(input) => {
+          completeOnboarding(input);
         }}
       />
     </SafeAreaView>

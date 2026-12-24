@@ -25,6 +25,7 @@ import type {
 import {
   buildDefaultStaffMembers,
   DEFAULT_PIN_SECURITY_SETTINGS,
+  hasDefaultDemoPins,
   isValidPinFormat,
   type PinSecuritySettings,
   type StaffMember,
@@ -284,6 +285,7 @@ interface PosStoreState {
   activeStaffId: string | null;
   pinSecurity: PinSecuritySettings;
   lockedDeviceMode: DeviceMode | null;
+  onboardingCompleted: boolean;
   printers: PrinterConfig[];
   autoPrintKitchenOnSend: boolean;
   printingJobKeys: Record<string, boolean>;
@@ -334,6 +336,12 @@ interface PosStoreState {
     mode: 'REPLACE' | 'ADD'
   ) => void;
   resetCatalogToDefaultSeed: () => void;
+  completeOnboarding: (input: {
+    organizationName: string;
+    storeName: string;
+    adminPin?: string;
+    menuMode: 'DEMO' | 'BLANK';
+  }) => void;
   checkOrderPrintStatus: (
     order: PersistedOrderRecord,
     kind: ThermalTicketKind
@@ -1199,6 +1207,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       showProductImages,
       posViewMode,
       lockedDeviceMode,
+      onboardingCompleted,
       posLayoutPrefs,
     } = get();
     const payload: StoredUiPrefs = {
@@ -1207,6 +1216,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       showProductImages,
       posViewMode,
       lockedDeviceMode,
+      onboardingCompleted,
       posLayoutPrefs,
     };
     saveStoredUiPrefs(payload);
@@ -1253,6 +1263,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     activeStaffId: null,
     pinSecurity: DEFAULT_PIN_SECURITY_SETTINGS,
     lockedDeviceMode: null,
+    onboardingCompleted: true,
     printers: [],
     autoPrintKitchenOnSend: false,
     printingJobKeys: {},
@@ -1436,15 +1447,28 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers: storeState.customers,
         };
 
+        const hydratedStaff =
+          storeState.staffMembers.length > 0
+            ? storeState.staffMembers
+            : buildDefaultStaffMembers();
+        const hasExistingUsage =
+          orders.length > 0 ||
+          shifts.length > 0 ||
+          Boolean(prefs.lockedDeviceMode) ||
+          !hasDefaultDemoPins(hydratedStaff) ||
+          storeState.storeProfile.organizationName !== 'Taquería El Buen Sabor';
+        const onboardingCompleted =
+          typeof prefs.onboardingCompleted === 'boolean'
+            ? prefs.onboardingCompleted
+            : hasExistingUsage;
+
         // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
         set({
           catalog: hydratedCatalog,
           orders,
           customers: storeState.customers,
-          staffMembers:
-            storeState.staffMembers.length > 0
-              ? storeState.staffMembers
-              : buildDefaultStaffMembers(),
+          staffMembers: hydratedStaff,
+          onboardingCompleted,
           pinSecurity: storeState.pinSecurity,
           printers: storeState.printers,
           autoPrintKitchenOnSend: storeState.autoPrintKitchenOnSend,
@@ -2083,6 +2107,79 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         activePageId: fresh.defaultPages[0]?.id ?? 'ALL',
         kdsStationAssignments: {},
       });
+      broadcastSharedCatalogUpdate('BUNDLE');
+    },
+
+    completeOnboarding: ({ organizationName, storeName, adminPin, menuMode }) => {
+      const state = get();
+      const current = state.catalog;
+      const cleanOrg = organizationName.trim() || state.storeProfile.organizationName;
+      const cleanStore = storeName.trim() || state.storeProfile.storeName;
+      const nowIso = new Date().toISOString();
+
+      const nextProfile: StoreProfile = {
+        ...state.storeProfile,
+        organizationName: cleanOrg,
+        storeName: cleanStore,
+      };
+
+      const nextStaff =
+        adminPin && isValidPinFormat(adminPin)
+          ? state.staffMembers.map((m) =>
+              m.role === 'OWNER'
+                ? { ...m, pin: adminPin.trim(), updatedAt: nowIso }
+                : m
+            )
+          : state.staffMembers;
+
+      const emptyPage: PosPageConfig = {
+        id: 'page-1',
+        name: 'Menú principal',
+        columns: 4,
+        rows: 4,
+        slots: {},
+      };
+
+      if (current && menuMode === 'BLANK') {
+        set({
+          storeProfile: nextProfile,
+          staffMembers: nextStaff,
+          onboardingCompleted: true,
+          catalog: {
+            ...current,
+            organizationName: cleanOrg,
+            storeName: cleanStore,
+            categories: [],
+            products: [],
+            variants: [],
+            overrides: [],
+            modifierGroups: [],
+            modifiers: [],
+            productModifierGroups: [],
+            comboSlots: [],
+            comboSlotOptions: [],
+          },
+          posPages: [emptyPage],
+          activePageId: emptyPage.id,
+          kdsStationAssignments: {},
+        });
+      } else {
+        set({
+          storeProfile: nextProfile,
+          staffMembers: nextStaff,
+          onboardingCompleted: true,
+          ...(current
+            ? {
+                catalog: {
+                  ...current,
+                  organizationName: cleanOrg,
+                  storeName: cleanStore,
+                },
+              }
+            : {}),
+        });
+      }
+      persistUiPrefs();
       broadcastSharedCatalogUpdate('BUNDLE');
     },
 

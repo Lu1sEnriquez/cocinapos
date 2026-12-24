@@ -10,7 +10,6 @@
     "ios": {
       "bundleIdentifier": "com.cocina.pos",
       "buildNumber": "1",
-      "icon": "./assets/expo.icon",
       "infoPlist": {
         "NSCameraUsageDescription": "CocinaPOS usa la cámara para escanear el código QR de vinculación local entre dispositivos y tomar fotos del menú.",
         "NSLocalNetworkUsageDescription": "CocinaPOS usa tu red Wi-Fi local para sincronizar mesas, comandas KDS e imprimir en tiqueteras térmicas sin internet."
@@ -27,11 +26,10 @@
         "BLUETOOTH",
         "BLUETOOTH_ADMIN",
         "BLUETOOTH_CONNECT",
-        "BLUETOOTH_SCAN",
-        "android.permission.CAMERA"
+        "BLUETOOTH_SCAN"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0F4C5C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -47,9 +45,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#0F4C5C",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 120
         }
       ],
       "expo-sqlite",

@@ -57,6 +57,7 @@ export interface LocalDeviceUiPrefs {
   showProductImages?: boolean;
   posViewMode?: PosViewMode;
   lockedDeviceMode?: DeviceMode | null;
+  onboardingCompleted?: boolean;
   posLayoutPrefs?: Partial<PosLayoutPrefs>;
 }
 
@@ -222,6 +223,9 @@ export function extractSlimLocalUiPrefs(
   if (legacy.showProductImages !== undefined) slim.showProductImages = legacy.showProductImages;
   if (legacy.posViewMode !== undefined) slim.posViewMode = legacy.posViewMode;
   if (legacy.lockedDeviceMode !== undefined) slim.lockedDeviceMode = legacy.lockedDeviceMode;
+  if (legacy.onboardingCompleted !== undefined) {
+    slim.onboardingCompleted = legacy.onboardingCompleted;
+  }
   if (legacy.posLayoutPrefs && typeof legacy.posLayoutPrefs === 'object') {
     slim.posLayoutPrefs = migratedFloorGrid
       ? {
