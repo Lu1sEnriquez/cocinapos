@@ -84,6 +84,7 @@ import {
 } from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
+import { PosQuickTourOverlay } from '@/features/onboarding/PosQuickTourOverlay';
 import { FloorMapModal } from '@/features/tables/FloorMapModal';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -129,9 +130,11 @@ export default function PosScreen() {
     staffMembers,
     activeStaffId,
     pinSecurity,
+    posTourCompleted,
     bootstrap,
     setLockedDeviceMode,
     setColorSchemeMode,
+    markPosTourCompleted,
     openShift,
     dismissShiftPrompt,
     updatePosLayoutPrefs,
@@ -3066,6 +3069,15 @@ export default function PosScreen() {
             void action();
           }
         }}
+      />
+
+      <PosQuickTourOverlay
+        visible={
+          isReady &&
+          (Boolean(activeShift) || shiftPromptDismissed) &&
+          !posTourCompleted
+        }
+        onFinish={markPosTourCompleted}
       />
     </SafeAreaView>
   );

@@ -189,6 +189,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     deleteStation,
     assignProductsToStation,
     resetCatalogToDefaultSeed,
+    resetPosTour,
+    reopenOnboarding,
     addStaffMember,
     updateStaffMember,
     addTable,
@@ -1866,6 +1868,36 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               <RotateCcw size={15} color={colors.inkSecondary} />
               <Text style={[styles.resetSectionBtnText, { color: colors.inkSecondary }]}>
                 Restablecer configuración general por defecto
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                resetPosTour();
+                router.push('/pos' as Href);
+              }}
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
+              ]}>
+              <Smartphone size={15} color={colors.primary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.primary }]}>
+                Ver guía rápida del TPV (3 pasos)
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                reopenOnboarding();
+                router.replace('/' as Href);
+              }}
+              style={[
+                styles.resetSectionBtn,
+                { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+              ]}>
+              <Store size={15} color={colors.inkSecondary} />
+              <Text style={[styles.resetSectionBtnText, { color: colors.inkSecondary }]}>
+                Volver a ejecutar configuración inicial
               </Text>
             </Pressable>
 

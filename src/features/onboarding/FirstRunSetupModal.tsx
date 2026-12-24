@@ -2,10 +2,14 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Coffee,
   FilePlus2,
+  Flame,
   ShieldCheck,
   Store,
+  Utensils,
   UtensilsCrossed,
+  Zap,
 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
@@ -19,6 +23,11 @@ import {
   View,
 } from 'react-native';
 import { isValidPinFormat } from '@/domain/auth/pinAuth';
+import {
+  BUSINESS_PRESETS,
+  getBusinessPreset,
+  type BusinessPresetId,
+} from '@/domain/onboarding/presets';
 import { APP_BRAND_NAME, AppBrandMark } from '@/ui/AppBrandLogo';
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
@@ -30,10 +39,18 @@ interface FirstRunSetupModalProps {
   onComplete: (input: {
     organizationName: string;
     storeName: string;
+    businessPresetId: BusinessPresetId;
     adminPin?: string;
     menuMode: 'DEMO' | 'BLANK';
   }) => void;
 }
+
+const PRESET_ICONS: Record<BusinessPresetId, typeof Store> = {
+  TAQUERIA: Flame,
+  RESTAURANT: Utensils,
+  QUICK_SERVICE: Zap,
+  CAFE_BAR: Coffee,
+};
 
 export function FirstRunSetupModal({
   visible,
@@ -45,14 +62,20 @@ export function FirstRunSetupModal({
   const { width } = useWindowDimensions();
   const isFullScreen = width < 720;
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [orgName, setOrgName] = useState(defaultOrgName);
   const [storeName, setStoreName] = useState(defaultStoreName);
+  const [presetId, setPresetId] = useState<BusinessPresetId>('TAQUERIA');
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [menuMode, setMenuMode] = useState<'DEMO' | 'BLANK'>('DEMO');
 
   if (!visible) return null;
+
+  const handleSelectPreset = (nextId: BusinessPresetId) => {
+    setPresetId(nextId);
+    setMenuMode(getBusinessPreset(nextId).defaultMenuMode);
+  };
 
   const handleNext = () => {
     if (step === 1) {
@@ -60,18 +83,25 @@ export function FirstRunSetupModal({
       return;
     }
     if (step === 2) {
+      setStep(3);
+      return;
+    }
+    if (step === 3) {
       const cleanPin = pinInput.trim();
       if (cleanPin.length > 0 && !isValidPinFormat(cleanPin)) {
-        setPinError('Usa entre 4 y 6 dígitos numéricos (o déjalo vacío para cambiarlo después).');
+        setPinError(
+          'Usa entre 4 y 6 dígitos numéricos (o déjalo vacío para cambiarlo después).'
+        );
         return;
       }
       setPinError(null);
-      setStep(3);
+      setStep(4);
       return;
     }
     onComplete({
       organizationName: orgName.trim() || defaultOrgName,
       storeName: storeName.trim() || defaultStoreName,
+      businessPresetId: presetId,
       adminPin: pinInput.trim().length > 0 ? pinInput.trim() : undefined,
       menuMode,
     });
@@ -81,6 +111,7 @@ export function FirstRunSetupModal({
     onComplete({
       organizationName: defaultOrgName,
       storeName: defaultStoreName,
+      businessPresetId: presetId,
       menuMode: 'DEMO',
     });
   };
@@ -110,7 +141,7 @@ export function FirstRunSetupModal({
               Bienvenido a {APP_BRAND_NAME}
             </Text>
             <Text style={[styles.headerSub, { color: colors.inkSecondary }]}>
-              Configuración inicial · Paso {step} de 3
+              Configuración inicial · Paso {step} de 4
             </Text>
           </View>
         </View>
@@ -119,9 +150,9 @@ export function FirstRunSetupModal({
         </Pressable>
       </View>
 
-      {/* Progress dots */}
+      {/* Progress segments */}
       <View style={styles.progressRow}>
-        {[1, 2, 3].map((idx) => (
+        {[1, 2, 3, 4].map((idx) => (
           <View
             key={idx}
             style={[
@@ -191,6 +222,70 @@ export function FirstRunSetupModal({
             </View>
           </View>
         ) : step === 2 ? (
+          <View style={styles.section}>
+            <Text style={[styles.stepTitle, { color: colors.ink }]}>
+              ¿Cómo trabaja tu negocio?
+            </Text>
+            <Text style={[styles.stepDesc, { color: colors.inkSecondary }]}>
+              Ajustamos las pantallas y estaciones en automático. Después puedes cambiar
+              cualquier opción en Configuración.
+            </Text>
+
+            {BUSINESS_PRESETS.map((preset) => {
+              const active = presetId === preset.id;
+              const Icon = PRESET_ICONS[preset.id];
+              return (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => handleSelectPreset(preset.id)}
+                  style={[
+                    styles.optionCard,
+                    {
+                      borderColor: active ? colors.primary : colors.borderStrong,
+                      backgroundColor: active
+                        ? colors.primarySoft
+                        : colors.surfaceSubtle,
+                    },
+                  ]}>
+                  <View
+                    style={[
+                      styles.optionIcon,
+                      {
+                        backgroundColor: active ? colors.primary : colors.surface,
+                      },
+                    ]}>
+                    <Icon
+                      size={20}
+                      color={active ? '#FFFFFF' : colors.inkSecondary}
+                    />
+                  </View>
+                  <View style={styles.optionBody}>
+                    <Text
+                      style={[
+                        styles.optionTitle,
+                        { color: active ? colors.primary : colors.ink },
+                      ]}>
+                      {preset.title}
+                    </Text>
+                    <Text style={[styles.optionDesc, { color: colors.inkSecondary }]}>
+                      {preset.description}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.optionBadge,
+                        { color: active ? colors.primary : colors.inkMuted },
+                      ]}>
+                      {preset.badgeText}
+                    </Text>
+                  </View>
+                  {active ? (
+                    <Check size={18} color={colors.primary} strokeWidth={3} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : step === 3 ? (
           <View style={styles.section}>
             <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
               <ShieldCheck size={24} color={colors.primary} />
@@ -324,7 +419,8 @@ export function FirstRunSetupModal({
                   Empezar en blanco
                 </Text>
                 <Text style={[styles.optionDesc, { color: colors.inkSecondary }]}>
-                  Conserva tipos de pedido, pagos y salas; sin productos de ejemplo.
+                  Conserva tipos de pedido, pagos, salas y estaciones sugeridas; sin
+                  productos de ejemplo.
                 </Text>
               </View>
               {menuMode === 'BLANK' ? (
@@ -342,7 +438,7 @@ export function FirstRunSetupModal({
         ]}>
         {step > 1 ? (
           <Pressable
-            onPress={() => setStep((s) => (s === 3 ? 2 : 1))}
+            onPress={() => setStep((s) => (s === 4 ? 3 : s === 3 ? 2 : 1))}
             style={[
               styles.backBtn,
               {
@@ -359,9 +455,9 @@ export function FirstRunSetupModal({
           onPress={handleNext}
           style={[styles.nextBtn, { backgroundColor: colors.primary }]}>
           <Text style={styles.nextText}>
-            {step === 3 ? 'Comenzar' : 'Continuar'}
+            {step === 4 ? 'Comenzar' : 'Continuar'}
           </Text>
-          {step === 3 ? (
+          {step === 4 ? (
             <Check size={16} color="#FFFFFF" strokeWidth={3} />
           ) : (
             <ArrowRight size={16} color="#FFFFFF" />
@@ -411,8 +507,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   cardModal: {
-    maxWidth: 520,
-    maxHeight: '88%',
+    maxWidth: 540,
+    maxHeight: '90%',
     borderRadius: 18,
     borderWidth: 1,
   },
@@ -476,7 +572,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   section: {
-    gap: 12,
+    gap: 11,
   },
   iconCircle: {
     width: 48,
@@ -528,7 +624,7 @@ const styles = StyleSheet.create({
     gap: 12,
     borderWidth: 1.5,
     borderRadius: 14,
-    padding: 14,
+    padding: 13,
     marginTop: 2,
   },
   optionIcon: {
@@ -551,6 +647,11 @@ const styles = StyleSheet.create({
   optionDesc: {
     fontSize: 12.5,
     lineHeight: 17,
+  },
+  optionBadge: {
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 2,
   },
   footer: {
     flexDirection: 'row',

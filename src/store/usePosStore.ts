@@ -32,6 +32,11 @@ import {
   type StaffRole,
 } from '@/domain/auth/pinAuth';
 import {
+  buildStarterStationsForPreset,
+  getBusinessPreset,
+  type BusinessPresetId,
+} from '@/domain/onboarding/presets';
+import {
   mergeOrderLists,
   normalizeHubWsUrl,
   sanitizeDeviceCode,
@@ -286,6 +291,7 @@ interface PosStoreState {
   pinSecurity: PinSecuritySettings;
   lockedDeviceMode: DeviceMode | null;
   onboardingCompleted: boolean;
+  posTourCompleted: boolean;
   printers: PrinterConfig[];
   autoPrintKitchenOnSend: boolean;
   printingJobKeys: Record<string, boolean>;
@@ -339,9 +345,13 @@ interface PosStoreState {
   completeOnboarding: (input: {
     organizationName: string;
     storeName: string;
+    businessPresetId?: BusinessPresetId;
     adminPin?: string;
     menuMode: 'DEMO' | 'BLANK';
   }) => void;
+  markPosTourCompleted: () => void;
+  resetPosTour: () => void;
+  reopenOnboarding: () => void;
   checkOrderPrintStatus: (
     order: PersistedOrderRecord,
     kind: ThermalTicketKind
@@ -1208,6 +1218,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       posViewMode,
       lockedDeviceMode,
       onboardingCompleted,
+      posTourCompleted,
       posLayoutPrefs,
     } = get();
     const payload: StoredUiPrefs = {
@@ -1217,6 +1228,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       posViewMode,
       lockedDeviceMode,
       onboardingCompleted,
+      posTourCompleted,
       posLayoutPrefs,
     };
     saveStoredUiPrefs(payload);
@@ -1264,6 +1276,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     pinSecurity: DEFAULT_PIN_SECURITY_SETTINGS,
     lockedDeviceMode: null,
     onboardingCompleted: true,
+    posTourCompleted: true,
     printers: [],
     autoPrintKitchenOnSend: false,
     printingJobKeys: {},
@@ -1461,6 +1474,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           typeof prefs.onboardingCompleted === 'boolean'
             ? prefs.onboardingCompleted
             : hasExistingUsage;
+        const posTourCompleted =
+          typeof prefs.posTourCompleted === 'boolean'
+            ? prefs.posTourCompleted
+            : hasExistingUsage;
 
         // Always start on a clean Mostrador quick-sale canvas (open tickets live in "Tickets abiertos")
         set({
@@ -1469,6 +1486,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers: storeState.customers,
           staffMembers: hydratedStaff,
           onboardingCompleted,
+          posTourCompleted,
           pinSecurity: storeState.pinSecurity,
           printers: storeState.printers,
           autoPrintKitchenOnSend: storeState.autoPrintKitchenOnSend,
@@ -2110,18 +2128,29 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate('BUNDLE');
     },
 
-    completeOnboarding: ({ organizationName, storeName, adminPin, menuMode }) => {
+    completeOnboarding: ({
+      organizationName,
+      storeName,
+      businessPresetId,
+      adminPin,
+      menuMode,
+    }) => {
       const state = get();
       const current = state.catalog;
       const cleanOrg = organizationName.trim() || state.storeProfile.organizationName;
       const cleanStore = storeName.trim() || state.storeProfile.storeName;
       const nowIso = new Date().toISOString();
+      const preset = businessPresetId ? getBusinessPreset(businessPresetId) : null;
 
       const nextProfile: StoreProfile = {
         ...state.storeProfile,
         organizationName: cleanOrg,
         storeName: cleanStore,
       };
+
+      const nextLayoutPrefs: PosLayoutPrefs = preset
+        ? { ...state.posLayoutPrefs, ...preset.layoutPatch }
+        : state.posLayoutPrefs;
 
       const nextStaff =
         adminPin && isValidPinFormat(adminPin)
@@ -2141,14 +2170,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       if (current && menuMode === 'BLANK') {
+        const nextStations = preset
+          ? buildStarterStationsForPreset(preset.id, current.storeId)
+          : current.stations;
         set({
           storeProfile: nextProfile,
+          posLayoutPrefs: nextLayoutPrefs,
           staffMembers: nextStaff,
           onboardingCompleted: true,
+          posTourCompleted: false,
           catalog: {
             ...current,
             organizationName: cleanOrg,
             storeName: cleanStore,
+            stations: nextStations,
             categories: [],
             products: [],
             variants: [],
@@ -2166,8 +2201,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       } else {
         set({
           storeProfile: nextProfile,
+          posLayoutPrefs: nextLayoutPrefs,
           staffMembers: nextStaff,
           onboardingCompleted: true,
+          posTourCompleted: false,
           ...(current
             ? {
                 catalog: {
@@ -2181,6 +2218,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
       persistUiPrefs();
       broadcastSharedCatalogUpdate('BUNDLE');
+    },
+
+    markPosTourCompleted: () => {
+      set({ posTourCompleted: true });
+      persistUiPrefs();
+    },
+
+    resetPosTour: () => {
+      set({ posTourCompleted: false });
+      persistUiPrefs();
+    },
+
+    reopenOnboarding: () => {
+      set({ onboardingCompleted: false, lockedDeviceMode: null });
+      persistUiPrefs();
     },
 
     checkOrderPrintStatus: (order, kind) => {
