@@ -9,6 +9,7 @@ import {
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import { StyledQrCode } from '@/features/admin/StyledQrCode';
 import type { StoreProfile } from '@/store/usePosStore';
 import { formatCurrencyCents } from '@/utils/format';
 
@@ -23,6 +24,8 @@ interface ReceiptPaperPreviewProps {
   deviceName?: string | null;
   logoCacheKey?: string;
   showCutLine?: boolean;
+  qrUrl?: string | null;
+  qrLabel?: string | null;
 }
 
 /**
@@ -41,6 +44,8 @@ export function ReceiptPaperPreview({
   deviceName = null,
   logoCacheKey,
   showCutLine = false,
+  qrUrl = null,
+  qrLabel = null,
 }: ReceiptPaperPreviewProps) {
   const { width: viewportWidth } = useWindowDimensions();
   const is58 = paperWidth === 58;
@@ -338,6 +343,30 @@ export function ReceiptPaperPreview({
               ))}
             </View>
           ) : null}
+
+          {/* Online Menu & WhatsApp Order QR */}
+          {qrUrl ? (
+            <View style={styles.qrBlock}>
+              <View style={styles.dottedDividerWide} />
+              {qrLabel ? (
+                <Text style={[styles.qrLabel, is58 && styles.text58]}>
+                  {qrLabel}
+                </Text>
+              ) : null}
+              <StyledQrCode
+                value={qrUrl}
+                size={is58 ? 108 : 132}
+                dotStyle="SQUARE"
+                eyeStyle="SQUARE"
+                fgColor="#111827"
+                bgColor="#FFFFFF"
+                quietZone={2}
+              />
+              <Text style={styles.qrUrlHint} numberOfLines={2}>
+                {qrUrl.replace(/^https?:\/\//i, '')}
+              </Text>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -509,6 +538,29 @@ const styles = StyleSheet.create({
     marginTop: 14,
     alignItems: 'center',
     gap: 1.5,
+  },
+  qrBlock: {
+    marginTop: 12,
+    alignItems: 'center',
+    gap: 6,
+  },
+  dottedDividerWide: {
+    alignSelf: 'stretch',
+    borderBottomWidth: 1,
+    borderStyle: 'dotted',
+    borderColor: '#94A3B8',
+    marginBottom: 4,
+  },
+  qrLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+  },
+  qrUrlHint: {
+    fontSize: 9.5,
+    color: '#4B5563',
+    textAlign: 'center',
   },
   cutLine: {
     marginTop: 16,

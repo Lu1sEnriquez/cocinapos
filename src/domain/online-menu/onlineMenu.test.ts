@@ -9,7 +9,9 @@ import {
   buildWhatsappOrderUrl,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
+  mergeOnlineMenuQrStyle,
   ONLINE_MENU_PROTOCOL,
+  resolveReceiptOnlineMenuQrUrl,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
 } from './onlineMenu';
@@ -290,6 +292,49 @@ describe('onlineMenu domain helpers', () => {
       const url = buildWhatsappOrderUrl('+52 (642) 136-2078', message);
       expect(url.startsWith('https://wa.me/526421362078?text=')).toBe(true);
       expect(decodeURIComponent(url.split('?text=')[1])).toBe(message);
+    });
+  });
+
+  describe('mergeOnlineMenuQrStyle & resolveReceiptOnlineMenuQrUrl', () => {
+    it('normalizes valid hex colors and falls back safely for invalid values', () => {
+      const style = mergeOnlineMenuQrStyle({
+        dotStyle: 'DOTS',
+        eyeStyle: 'CIRCLE',
+        fgColor: '#c2410c',
+        bgColor: 'not-a-color',
+        showLogo: false,
+      });
+      expect(style.dotStyle).toBe('DOTS');
+      expect(style.eyeStyle).toBe('CIRCLE');
+      expect(style.fgColor).toBe('#C2410C');
+      expect(style.bgColor).toBe('#FFFFFF');
+      expect(style.showLogo).toBe(false);
+    });
+
+    it('returns null when disabled and appends ?mesa= when enabled', () => {
+      expect(
+        resolveReceiptOnlineMenuQrUrl({
+          store: { receiptShowOnlineMenuQr: false, organizationName: 'Tacos Luis' },
+          onlineMenuConfig: {
+            publicBaseUrl: 'http://192.168.100.2:4173',
+            slug: 'tacos-luis',
+            lastPublishedUrl: null,
+          },
+          tableName: 'Mesa 4',
+        })
+      ).toBeNull();
+
+      expect(
+        resolveReceiptOnlineMenuQrUrl({
+          store: { receiptShowOnlineMenuQr: true, organizationName: 'Tacos Luis' },
+          onlineMenuConfig: {
+            publicBaseUrl: 'http://192.168.100.2:4173',
+            slug: 'tacos-luis',
+            lastPublishedUrl: null,
+          },
+          tableName: 'Mesa 4',
+        })
+      ).toBe('http://192.168.100.2:4173/tacos-luis?mesa=Mesa%204');
     });
   });
 });

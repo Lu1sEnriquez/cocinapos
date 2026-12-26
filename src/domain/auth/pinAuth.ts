@@ -1,3 +1,6 @@
+import type { DeviceMode } from '@/data/device-config/schemas';
+import type { LanNetworkRole } from '@/domain/sync/localHost';
+
 export type StaffRole = 'OWNER' | 'MANAGER' | 'CASHIER' | 'WAITER' | 'KITCHEN';
 
 export type ProtectedAction =
@@ -127,4 +130,58 @@ export function hasDefaultDemoPins(staff: readonly StaffMember[]): boolean {
   return staff.some(
     (m) => m.isActive && m.role === 'OWNER' && m.pin === '1234'
   );
+}
+
+/**
+ * Backup export/restore exposes full sales, customer phones, costs, and staff data.
+ * Only OWNER or MANAGER on a HOST or STANDALONE device may manage backups — never CLIENT devices.
+ */
+export function canExportOrRestoreBackup(
+  role: StaffRole | null | undefined,
+  networkRole: LanNetworkRole
+): boolean {
+  if (networkRole === 'CLIENT') return false;
+  return role === 'OWNER' || role === 'MANAGER';
+}
+
+/**
+ * Resolves the appropriate active staff member when locking or returning to a dedicated
+ * station (`WAITER`, `KDS`, `DELIVERY`) so an OWNER/MANAGER who just configured the device
+ * never leaves elevated admin permissions active on a waiter or kitchen terminal.
+ */
+export function resolveStationStaffId(params: {
+  deviceMode: DeviceMode;
+  staff: readonly StaffMember[];
+  currentStaffId: string | null;
+}): string | null {
+  const { deviceMode, staff, currentStaffId } = params;
+  const current =
+    staff.find((m) => m.id === currentStaffId && m.isActive) ?? null;
+
+  if (deviceMode === 'POS' || deviceMode === 'ADMIN') {
+    return current?.id ?? null;
+  }
+
+  // If already logged in as a non-elevated staff member allowed on this station, keep them.
+  if (current && current.role !== 'OWNER' && current.role !== 'MANAGER') {
+    return current.id;
+  }
+
+  // Downgrade elevated OWNER/MANAGER session to the station's matching operational role.
+  if (deviceMode === 'WAITER') {
+    const waiter = staff.find((m) => m.isActive && m.role === 'WAITER');
+    return waiter?.id ?? null;
+  }
+  if (deviceMode === 'KDS') {
+    const kitchen = staff.find((m) => m.isActive && m.role === 'KITCHEN');
+    return kitchen?.id ?? null;
+  }
+  if (deviceMode === 'DELIVERY') {
+    const deliveryStaff =
+      staff.find((m) => m.isActive && m.role === 'KITCHEN') ??
+      staff.find((m) => m.isActive && m.role === 'WAITER');
+    return deliveryStaff?.id ?? null;
+  }
+
+  return null;
 }

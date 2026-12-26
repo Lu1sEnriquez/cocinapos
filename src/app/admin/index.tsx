@@ -46,7 +46,12 @@ import {
 } from 'react-native';
 import { Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import type { PosViewMode } from '@/data/device-config/schemas';
+import type { DeviceMode, PosViewMode } from '@/data/device-config/schemas';
+import {
+  canExportOrRestoreBackup,
+  canRolePerformAction,
+  resolveStationStaffId,
+} from '@/domain/auth/pinAuth';
 import { DEFAULT_THERMAL_LOGO_OPTIONS } from '@/domain/printing/thermalLogo';
 import {
   buildNextTableName,
@@ -67,6 +72,7 @@ import {
 import { StationsManagerPanel } from '@/features/admin/StationsManagerPanel';
 import { TaxChargesPanel } from '@/features/admin/TaxChargesPanel';
 import { TeamPinPanel } from '@/features/admin/TeamPinPanel';
+import { PinPadModal } from '@/features/auth/PinPadModal';
 import { FloorMapEditorModal } from '@/features/tables/FloorMapEditorModal';
 import { TableEditorModal } from '@/features/tables/TableEditorModal';
 import {
@@ -151,6 +157,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     onlineMenuConfig,
     posLayoutPrefs,
     staffMembers,
+    activeStaffId,
+    lockedDeviceMode,
     pinSecurity,
     lanConfig,
     lanConnectionState,
@@ -186,6 +194,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     triggerManualSync,
     exportStoreBackup,
     importStoreBackup,
+    unlinkAndWipeClientDevice,
+    setActiveStaff,
     setAutoPrintKitchenOnSend,
     addPrinter,
     updatePrinter,
@@ -301,6 +311,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     draftReceipt.receiptShowAddress !== savedReceipt.receiptShowAddress ||
     draftReceipt.receiptShowPhone !== savedReceipt.receiptShowPhone ||
     draftReceipt.receiptShowOrderNotes !== savedReceipt.receiptShowOrderNotes ||
+    draftReceipt.receiptShowOnlineMenuQr !== savedReceipt.receiptShowOnlineMenuQr ||
+    draftReceipt.receiptOnlineMenuQrLabel.trim() !==
+      savedReceipt.receiptOnlineMenuQrLabel.trim() ||
     draftReceipt.thermalLogoSourceUrl !== savedReceipt.thermalLogoSourceUrl ||
     draftReceipt.thermalLogoMode !== savedReceipt.thermalLogoMode ||
     draftReceipt.thermalLogoThreshold !== savedReceipt.thermalLogoThreshold ||
@@ -406,6 +419,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         receiptShowAddress: draftReceipt.receiptShowAddress,
         receiptShowPhone: draftReceipt.receiptShowPhone,
         receiptShowOrderNotes: draftReceipt.receiptShowOrderNotes,
+        receiptShowOnlineMenuQr: draftReceipt.receiptShowOnlineMenuQr,
+        receiptOnlineMenuQrLabel:
+          draftReceipt.receiptOnlineMenuQrLabel.trim(),
         thermalLogoSourceUrl: draftReceipt.thermalLogoSourceUrl,
         thermalLogoMode: draftReceipt.thermalLogoMode,
         thermalLogoThreshold: draftReceipt.thermalLogoThreshold,
@@ -530,6 +546,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           receiptShowAddress: true,
           receiptShowPhone: true,
           receiptShowOrderNotes: false,
+          receiptShowOnlineMenuQr: false,
+          receiptOnlineMenuQrLabel: 'Escanea para ver el menú y pedir por WhatsApp',
           thermalLogoSourceUrl: null,
           thermalLogoMode: DEFAULT_THERMAL_LOGO_OPTIONS.mode,
           thermalLogoThreshold: DEFAULT_THERMAL_LOGO_OPTIONS.threshold,
@@ -559,8 +577,37 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     );
   };
 
+  const activeStaff =
+    staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
+
+  const canManageBackup = canExportOrRestoreBackup(
+    activeStaff?.role,
+    lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE')
+  );
+
+  const backStationMeta: { href: Href; label: string; mode: DeviceMode } =
+    lockedDeviceMode === 'WAITER'
+      ? { href: '/waiter', label: 'Mesero', mode: 'WAITER' }
+      : lockedDeviceMode === 'KDS'
+        ? { href: '/kds', label: 'Cocina', mode: 'KDS' }
+        : lockedDeviceMode === 'DELIVERY'
+          ? { href: '/delivery', label: 'Entrega', mode: 'DELIVERY' }
+          : { href: '/pos', label: 'Ventas', mode: 'POS' };
+
   const handleGoBack = () => {
-    router.replace('/pos');
+    if (
+      pinSecurity.pinLockEnabled &&
+      pinSecurity.lockDeviceMode &&
+      backStationMeta.mode !== 'POS'
+    ) {
+      const nextStaffId = resolveStationStaffId({
+        deviceMode: backStationMeta.mode,
+        staff: staffMembers,
+        currentStaffId: activeStaffId,
+      });
+      setActiveStaff(nextStaffId);
+    }
+    router.replace(backStationMeta.href);
   };
 
   const handleUploadLogo = async () => {
@@ -761,7 +808,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           hitSlop={8}>
           <ArrowLeft size={18} color="#FFFFFF" />
           <Text style={styles.backText}>
-            {!isWide && selectedSection !== null ? 'Configuración' : 'Ventas'}
+            {!isWide && selectedSection !== null
+              ? 'Configuración'
+              : backStationMeta.label}
           </Text>
         </Pressable>
 
@@ -1162,6 +1211,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {activeTab === 'RECEIPT' ? (
           <ReceiptConfigPanel
             storeProfile={storeProfile}
+            onlineMenuConfig={onlineMenuConfig}
             storeId={catalog.storeId}
             defaultPaperWidthMm={posLayoutPrefs.thermalPaperWidth}
             draft={draftReceipt}
@@ -2194,6 +2244,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             nativeHostClientsCount={nativeHostClientsCount}
             nativeHostError={nativeHostError}
             connectedDevices={connectedDevices}
+            canManageBackup={canManageBackup}
             onSetNetworkRole={setNetworkRole}
             onWaitForConnection={waitForLanConnection}
             onUpdateConfig={updateLanConfig}
@@ -2201,6 +2252,13 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             onSyncNow={triggerManualSync}
             onExportBackup={exportStoreBackup}
             onImportBackup={importStoreBackup}
+            onUnlinkAndWipeClient={async () => {
+              const res = await unlinkAndWipeClientDevice();
+              if (res.ok) {
+                router.replace('/');
+              }
+              return res;
+            }}
             onToast={setToast}
           />
         ) : null}
@@ -2545,6 +2603,11 @@ export default function StoreSettingsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const isReady = usePosStore((s) => s.isReady);
   const catalog = usePosStore((s) => s.catalog);
+  const staffMembers = usePosStore((s) => s.staffMembers);
+  const activeStaffId = usePosStore((s) => s.activeStaffId);
+  const pinSecurity = usePosStore((s) => s.pinSecurity);
+  const lockedDeviceMode = usePosStore((s) => s.lockedDeviceMode);
+  const setActiveStaff = usePosStore((s) => s.setActiveStaff);
   const bootstrap = usePosStore((s) => s.bootstrap);
 
   useEffect(() => {
@@ -2560,6 +2623,39 @@ export default function StoreSettingsScreen() {
     return (
       <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.primary} />
+      </SafeAreaView>
+    );
+  }
+
+  const activeStaff =
+    staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
+  const isAuthorizedForAdmin =
+    !pinSecurity.pinLockEnabled ||
+    (activeStaff !== null &&
+      canRolePerformAction(activeStaff.role, 'OPEN_MODE_ADMIN'));
+
+  if (!isAuthorizedForAdmin) {
+    const returnHref: Href =
+      lockedDeviceMode === 'WAITER'
+        ? '/waiter'
+        : lockedDeviceMode === 'KDS'
+          ? '/kds'
+          : lockedDeviceMode === 'DELIVERY'
+            ? '/delivery'
+            : '/pos';
+    return (
+      <SafeAreaView style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <PinPadModal
+          visible
+          title="Acceso a Configuración"
+          subtitle="Ingresa un PIN de Dueño o Gerente para administrar este equipo."
+          requiredAction="OPEN_MODE_ADMIN"
+          staffMembers={staffMembers}
+          onClose={() => router.replace(returnHref)}
+          onAuthorized={(member) => {
+            setActiveStaff(member.id);
+          }}
+        />
       </SafeAreaView>
     );
   }

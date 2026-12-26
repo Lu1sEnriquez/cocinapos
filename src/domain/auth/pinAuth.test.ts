@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   authenticateByPin,
   buildDefaultStaffMembers,
+  canExportOrRestoreBackup,
   canRolePerformAction,
   hasDefaultDemoPins,
   isValidPinFormat,
+  resolveStationStaffId,
 } from './pinAuth';
 
 describe('pinAuth domain helpers', () => {
@@ -62,5 +64,66 @@ describe('pinAuth domain helpers', () => {
       m.role === 'OWNER' ? { ...m, pin: '9988' } : m
     );
     expect(hasDefaultDemoPins(changed)).toBe(false);
+  });
+
+  it('allows backups only for OWNER/MANAGER on HOST or STANDALONE devices', () => {
+    expect(canExportOrRestoreBackup('OWNER', 'HOST')).toBe(true);
+    expect(canExportOrRestoreBackup('MANAGER', 'STANDALONE')).toBe(true);
+    expect(canExportOrRestoreBackup('OWNER', 'CLIENT')).toBe(false);
+    expect(canExportOrRestoreBackup('MANAGER', 'CLIENT')).toBe(false);
+    expect(canExportOrRestoreBackup('CASHIER', 'HOST')).toBe(false);
+    expect(canExportOrRestoreBackup('WAITER', 'STANDALONE')).toBe(false);
+    expect(canExportOrRestoreBackup(null, 'HOST')).toBe(false);
+  });
+
+  it('downgrades OWNER/MANAGER session when locking or returning to WAITER/KDS/DELIVERY stations', () => {
+    const staff = buildDefaultStaffMembers();
+    const owner = staff.find((m) => m.role === 'OWNER')!;
+    const waiter = staff.find((m) => m.role === 'WAITER')!;
+    const kitchen = staff.find((m) => m.role === 'KITCHEN')!;
+
+    expect(
+      resolveStationStaffId({
+        deviceMode: 'WAITER',
+        staff,
+        currentStaffId: owner.id,
+      })
+    ).toBe(waiter.id);
+
+    expect(
+      resolveStationStaffId({
+        deviceMode: 'KDS',
+        staff,
+        currentStaffId: owner.id,
+      })
+    ).toBe(kitchen.id);
+
+    // Keeps existing waiter when already a waiter
+    expect(
+      resolveStationStaffId({
+        deviceMode: 'WAITER',
+        staff,
+        currentStaffId: waiter.id,
+      })
+    ).toBe(waiter.id);
+
+    // Keeps owner for POS and ADMIN
+    expect(
+      resolveStationStaffId({
+        deviceMode: 'POS',
+        staff,
+        currentStaffId: owner.id,
+      })
+    ).toBe(owner.id);
+
+    // Falls back to null (forcing PIN) if no active waiter exists
+    const noWaiters = staff.filter((m) => m.role !== 'WAITER');
+    expect(
+      resolveStationStaffId({
+        deviceMode: 'WAITER',
+        staff: noWaiters,
+        currentStaffId: owner.id,
+      })
+    ).toBeNull();
   });
 });

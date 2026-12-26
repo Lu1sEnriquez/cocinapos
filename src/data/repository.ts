@@ -41,6 +41,8 @@ export interface StoreProfile {
   receiptShowAddress?: boolean;
   receiptShowPhone?: boolean;
   receiptShowOrderNotes?: boolean;
+  receiptShowOnlineMenuQr?: boolean;
+  receiptOnlineMenuQrLabel?: string;
   thermalLogoSourceUrl?: string | null;
   thermalLogoMode?: ThermalLogoMode;
   thermalLogoThreshold?: number;
@@ -210,6 +212,7 @@ export interface PosRepository {
   saveShift(storeId: string, shift: ShiftRecord): Promise<void>;
   saveCashMovement(shiftId: string, movement: CashMovementRecord): Promise<void>;
   saveRefund(refund: RefundRecord, paymentMethodId: string): Promise<void>;
+  wipeTransactionalData?(): Promise<void>;
   loadLocalConfig(key: string): Promise<string | null>;
   saveLocalConfig(key: string, valueJson: string): Promise<void>;
 }

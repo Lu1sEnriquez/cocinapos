@@ -6,12 +6,16 @@ import {
   Database,
   Download,
   FileUp,
+  Lock,
   Pencil,
   QrCode,
   Radio,
   RefreshCw,
   Share2,
+  ShieldAlert,
   Smartphone,
+  Trash2,
+  Unlock,
   Upload,
   Wifi,
   X,
@@ -43,6 +47,7 @@ import {
   type ConnectedLanDevice,
   type LanNetworkRole,
 } from '@/domain/sync/localHost';
+import { showAppAlert } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { PairingQrCard, QrScannerModal } from './PairingQrComponents';
 
@@ -59,6 +64,7 @@ interface LanSyncPanelProps {
   nativeHostClientsCount: number;
   nativeHostError: string | null;
   connectedDevices: readonly ConnectedLanDevice[];
+  canManageBackup?: boolean;
   onSetNetworkRole: (
     role: LanNetworkRole,
     options?: { hubUrl?: string; port?: number }
@@ -79,6 +85,7 @@ interface LanSyncPanelProps {
   onImportBackup?: (
     rawJson: string
   ) => Promise<{ ok: boolean; error?: string; summary?: string }>;
+  onUnlinkAndWipeClient?: () => Promise<{ ok: boolean; error?: string }>;
   onToast: (message: string) => void;
 }
 
@@ -103,6 +110,7 @@ export function LanSyncPanel({
   nativeHostClientsCount,
   nativeHostError,
   connectedDevices,
+  canManageBackup = false,
   onSetNetworkRole,
   onWaitForConnection,
   onUpdateConfig,
@@ -110,6 +118,7 @@ export function LanSyncPanel({
   onSyncNow,
   onExportBackup,
   onImportBackup,
+  onUnlinkAndWipeClient,
   onToast,
 }: LanSyncPanelProps) {
   const { colors } = useAppTheme();
@@ -169,6 +178,9 @@ export function LanSyncPanel({
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [connectionConfigUnlocked, setConnectionConfigUnlocked] = useState(false);
+  const [hostQrModalOpen, setHostQrModalOpen] = useState(false);
+  const [unlinkingClient, setUnlinkingClient] = useState(false);
 
   const localIpDisplay = useMemo(() => {
     if (nativeHostIp && nativeHostIp.trim().length > 0) {
@@ -299,6 +311,58 @@ export function LanSyncPanel({
     }
   })();
 
+  const isConnectedLocked =
+    (currentRole === 'CLIENT' && connectionState === 'CONNECTED') ||
+    (currentRole === 'HOST' && (nativeHostRunning || !shareableHostMeta.isLocalhost));
+  const showConnectionControls = !isConnectedLocked || connectionConfigUnlocked;
+
+  const handleRequestUnlockConnection = () => {
+    showAppAlert({
+      title: '¿Cambiar conexión o rol de red?',
+      message:
+        currentRole === 'HOST'
+          ? 'Este equipo está funcionando como Anfitrión. Cambiar su rol desconectará a los meseros y pantallas de cocina enlazadas.'
+          : `Este equipo ya está conectado a ${storeName}. ¿Quieres desbloquear el selector de rol, el escáner QR y la IP para reconfigurarlo?`,
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Desbloquear',
+          style: 'destructive',
+          onPress: () => setConnectionConfigUnlocked(true),
+        },
+      ],
+    });
+  };
+
+  const handleRequestUnlinkAndWipe = () => {
+    if (!onUnlinkAndWipeClient || unlinkingClient) return;
+    showAppAlert({
+      title: 'Desvincular y borrar datos del equipo',
+      message:
+        'Este dispositivo se desconectará del local y se eliminarán los pedidos, clientes, catálogo y PINs locales para que no queden datos del negocio en este teléfono. ¿Continuar?',
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Desvincular y borrar',
+          style: 'destructive',
+          onPress: () => {
+            setUnlinkingClient(true);
+            void onUnlinkAndWipeClient()
+              .then((res) => {
+                if (!res.ok) {
+                  onToast(res.error ?? 'No se pudo desvincular el equipo.');
+                } else {
+                  setConnectionConfigUnlocked(false);
+                  onToast('Equipo desvinculado y datos locales eliminados.');
+                }
+              })
+              .finally(() => setUnlinkingClient(false));
+          },
+        },
+      ],
+    });
+  };
+
   const handleSelectRole = async (nextRole: LanNetworkRole) => {
     if (switchingRole || nextRole === currentRole) return;
     setSwitchingRole(true);
@@ -312,10 +376,13 @@ export function LanSyncPanel({
       } else if (res.error) {
         onToast(res.error);
       } else if (nextRole === 'STANDALONE') {
+        setConnectionConfigUnlocked(false);
         onToast('Modo individual activado (1 solo equipo)');
       } else if (nextRole === 'HOST') {
+        setConnectionConfigUnlocked(false);
         onToast('Este dispositivo ahora es el Anfitrión del local');
       } else {
+        setConnectionConfigUnlocked(true);
         onToast('Modo Cliente listo · escanea el QR del Anfitrión');
       }
     } finally {
@@ -350,6 +417,7 @@ export function LanSyncPanel({
       hubUrl: cleanUrl,
     });
     onReconnect();
+    setConnectionConfigUnlocked(false);
     onToast(`Conectando a ${displayIp}`);
   };
 
@@ -637,19 +705,57 @@ export function LanSyncPanel({
         ) : null}
       </View>
 
-      {/* Adaptable 3-mode Selector */}
+      {/* Connection Status + Locked / Adaptable 3-mode Selector */}
       <View
         style={[
           styles.panel,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
-        <Text style={[styles.panelTitle, { color: colors.ink }]}>
-          ¿Cómo trabajará este dispositivo?
-        </Text>
-        <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-          1 sola app adaptable: úsala sola en una tablet con tiquetera o enlaza meseros y
-          cocina por Wi-Fi local sin computadora.
-        </Text>
+        <View style={styles.connectedHeader}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.panelTitle, { color: colors.ink }]}>
+              {showConnectionControls
+                ? '¿Cómo trabajará este dispositivo?'
+                : 'Conexión de red local'}
+            </Text>
+            <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+              {showConnectionControls
+                ? '1 sola app adaptable: úsala sola en una tablet con tiquetera o enlaza meseros y cocina por Wi-Fi local sin computadora.'
+                : 'Configuración protegida mientras el equipo está enlazado para evitar desconexiones accidentales.'}
+            </Text>
+          </View>
+          {isConnectedLocked ? (
+            <View
+              style={[
+                styles.lockStatusPill,
+                {
+                  backgroundColor: showConnectionControls
+                    ? colors.warningSoft
+                    : colors.successSoft,
+                  borderColor: showConnectionControls
+                    ? colors.warningBorder
+                    : colors.successBorder,
+                },
+              ]}>
+              {showConnectionControls ? (
+                <Unlock size={13} color={colors.warning} />
+              ) : (
+                <Lock size={13} color={colors.success} />
+              )}
+              <Text
+                style={[
+                  styles.lockStatusPillText,
+                  {
+                    color: showConnectionControls
+                      ? colors.warning
+                      : colors.success,
+                  },
+                ]}>
+                {showConnectionControls ? 'Editable' : 'Bloqueado'}
+              </Text>
+            </View>
+          ) : null}
+        </View>
 
         <View
           style={[
@@ -685,77 +791,131 @@ export function LanSyncPanel({
           </View>
         </View>
 
-        <View style={styles.rolesStack}>
-          {(
-            [
-              {
-                id: 'STANDALONE' as const,
-                title: 'Solo este equipo',
-                desc: '1 tablet o celular + tiquetera térmica directa (sin sincronizar con otros).',
-                icon: Smartphone,
-              },
-              {
-                id: 'HOST' as const,
-                title: 'Anfitrión del local (compartir por QR)',
-                desc: 'Coordina mesas, comandas e impresora Bluetooth compartida para meseros y cocina.',
-                icon: Radio,
-              },
-              {
-                id: 'CLIENT' as const,
-                title: 'Unirse a un local existente',
-                desc: 'Para celulares de mesero, caja extra o pantalla de cocina (escanea el QR).',
-                icon: Wifi,
-              },
-            ] as const
-          ).map((opt) => {
-            const active = currentRole === opt.id;
-            const Icon = opt.icon;
-            return (
+        {!showConnectionControls ? (
+          <View style={styles.lockedActionsRow}>
+            {currentRole === 'HOST' && !shareableHostMeta.isLocalhost ? (
               <Pressable
-                key={opt.id}
-                disabled={switchingRole}
-                onPress={() => void handleSelectRole(opt.id)}
-                style={[
-                  styles.roleCard,
+                onPress={() => setHostQrModalOpen(true)}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  { flex: 1, backgroundColor: colors.primary },
+                  pressed && { opacity: 0.88 },
+                ]}>
+                <QrCode size={16} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>
+                  Vincular otro equipo (QR)
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={handleRequestUnlockConnection}
+              style={({ pressed }) => [
+                styles.unlockBtn,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+                pressed && { opacity: 0.85 },
+              ]}>
+              <Unlock size={15} color={colors.inkSecondary} />
+              <Text style={[styles.unlockBtnText, { color: colors.ink }]}>
+                Cambiar rol o conexión
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <View style={styles.rolesStack}>
+              {(
+                [
                   {
-                    borderColor: active ? colors.primary : colors.borderStrong,
-                    backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                    id: 'STANDALONE' as const,
+                    title: 'Solo este equipo',
+                    desc: '1 tablet o celular + tiquetera térmica directa (sin sincronizar con otros).',
+                    icon: Smartphone,
+                  },
+                  {
+                    id: 'HOST' as const,
+                    title: 'Anfitrión del local (compartir por QR)',
+                    desc: 'Coordina mesas, comandas e impresora Bluetooth compartida para meseros y cocina.',
+                    icon: Radio,
+                  },
+                  {
+                    id: 'CLIENT' as const,
+                    title: 'Unirse a un local existente',
+                    desc: 'Para celulares de mesero, caja extra o pantalla de cocina (escanea el QR).',
+                    icon: Wifi,
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = currentRole === opt.id;
+                const Icon = opt.icon;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    disabled={switchingRole}
+                    onPress={() => void handleSelectRole(opt.id)}
+                    style={[
+                      styles.roleCard,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <View
+                      style={[
+                        styles.roleIconWrap,
+                        {
+                          backgroundColor: active ? colors.primary : colors.surface,
+                        },
+                      ]}>
+                      <Icon size={18} color={active ? '#FFFFFF' : colors.inkSecondary} />
+                    </View>
+                    <View style={styles.roleBody}>
+                      <Text
+                        style={[
+                          styles.roleTitle,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {opt.title}
+                      </Text>
+                      <Text style={[styles.roleDesc, { color: colors.inkSecondary }]}>
+                        {opt.desc}
+                      </Text>
+                    </View>
+                    {active ? (
+                      <View style={[styles.roleCheck, { backgroundColor: colors.primary }]}>
+                        <Check size={12} color="#FFFFFF" strokeWidth={3} />
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {isConnectedLocked ? (
+              <Pressable
+                onPress={() => setConnectionConfigUnlocked(false)}
+                style={[
+                  styles.unlockBtn,
+                  {
+                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.primarySoft,
                   },
                 ]}>
-                <View
-                  style={[
-                    styles.roleIconWrap,
-                    {
-                      backgroundColor: active ? colors.primary : colors.surface,
-                    },
-                  ]}>
-                  <Icon size={18} color={active ? '#FFFFFF' : colors.inkSecondary} />
-                </View>
-                <View style={styles.roleBody}>
-                  <Text
-                    style={[
-                      styles.roleTitle,
-                      { color: active ? colors.primary : colors.ink },
-                    ]}>
-                    {opt.title}
-                  </Text>
-                  <Text style={[styles.roleDesc, { color: colors.inkSecondary }]}>
-                    {opt.desc}
-                  </Text>
-                </View>
-                {active ? (
-                  <View style={[styles.roleCheck, { backgroundColor: colors.primary }]}>
-                    <Check size={12} color="#FFFFFF" strokeWidth={3} />
-                  </View>
-                ) : null}
+                <Lock size={15} color={colors.primary} />
+                <Text style={[styles.unlockBtnText, { color: colors.primary }]}>
+                  Listo · Volver a bloquear configuración
+                </Text>
               </Pressable>
-            );
-          })}
-        </View>
+            ) : null}
+          </>
+        )}
       </View>
 
-      {/* HOST QR Pairing Card */}
-      {currentRole === 'HOST' ? (
+      {/* HOST QR Pairing Card (shown inline only when unlocked or localhost warning) */}
+      {currentRole === 'HOST' && (showConnectionControls || shareableHostMeta.isLocalhost) ? (
         <View
           style={[
             styles.panel,
@@ -817,8 +977,8 @@ export function LanSyncPanel({
         </View>
       ) : null}
 
-      {/* CLIENT Quick QR Scan + Direct IP (port 8787 optional) */}
-      {currentRole === 'CLIENT' ? (
+      {/* CLIENT Quick QR Scan + Direct IP (hidden once connected unless unlocked) */}
+      {currentRole === 'CLIENT' && showConnectionControls ? (
         <View
           style={[
             styles.panel,
@@ -1080,7 +1240,7 @@ export function LanSyncPanel({
       })() : null}
 
       {/* Optional manual hub address when hosting without native server (e.g. Expo Go / Web) */}
-      {currentRole === 'HOST' && !nativeHostRunning ? (
+      {currentRole === 'HOST' && !nativeHostRunning && showConnectionControls ? (
         <View
           style={[
             styles.panel,
@@ -1120,7 +1280,7 @@ export function LanSyncPanel({
         </View>
       ) : null}
 
-      {/* Local Database Backup / Restore & One-Tap Host Snapshot Download */}
+      {/* Local Database Backup / Restore (HOST / STANDALONE + OWNER/MANAGER ONLY) or Client Sync/Wipe */}
       <View
         style={[
           styles.panel,
@@ -1136,82 +1296,171 @@ export function LanSyncPanel({
           </View>
           <View style={styles.identityInfoCol}>
             <Text style={[styles.panelTitle, { color: colors.ink }]}>
-              Respaldo y datos locales
+              {currentRole === 'CLIENT'
+                ? 'Datos sincronizados del equipo'
+                : 'Respaldo y datos locales'}
             </Text>
             <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-              Guarda una copia completa de tu menú, pedidos, clientes, turnos e
-              impresoras, o restaura un respaldo en otro equipo.
+              {currentRole === 'CLIENT'
+                ? 'Por seguridad, exportar o restaurar la base completa solo está permitido desde el equipo Anfitrión.'
+                : 'Guarda una copia completa de tu menú, pedidos, clientes, turnos e impresoras, o restaura un respaldo en otro equipo.'}
             </Text>
           </View>
         </View>
 
         {currentRole === 'CLIENT' ? (
-          <Pressable
-            disabled={downloadingSnapshot}
-            onPress={() => void handleDownloadHostSnapshot()}
-            style={({ pressed }) => [
-              styles.primaryBtn,
+          <View style={{ gap: 10 }}>
+            <Pressable
+              disabled={downloadingSnapshot}
+              onPress={() => void handleDownloadHostSnapshot()}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                {
+                  backgroundColor: colors.primary,
+                  opacity: downloadingSnapshot ? 0.65 : 1,
+                },
+                pressed && { opacity: 0.88 },
+              ]}>
+              {downloadingSnapshot ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <CloudDownload size={16} color="#FFFFFF" />
+              )}
+              <Text style={styles.primaryBtnText}>
+                {downloadingSnapshot
+                  ? 'Actualizando catálogo y mesas...'
+                  : 'Actualizar datos desde el Anfitrión'}
+              </Text>
+            </Pressable>
+
+            {onUnlinkAndWipeClient ? (
+              <Pressable
+                disabled={unlinkingClient}
+                onPress={handleRequestUnlinkAndWipe}
+                style={({ pressed }) => [
+                  styles.backupActionBtn,
+                  {
+                    borderColor: colors.dangerBorder,
+                    backgroundColor: colors.dangerSoft,
+                    opacity: unlinkingClient ? 0.6 : 1,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}>
+                {unlinkingClient ? (
+                  <ActivityIndicator size="small" color={colors.danger} />
+                ) : (
+                  <Trash2 size={16} color={colors.danger} />
+                )}
+                <Text style={[styles.backupActionText, { color: colors.danger }]}>
+                  {unlinkingClient
+                    ? 'Desvinculando y limpiando...'
+                    : 'Desvincular y borrar datos de este equipo'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : canManageBackup ? (
+          <View style={styles.backupButtonsRow}>
+            {onExportBackup ? (
+              <Pressable
+                onPress={() => void handleExportBackup()}
+                style={({ pressed }) => [
+                  styles.backupActionBtn,
+                  {
+                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.primarySoft,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}>
+                <Download size={16} color={colors.primary} />
+                <Text style={[styles.backupActionText, { color: colors.primary }]}>
+                  Exportar respaldo (JSON)
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {onImportBackup ? (
+              <Pressable
+                onPress={() => {
+                  setRestoreError(null);
+                  setRestoreConfirmed(false);
+                  setRestoreModalOpen(true);
+                }}
+                style={({ pressed }) => [
+                  styles.backupActionBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                  pressed && { opacity: 0.85 },
+                ]}>
+                <Upload size={16} color={colors.ink} />
+                <Text style={[styles.backupActionText, { color: colors.ink }]}>
+                  Restaurar desde respaldo
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.warningBox,
               {
-                backgroundColor: colors.primary,
-                opacity: downloadingSnapshot ? 0.65 : 1,
+                backgroundColor: colors.warningSoft,
+                borderColor: colors.warningBorder,
               },
-              pressed && { opacity: 0.88 },
             ]}>
-            {downloadingSnapshot ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <CloudDownload size={16} color="#FFFFFF" />
-            )}
-            <Text style={styles.primaryBtnText}>
-              {downloadingSnapshot
-                ? 'Descargando base del Anfitrión...'
-                : 'Descargar base completa del Anfitrión'}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.backupButtonsRow}>
-          {onExportBackup ? (
-            <Pressable
-              onPress={() => void handleExportBackup()}
-              style={({ pressed }) => [
-                styles.backupActionBtn,
-                {
-                  borderColor: colors.primaryBorder,
-                  backgroundColor: colors.primarySoft,
-                },
-                pressed && { opacity: 0.85 },
-              ]}>
-              <Download size={16} color={colors.primary} />
-              <Text style={[styles.backupActionText, { color: colors.primary }]}>
-                Exportar respaldo (JSON)
+            <ShieldAlert size={16} color={colors.warning} />
+            <View style={styles.warningTextCol}>
+              <Text style={[styles.warningTitle, { color: colors.warning }]}>
+                Respaldo restringido a Dueño o Gerente
               </Text>
-            </Pressable>
-          ) : null}
-
-          {onImportBackup ? (
-            <Pressable
-              onPress={() => {
-                setRestoreError(null);
-                setRestoreConfirmed(false);
-                setRestoreModalOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.backupActionBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-                pressed && { opacity: 0.85 },
-              ]}>
-              <Upload size={16} color={colors.ink} />
-              <Text style={[styles.backupActionText, { color: colors.ink }]}>
-                Restaurar desde respaldo
+              <Text style={[styles.warningSub, { color: colors.inkSecondary }]}>
+                Inicia sesión con un PIN de Dueño o Gerente en el equipo
+                Anfitrión para exportar o restaurar la base de datos.
               </Text>
-            </Pressable>
-          ) : null}
-        </View>
+            </View>
+          </View>
+        )}
       </View>
+
+      {/* Host Pairing QR Modal (keeps connected HOST screen uncluttered) */}
+      <Modal
+        visible={hostQrModalOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setHostQrModalOpen(false)}>
+        <ModalSafeAreaView
+          style={[styles.backupModalScreen, { backgroundColor: colors.canvas }]}>
+          <View style={[styles.backupModalHeader, { backgroundColor: colors.primary }]}>
+            <Pressable
+              onPress={() => setHostQrModalOpen(false)}
+              style={styles.backupModalCloseBtn}
+              hitSlop={8}>
+              <X size={20} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.backupModalHeaderTextCol}>
+              <Text style={styles.backupModalHeaderTitle}>
+                Vincular otro dispositivo
+              </Text>
+              <Text style={styles.backupModalHeaderSub}>
+                Escanea desde el celular de mesero o pantalla de cocina
+              </Text>
+            </View>
+          </View>
+          <ScrollView contentContainerStyle={styles.backupModalContent}>
+            <PairingQrCard
+              payload={pairingQrPayload}
+              displayAddress={shareableHostMeta.displayAddress}
+              subtitle={
+                nativeHostRunning
+                  ? `Servidor nativo activo · ${nativeHostClientsCount} conexión(es) activas. Escanea este QR o escribe solo la IP en el otro equipo.`
+                  : 'Escanea este QR o escribe solo la IP en tus otros celulares.'
+              }
+            />
+          </ScrollView>
+        </ModalSafeAreaView>
+      </Modal>
 
       {/* Export Preview / Copy Fallback Modal (Native + fallback) */}
       <Modal
@@ -1509,6 +1758,7 @@ export function LanSyncPanel({
           }
           const hostLabel =
             data.hostDeviceName || data.storeName || 'Anfitrión local';
+          setConnectionConfigUnlocked(false);
           onToast(`Sincronizado con ${hostLabel} · IP ${bareIp}`);
           return { ok: true, hostLabel };
         }}
@@ -1969,5 +2219,37 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     lineHeight: 17,
+  },
+  lockStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  lockStatusPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  lockedActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  unlockBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  unlockBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

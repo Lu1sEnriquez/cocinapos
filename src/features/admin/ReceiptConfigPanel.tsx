@@ -19,6 +19,11 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
+import {
+  DEFAULT_RECEIPT_QR_LABEL,
+  resolveReceiptOnlineMenuQrUrl,
+  type OnlineMenuConfig,
+} from '@/domain/online-menu/onlineMenu';
 import type { ThermalPaperWidth } from '@/domain/printing/escpos';
 import { buildSamplePrinterPreviewOrder } from '@/domain/printing/printerProfiles';
 import {
@@ -43,6 +48,8 @@ export interface ReceiptDraft {
   receiptShowAddress: boolean;
   receiptShowPhone: boolean;
   receiptShowOrderNotes: boolean;
+  receiptShowOnlineMenuQr: boolean;
+  receiptOnlineMenuQrLabel: string;
   thermalLogoSourceUrl: string | null;
   thermalLogoMode: ThermalLogoMode;
   thermalLogoThreshold: number;
@@ -61,6 +68,9 @@ export function buildReceiptDraftFromProfile(profile: StoreProfile): ReceiptDraf
     receiptShowAddress: profile.receiptShowAddress ?? true,
     receiptShowPhone: profile.receiptShowPhone ?? true,
     receiptShowOrderNotes: profile.receiptShowOrderNotes ?? false,
+    receiptShowOnlineMenuQr: profile.receiptShowOnlineMenuQr ?? false,
+    receiptOnlineMenuQrLabel:
+      profile.receiptOnlineMenuQrLabel ?? DEFAULT_RECEIPT_QR_LABEL,
     thermalLogoSourceUrl: profile.thermalLogoSourceUrl ?? null,
     thermalLogoMode: profile.thermalLogoMode ?? DEFAULT_THERMAL_LOGO_OPTIONS.mode,
     thermalLogoThreshold: clampThermalThreshold(
@@ -76,6 +86,7 @@ export function buildReceiptDraftFromProfile(profile: StoreProfile): ReceiptDraf
 
 interface ReceiptConfigPanelProps {
   storeProfile: StoreProfile;
+  onlineMenuConfig: OnlineMenuConfig;
   storeId: string;
   defaultPaperWidthMm: ThermalPaperWidth;
   draft: ReceiptDraft;
@@ -93,6 +104,7 @@ const THRESHOLD_PRESETS: { value: number; label: string }[] = [
 
 export function ReceiptConfigPanel({
   storeProfile,
+  onlineMenuConfig,
   storeId,
   defaultPaperWidthMm,
   draft,
@@ -237,6 +249,8 @@ export function ReceiptConfigPanel({
       receiptShowAddress: draft.receiptShowAddress,
       receiptShowPhone: draft.receiptShowPhone,
       receiptShowOrderNotes: draft.receiptShowOrderNotes,
+      receiptShowOnlineMenuQr: draft.receiptShowOnlineMenuQr,
+      receiptOnlineMenuQrLabel: draft.receiptOnlineMenuQrLabel,
       thermalLogoSourceUrl: draft.thermalLogoSourceUrl,
       thermalLogoMode: draft.thermalLogoMode,
       thermalLogoThreshold: draft.thermalLogoThreshold,
@@ -810,6 +824,51 @@ export function ReceiptConfigPanel({
             color={colors.primary}
           />
         </View>
+
+        <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+        <View style={styles.switchRow}>
+          <View style={styles.switchInfo}>
+            <Text style={[styles.switchTitle, { color: colors.ink }]}>
+              Imprimir QR del menú web / WhatsApp
+            </Text>
+            <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+              Agrega un código QR ESC/POS al pie del ticket para que pidan por
+              WhatsApp.
+            </Text>
+          </View>
+          <Switch
+            value={draft.receiptShowOnlineMenuQr}
+            onValueChange={(v) => onChangeDraft({ receiptShowOnlineMenuQr: v })}
+            color={colors.primary}
+          />
+        </View>
+
+        {draft.receiptShowOnlineMenuQr ? (
+          <View style={{ gap: 6, marginTop: 8 }}>
+            <Text style={[styles.switchTitle, { color: colors.ink, fontSize: 13 }]}>
+              Texto arriba del QR
+            </Text>
+            <TextInput
+              value={draft.receiptOnlineMenuQrLabel}
+              onChangeText={(text) =>
+                onChangeDraft({ receiptOnlineMenuQrLabel: text })
+              }
+              placeholder={DEFAULT_RECEIPT_QR_LABEL}
+              placeholderTextColor={colors.inkMuted}
+              style={{
+                borderWidth: 1,
+                borderColor: colors.borderStrong,
+                backgroundColor: colors.surfaceSubtle,
+                color: colors.ink,
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 13,
+              }}
+            />
+          </View>
+        ) : null}
       </View>
 
       {/* 4. Live Receipt Preview */}
@@ -875,6 +934,12 @@ export function ReceiptConfigPanel({
               changeCents: Math.max(0, 20000 - sampleOrder.totalCents),
             }}
             logoCacheKey={`paper-${conversionKey}-${draft.thermalLogoPreviewUri?.length ?? 0}`}
+            qrUrl={resolveReceiptOnlineMenuQrUrl({
+              store: mergedPreviewProfile,
+              onlineMenuConfig,
+              tableName: 'Mesa 1',
+            })}
+            qrLabel={draft.receiptOnlineMenuQrLabel.trim() || DEFAULT_RECEIPT_QR_LABEL}
           />
         </View>
       </View>

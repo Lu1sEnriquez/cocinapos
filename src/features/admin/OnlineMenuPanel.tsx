@@ -5,13 +5,15 @@ import {
   ChevronUp,
   CloudUpload,
   Copy,
+  Download,
   Globe,
   KeyRound,
+  Palette,
+  Printer,
   QrCode,
   Save,
   Share2,
 } from 'lucide-react-native';
-import QRCode from 'qrcode';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -25,7 +27,6 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
-import Svg, { Rect } from 'react-native-svg';
 import type { StoreProfile } from '@/data/repository';
 import type {
   SeedDiningTable,
@@ -38,11 +39,41 @@ import {
   DEFAULT_ONLINE_MENU_BASE_URL,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
+  mergeOnlineMenuQrStyle,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
+  type OnlineMenuQrStyle,
+  type QrDotStyle,
+  type QrEyeStyle,
 } from '@/domain/online-menu/onlineMenu';
 import { useAppTheme } from '@/ui/useAppTheme';
+import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
+import { StyledQrCode } from './StyledQrCode';
+
+const QR_DOT_STYLES: { value: QrDotStyle; label: string }[] = [
+  { value: 'SQUARE', label: 'Clásico' },
+  { value: 'ROUNDED', label: 'Redondeado' },
+  { value: 'DOTS', label: 'Puntos' },
+];
+
+const QR_EYE_STYLES: { value: QrEyeStyle; label: string }[] = [
+  { value: 'SQUARE', label: 'Cuadrado' },
+  { value: 'ROUNDED', label: 'Suave' },
+  { value: 'CIRCLE', label: 'Círculo' },
+];
+
+const QR_COLOR_PRESETS: { color: string; label: string }[] = [
+  { color: '#0F4C5C', label: 'Petróleo' },
+  { color: '#0F172A', label: 'Negro' },
+  { color: '#C2410C', label: 'Terracota' },
+  { color: '#15803D', label: 'WhatsApp' },
+  { color: '#7C2D12', label: 'Asador' },
+  { color: '#4338CA', label: 'Índigo' },
+];
+
+const LOCAL_TEST_MENU_BASE_URL = 'http://192.168.100.2:4173';
+const LOCAL_TEST_API_BASE_URL = 'http://192.168.100.2:8788';
 
 interface OnlineMenuPanelProps {
   config: OnlineMenuConfig;
@@ -112,6 +143,15 @@ export function OnlineMenuPanel({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [qrStyleDraft, setQrStyleDraft] = useState<OnlineMenuQrStyle>(() =>
+    mergeOnlineMenuQrStyle(config.qrStyle)
+  );
+  const [qrStyleOpen, setQrStyleOpen] = useState(true);
+
+  const savedQrStyle = useMemo(
+    () => mergeOnlineMenuQrStyle(config.qrStyle),
+    [config.qrStyle]
+  );
 
   // Keep draft inputs aligned when external sync or publish updates config
   if (
@@ -123,7 +163,9 @@ export function OnlineMenuPanel({
     syncedConfig.enableWhatsappCart !== config.enableWhatsappCart ||
     syncedConfig.allowDeliveryOrders !== config.allowDeliveryOrders ||
     syncedConfig.publicBaseUrl !== config.publicBaseUrl ||
-    syncedConfig.publishEndpointUrl !== config.publishEndpointUrl
+    syncedConfig.publishEndpointUrl !== config.publishEndpointUrl ||
+    JSON.stringify(mergeOnlineMenuQrStyle(syncedConfig.qrStyle)) !==
+      JSON.stringify(savedQrStyle)
   ) {
     setSyncedConfig(config);
     setLicenseKeyInput(config.licenseKey);
@@ -135,6 +177,7 @@ export function OnlineMenuPanel({
     setAllowDeliveryOrders(config.allowDeliveryOrders);
     setPublicBaseUrlInput(config.publicBaseUrl);
     setPublishEndpointInput(config.publishEndpointUrl);
+    setQrStyleDraft(savedQrStyle);
   }
 
   const sanitizedSlug = useMemo(() => sanitizeMenuSlug(slugInput), [slugInput]);
@@ -156,6 +199,7 @@ export function OnlineMenuPanel({
       publicBaseUrl: publicBaseUrlInput.trim() || DEFAULT_ONLINE_MENU_BASE_URL,
       publishEndpointUrl:
         publishEndpointInput.trim() || DEFAULT_ONLINE_MENU_API_URL,
+      qrStyle: mergeOnlineMenuQrStyle(qrStyleDraft),
     }),
     [
       config,
@@ -168,6 +212,7 @@ export function OnlineMenuPanel({
       allowDeliveryOrders,
       publicBaseUrlInput,
       publishEndpointInput,
+      qrStyleDraft,
     ]
   );
 
@@ -181,9 +226,10 @@ export function OnlineMenuPanel({
       effectiveDraftConfig.enableWhatsappCart !== config.enableWhatsappCart ||
       effectiveDraftConfig.allowDeliveryOrders !== config.allowDeliveryOrders ||
       effectiveDraftConfig.publicBaseUrl !== config.publicBaseUrl ||
-      effectiveDraftConfig.publishEndpointUrl !== config.publishEndpointUrl
+      effectiveDraftConfig.publishEndpointUrl !== config.publishEndpointUrl ||
+      JSON.stringify(effectiveDraftConfig.qrStyle) !== JSON.stringify(savedQrStyle)
     );
-  }, [effectiveDraftConfig, config]);
+  }, [effectiveDraftConfig, config, savedQrStyle]);
 
   const snapshotPreview = useMemo(
     () =>
@@ -220,32 +266,16 @@ export function OnlineMenuPanel({
     [effectiveDraftConfig.publicBaseUrl, sanitizedSlug, selectedTable]
   );
 
-  const qrMatrix = useMemo(() => {
-    try {
-      const created = QRCode.create(targetQrUrl, { errorCorrectionLevel: 'M' });
-      const count = created.modules.size;
-      const cells: { x: number; y: number }[] = [];
-      for (let y = 0; y < count; y += 1) {
-        for (let x = 0; x < count; x += 1) {
-          if (created.modules.get(x, y)) {
-            cells.push({ x, y });
-          }
-        }
-      }
-      return { count, cells };
-    } catch {
-      return null;
-    }
-  }, [targetQrUrl]);
-
-  const quietZone = 2;
-  const totalModules = (qrMatrix?.count ?? 21) + quietZone * 2;
   const hasLicense = licenseKeyInput.trim().length > 0;
   const canPublish =
     hasLicense && sanitizedSlug.length > 0 && snapshotPreview.ok && !publishing;
 
   const sizeKb = Math.max(1, Math.ceil(snapshotPreview.bytes / 1024));
   const maxKb = Math.floor(MAX_ONLINE_MENU_BYTES / 1000);
+
+  const patchQrStyle = (patch: Partial<OnlineMenuQrStyle>) => {
+    setQrStyleDraft((prev) => ({ ...prev, ...patch }));
+  };
 
   const buildSavePatch = (): Partial<OnlineMenuConfig> => ({
     licenseKey: effectiveDraftConfig.licenseKey,
@@ -257,6 +287,7 @@ export function OnlineMenuPanel({
     allowDeliveryOrders: effectiveDraftConfig.allowDeliveryOrders,
     publicBaseUrl: effectiveDraftConfig.publicBaseUrl,
     publishEndpointUrl: effectiveDraftConfig.publishEndpointUrl,
+    qrStyle: effectiveDraftConfig.qrStyle,
   });
 
   const handleSave = () => {
@@ -810,6 +841,46 @@ export function OnlineMenuPanel({
                   ]}
                 />
               </View>
+
+              <View style={styles.localPresetRow}>
+                <Pressable
+                  onPress={() => {
+                    setPublicBaseUrlInput(LOCAL_TEST_MENU_BASE_URL);
+                    setPublishEndpointInput(LOCAL_TEST_API_BASE_URL);
+                    onToast(
+                      'Servidor local aplicado (192.168.100.2). Toca Guardar.'
+                    );
+                  }}
+                  style={[
+                    styles.localPresetBtn,
+                    {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primarySoft,
+                    },
+                  ]}>
+                  <Text style={[styles.localPresetText, { color: colors.primary }]}>
+                    Usar servidor local (pruebas)
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    setPublicBaseUrlInput(DEFAULT_ONLINE_MENU_BASE_URL);
+                    setPublishEndpointInput(DEFAULT_ONLINE_MENU_API_URL);
+                    onToast('URLs de producción restauradas.');
+                  }}
+                  style={[
+                    styles.localPresetBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                    },
+                  ]}>
+                  <Text style={[styles.localPresetText, { color: colors.inkSecondary }]}>
+                    Restaurar nube
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
         </View>
@@ -838,28 +909,30 @@ export function OnlineMenuPanel({
         </Pressable>
       </View>
 
-      {/* Card 3: QR Codes for Tables & Storefront */}
+      {/* Card 3: Styled QR Generator & Table Plaques */}
       <View
         style={[
           styles.card,
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
-        <View style={styles.cardTitleGroup}>
-          <View
-            style={[
-              styles.iconBadge,
-              { backgroundColor: colors.primarySoft },
-            ]}>
-            <QrCode size={18} color={colors.primary} />
-          </View>
-          <View style={styles.cardTitleText}>
-            <Text style={[styles.cardTitle, { color: colors.ink }]}>
-              Códigos QR para mesas y local
-            </Text>
-            <Text style={[styles.cardSub, { color: colors.inkSecondary }]}>
-              Elige el menú general o una mesa para generar su QR o programar
-              una etiqueta NFC.
-            </Text>
+        <View style={styles.cardHeaderRow}>
+          <View style={styles.cardTitleGroup}>
+            <View
+              style={[
+                styles.iconBadge,
+                { backgroundColor: colors.primarySoft },
+              ]}>
+              <QrCode size={18} color={colors.primary} />
+            </View>
+            <View style={styles.cardTitleText}>
+              <Text style={[styles.cardTitle, { color: colors.ink }]}>
+                Generador de QR estilizado para mesas
+              </Text>
+              <Text style={[styles.cardSub, { color: colors.inkSecondary }]}>
+                Personaliza puntos, esquinas, color y logo para imprimir en
+                acrílico o grabar en etiquetas NFC.
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -920,6 +993,7 @@ export function OnlineMenuPanel({
           })}
         </ScrollView>
 
+        {/* Styled Printable Plaque Preview */}
         <View
           style={[
             styles.qrPreviewBox,
@@ -928,55 +1002,298 @@ export function OnlineMenuPanel({
               borderColor: colors.border,
             },
           ]}>
-          <Text style={[styles.qrTargetLabel, { color: colors.ink }]}>
-            {selectedTable ? selectedTable.name : 'Menú general del local'}
-          </Text>
+          <View style={styles.plaqueCard}>
+            <View
+              style={[
+                styles.plaqueAccentBar,
+                { backgroundColor: qrStyleDraft.fgColor },
+              ]}
+            />
+            <Text style={styles.plaqueStoreName}>
+              {storeProfile.organizationName.toUpperCase()}
+            </Text>
+            {qrStyleDraft.showTableBadge && selectedTable ? (
+              <View
+                style={[
+                  styles.plaqueTableBadge,
+                  {
+                    borderColor: qrStyleDraft.fgColor,
+                    backgroundColor: `${qrStyleDraft.fgColor}14`,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.plaqueTableBadgeText,
+                    { color: qrStyleDraft.fgColor },
+                  ]}>
+                  {selectedTable.name}
+                </Text>
+              </View>
+            ) : null}
+            <Text style={styles.plaqueTitle}>
+              {qrStyleDraft.cardTitle || 'Escanea nuestro menú'}
+            </Text>
 
-          <View style={styles.qrFrame}>
-            {qrMatrix ? (
-              <Svg
-                width={210}
-                height={210}
-                viewBox={`0 0 ${totalModules} ${totalModules}`}>
-                <Rect
-                  x={0}
-                  y={0}
-                  width={totalModules}
-                  height={totalModules}
-                  fill="#FFFFFF"
-                />
-                {qrMatrix.cells.map((cell) => (
-                  <Rect
-                    key={`${cell.x}-${cell.y}`}
-                    x={cell.x + quietZone}
-                    y={cell.y + quietZone}
-                    width={1}
-                    height={1}
-                    fill="#0F172A"
-                  />
-                ))}
-              </Svg>
-            ) : (
-              <Text style={[styles.qrFallback, { color: colors.inkMuted }]}>
-                No se pudo generar el QR
+            <View
+              style={[
+                styles.qrFrame,
+                { backgroundColor: qrStyleDraft.bgColor },
+              ]}>
+              <StyledQrCode
+                value={targetQrUrl}
+                size={212}
+                dotStyle={qrStyleDraft.dotStyle}
+                eyeStyle={qrStyleDraft.eyeStyle}
+                fgColor={qrStyleDraft.fgColor}
+                bgColor={qrStyleDraft.bgColor}
+                logoUrl={
+                  qrStyleDraft.showLogo ? storeProfile.logoUrl : null
+                }
+              />
+            </View>
+
+            {qrStyleDraft.cardSubtitle ? (
+              <Text style={styles.plaqueSubtitle}>
+                {qrStyleDraft.cardSubtitle}
               </Text>
-            )}
+            ) : null}
+            <Text
+              style={[styles.qrUrlText, { color: qrStyleDraft.fgColor }]}
+              selectable>
+              {targetQrUrl}
+            </Text>
           </View>
+        </View>
 
-          <Text
-            style={[styles.qrUrlText, { color: colors.primary }]}
-            selectable>
-            {targetQrUrl}
-          </Text>
-          <Text style={[styles.qrHint, { color: colors.inkSecondary }]}>
-            Listo para capturar pantalla, imprimir en acrílico o grabar en
-            etiqueta NFC.
-          </Text>
+        {/* QR Styling Controls */}
+        <View
+          style={[
+            styles.advancedBox,
+            { borderColor: colors.border, backgroundColor: colors.surfaceSubtle },
+          ]}>
+          <Pressable
+            onPress={() => setQrStyleOpen((prev) => !prev)}
+            style={styles.advancedHeader}>
+            <View style={styles.styleHeaderLeft}>
+              <Palette size={16} color={colors.primary} />
+              <Text style={[styles.advancedTitle, { color: colors.ink }]}>
+                Estilo de tarjeta y QR
+              </Text>
+            </View>
+            {qrStyleOpen ? (
+              <ChevronUp size={18} color={colors.inkSecondary} />
+            ) : (
+              <ChevronDown size={18} color={colors.inkSecondary} />
+            )}
+          </Pressable>
+
+          {qrStyleOpen ? (
+            <View style={styles.advancedBody}>
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Estilo de puntos
+                </Text>
+                <View style={styles.optionRow}>
+                  {QR_DOT_STYLES.map((opt) => {
+                    const active = qrStyleDraft.dotStyle === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => patchQrStyle({ dotStyle: opt.value })}
+                        style={[
+                          styles.chip,
+                          active
+                            ? {
+                                backgroundColor: colors.primary,
+                                borderColor: colors.primary,
+                              }
+                            : {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.borderStrong,
+                              },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Estilo de esquinas
+                </Text>
+                <View style={styles.optionRow}>
+                  {QR_EYE_STYLES.map((opt) => {
+                    const active = qrStyleDraft.eyeStyle === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => patchQrStyle({ eyeStyle: opt.value })}
+                        style={[
+                          styles.chip,
+                          active
+                            ? {
+                                backgroundColor: colors.primary,
+                                borderColor: colors.primary,
+                              }
+                            : {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.borderStrong,
+                              },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? '#FFFFFF' : colors.ink },
+                          ]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Color del QR
+                </Text>
+                <View style={styles.swatchRow}>
+                  {QR_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      qrStyleDraft.fgColor.toUpperCase() === preset.color;
+                    return (
+                      <Pressable
+                        key={preset.color}
+                        onPress={() => patchQrStyle({ fgColor: preset.color })}
+                        style={[
+                          styles.swatchChip,
+                          {
+                            borderColor: active ? colors.ink : colors.borderStrong,
+                            backgroundColor: colors.surface,
+                          },
+                        ]}>
+                        <View
+                          style={[
+                            styles.swatchDot,
+                            { backgroundColor: preset.color },
+                          ]}
+                        />
+                        <Text style={[styles.swatchLabel, { color: colors.ink }]}>
+                          {preset.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Título de la tarjeta
+                </Text>
+                <TextInput
+                  value={qrStyleDraft.cardTitle}
+                  onChangeText={(text) => patchQrStyle({ cardTitle: text })}
+                  placeholder="Escanea nuestro menú"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Subtítulo / llamada a WhatsApp
+                </Text>
+                <TextInput
+                  value={qrStyleDraft.cardSubtitle}
+                  onChangeText={(text) => patchQrStyle({ cardSubtitle: text })}
+                  placeholder="Ve fotos, precios y pide por WhatsApp"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleTextCol}>
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Mostrar logo de la tienda al centro
+                  </Text>
+                  <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                    {storeProfile.logoUrl
+                      ? 'Usa corrección alta (H) para que siga escaneando rápido.'
+                      : 'Sube un logo en "Tienda y logotipo" para mostrarlo aquí.'}
+                  </Text>
+                </View>
+                <Switch
+                  value={qrStyleDraft.showLogo}
+                  onValueChange={(v) => patchQrStyle({ showLogo: v })}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleTextCol}>
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Mostrar etiqueta de mesa
+                  </Text>
+                  <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                    Resalta el nombre de la mesa al generar placas individuales.
+                  </Text>
+                </View>
+                <Switch
+                  value={qrStyleDraft.showTableBadge}
+                  onValueChange={(v) => patchQrStyle({ showTableBadge: v })}
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.qrActionsRow}>
           <Pressable
-            onPress={() => void handleShareUrl()}
+            onPress={() => {
+              if (Platform.OS !== 'web') {
+                void handleShareUrl();
+                return;
+              }
+              const ok = printQrPlaquesOnWeb({
+                cards: [
+                  {
+                    label: selectedTable?.name ?? null,
+                    url: targetQrUrl,
+                  },
+                ],
+                storeName: storeProfile.organizationName,
+                logoUrl: storeProfile.logoUrl,
+                style: qrStyleDraft,
+              });
+              if (!ok) {
+                onToast('Permite ventanas emergentes para imprimir el QR.');
+              }
+            }}
             style={({ pressed }) => [
               styles.actionBtn,
               {
@@ -985,8 +1302,103 @@ export function OnlineMenuPanel({
                   : colors.primary,
               },
             ]}>
-            <Share2 size={16} color="#FFFFFF" />
-            <Text style={styles.actionBtnTextLight}>Compartir enlace</Text>
+            <Printer size={16} color="#FFFFFF" />
+            <Text style={styles.actionBtnTextLight}>
+              {selectedTable ? `Imprimir ${selectedTable.name}` : 'Imprimir tarjeta QR'}
+            </Text>
+          </Pressable>
+
+          {Platform.OS === 'web' && sortedTables.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                const cards = sortedTables.map((tbl) => ({
+                  label: tbl.name,
+                  url: buildPublicMenuUrl(
+                    effectiveDraftConfig.publicBaseUrl,
+                    sanitizedSlug || 'mi-negocio',
+                    tbl.name
+                  ),
+                }));
+                const ok = printQrPlaquesOnWeb({
+                  cards,
+                  storeName: storeProfile.organizationName,
+                  logoUrl: storeProfile.logoUrl,
+                  style: qrStyleDraft,
+                });
+                if (!ok) {
+                  onToast('Permite ventanas emergentes para imprimir las mesas.');
+                }
+              }}
+              style={({ pressed }) => [
+                styles.actionBtn,
+                styles.actionBtnOutline,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfaceMuted
+                    : colors.surfaceSubtle,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}>
+              <Printer size={16} color={colors.primary} />
+              <Text style={[styles.actionBtnTextDark, { color: colors.primary }]}>
+                Imprimir todas ({sortedTables.length})
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.qrActionsRow}>
+          {Platform.OS === 'web' ? (
+            <Pressable
+              onPress={() => {
+                const fileSlug = selectedTable
+                  ? `qr-${sanitizedSlug || 'menu'}-${sanitizeMenuSlug(selectedTable.name)}`
+                  : `qr-${sanitizedSlug || 'menu'}`;
+                const ok = downloadQrSvgOnWeb({
+                  fileName: fileSlug,
+                  url: targetQrUrl,
+                  logoUrl: storeProfile.logoUrl,
+                  style: qrStyleDraft,
+                });
+                onToast(
+                  ok
+                    ? 'QR vectorial (.svg) descargado'
+                    : 'No se pudo descargar el SVG'
+                );
+              }}
+              style={({ pressed }) => [
+                styles.actionBtn,
+                styles.actionBtnOutline,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfaceMuted
+                    : colors.surfaceSubtle,
+                  borderColor: colors.borderStrong,
+                },
+              ]}>
+              <Download size={16} color={colors.ink} />
+              <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
+                Descargar SVG
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            onPress={() => void handleShareUrl()}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              styles.actionBtnOutline,
+              {
+                backgroundColor: pressed
+                  ? colors.surfaceMuted
+                  : colors.surfaceSubtle,
+                borderColor: colors.borderStrong,
+              },
+            ]}>
+            <Share2 size={16} color={colors.ink} />
+            <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
+              Compartir enlace
+            </Text>
           </Pressable>
 
           <Pressable
@@ -1003,10 +1415,29 @@ export function OnlineMenuPanel({
             ]}>
             <Copy size={16} color={colors.ink} />
             <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
-              Copiar URL para etiqueta NFC
+              Copiar URL NFC
             </Text>
           </Pressable>
         </View>
+
+        {isDirty ? (
+          <Pressable
+            onPress={handleSave}
+            style={({ pressed }) => [
+              styles.saveBtn,
+              {
+                backgroundColor: pressed
+                  ? colors.primaryPressed
+                  : colors.primary,
+                borderColor: colors.primary,
+              },
+            ]}>
+            <Save size={16} color="#FFFFFF" />
+            <Text style={[styles.saveBtnText, { color: '#FFFFFF' }]}>
+              Guardar estilo del QR
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -1291,5 +1722,101 @@ const styles = StyleSheet.create({
   actionBtnTextDark: {
     fontSize: 13,
     fontWeight: '800',
+  },
+  localPresetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  localPresetBtn: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  localPresetText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  plaqueCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    overflow: 'hidden',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingBottom: 18,
+    gap: 8,
+  },
+  plaqueAccentBar: {
+    alignSelf: 'stretch',
+    height: 9,
+    marginHorizontal: -18,
+    marginBottom: 8,
+  },
+  plaqueStoreName: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    color: '#475569',
+    textAlign: 'center',
+  },
+  plaqueTableBadge: {
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 3,
+  },
+  plaqueTableBadgeText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  plaqueTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  plaqueSubtitle: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#334155',
+    textAlign: 'center',
+  },
+  styleHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  swatchChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  swatchDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 999,
+  },
+  swatchLabel: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

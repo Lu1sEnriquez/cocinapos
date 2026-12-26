@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
   buildEscPosPayload,
+  buildEscPosQrCodeCommand,
   buildThermalTicketLines,
   findReceiptBoldLineIndices,
 } from './escpos';
@@ -218,5 +219,29 @@ describe('Thermal ticket & ESC/POS formatter', () => {
     const payload = buildEscPosPayload(lines, { boldLineIndices: bold });
     expect(payload).toContain('\x1B\x45\x01Taqueria El Asador\x1B\x45\x00');
     expect(payload).toContain('\x1B\x45\x01Total                    $105.00\x1B\x45\x00');
+  });
+
+  it('encodes centered native ESC/POS GS ( k QR command when qrData is provided', () => {
+    const url = 'https://tumenu.app/taqueria?mesa=1';
+    const cmd = buildEscPosQrCodeCommand(url, {
+      moduleSize: 4,
+      label: 'Escanea para pedir',
+    });
+    expect(cmd).toContain('\x1B\x61\x01'); // Center align
+    expect(cmd).toContain('Escanea para pedir\n');
+    expect(cmd).toContain('\x1D\x28\x6B\x04\x00\x31\x41\x32\x00'); // Model 2
+    expect(cmd).toContain('\x1D\x28\x6B\x03\x00\x31\x43\x04'); // Size 4
+    expect(cmd).toContain('\x1D\x28\x6B\x03\x00\x31\x45\x31'); // ECC M
+    expect(cmd).toContain(`\x31\x50\x30${url}`); // Store payload
+    expect(cmd).toContain('\x1D\x28\x6B\x03\x00\x31\x51\x30'); // Print QR
+    expect(cmd.endsWith('\x1B\x61\x00')).toBe(true); // Left align restore
+
+    const payload = buildEscPosPayload(['Gracias'], { qrData: url });
+    expect(payload).toContain(url);
+    expect(payload.endsWith('\x1D\x56\x41\x03')).toBe(true);
+  });
+
+  it('returns empty string for blank QR data', () => {
+    expect(buildEscPosQrCodeCommand('   ')).toBe('');
   });
 });

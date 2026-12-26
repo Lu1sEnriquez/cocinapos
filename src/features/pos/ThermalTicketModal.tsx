@@ -12,6 +12,10 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
+  DEFAULT_RECEIPT_QR_LABEL,
+  resolveReceiptOnlineMenuQrUrl,
+} from '@/domain/online-menu/onlineMenu';
+import {
   buildEscPosPayload,
   buildThermalTicketLines,
   extractThermalReceiptData,
@@ -24,6 +28,7 @@ import {
   isPrinterVisibleToDevice,
   resolvePrintersForDevice,
 } from '@/domain/printing/printerRouter';
+import { buildStyledQrSvgMarkup } from '@/features/admin/StyledQrCode';
 import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import { usePosStore, type StoreProfile } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -61,6 +66,8 @@ function printThermalHtmlOnWeb(params: {
   payment?: ThermalTicketPaymentInfo | null;
   employeeName?: string | null;
   deviceName?: string | null;
+  qrUrl?: string | null;
+  qrLabel?: string | null;
 }): boolean {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return false;
   const { kind, lines, paperWidth, logoUrl } = params;
@@ -190,6 +197,26 @@ function printThermalHtmlOnWeb(params: {
   }
   ${data.orderNotes ? `<div class="footer">Nota: ${escapeHtml(data.orderNotes)}</div>` : ''}
   ${data.footerLines.length > 0 ? `<div class="footer">${data.footerLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>` : ''}
+  ${
+    params.qrUrl
+      ? `<div class="footer" style="margin-top:12px;">
+          <div class="dotted"></div>
+          ${params.qrLabel ? `<div style="font-weight:700;margin:6px 0;">${escapeHtml(params.qrLabel)}</div>` : ''}
+          <div style="display:flex;justify-content:center;margin:4px 0;">${
+            buildStyledQrSvgMarkup({
+              value: params.qrUrl,
+              size: paperWidth === 58 ? 116 : 140,
+              dotStyle: 'SQUARE',
+              eyeStyle: 'SQUARE',
+              fgColor: '#111827',
+              bgColor: '#FFFFFF',
+              quietZone: 2,
+            }) ?? ''
+          }</div>
+          <div class="sub">${escapeHtml(params.qrUrl.replace(/^https?:\/\//i, ''))}</div>
+        </div>`
+      : ''
+  }
   <script>window.onload = function(){ window.focus(); window.print(); };</script>
 </body>
 </html>`);
@@ -212,10 +239,12 @@ export function ThermalTicketModal({
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
   const {
+    catalog,
     printers,
     staffMembers,
     activeStaffId,
     lanConfig,
+    onlineMenuConfig,
     printingJobKeys,
     printHistoryByKey,
     checkOrderPrintStatus,
@@ -262,6 +291,22 @@ export function ThermalTicketModal({
       ? (store.thermalLogoPreviewUri ?? store.thermalLogoSourceUrl ?? store.logoUrl)
       : null;
 
+  const receiptQrUrl = useMemo(() => {
+    if (kind === 'KITCHEN') return null;
+    const tableName =
+      order?.tableId && catalog
+        ? (catalog.tables.find((t) => t.id === order.tableId)?.name ?? null)
+        : null;
+    return resolveReceiptOnlineMenuQrUrl({
+      store,
+      onlineMenuConfig,
+      tableName,
+    });
+  }, [kind, order, catalog, store, onlineMenuConfig]);
+
+  const receiptQrLabel =
+    store.receiptOnlineMenuQrLabel?.trim() || DEFAULT_RECEIPT_QR_LABEL;
+
   const escPosBytes = useMemo(
     () =>
       buildEscPosPayload(lines, {
@@ -270,8 +315,19 @@ export function ThermalTicketModal({
           kind !== 'KITCHEN' && store.receiptShowLogo !== false
             ? (store.thermalLogoRaster ?? null)
             : null,
+        qrData: receiptQrUrl,
+        qrLabel: receiptQrUrl ? receiptQrLabel : null,
+        qrModuleSize: paperWidth === 58 ? 4 : 5,
       }).length,
-    [lines, kind, store.receiptShowLogo, store.thermalLogoRaster]
+    [
+      lines,
+      kind,
+      store.receiptShowLogo,
+      store.thermalLogoRaster,
+      receiptQrUrl,
+      receiptQrLabel,
+      paperWidth,
+    ]
   );
 
   const matchingLanPrinters = useMemo(() => {
@@ -365,6 +421,8 @@ export function ThermalTicketModal({
         payment,
         employeeName,
         deviceName,
+        qrUrl: receiptQrUrl,
+        qrLabel: receiptQrUrl ? receiptQrLabel : null,
       });
       if (ok) {
         recordManualPrint(order, kind, 'Impresión navegador / PDF');
@@ -563,6 +621,8 @@ export function ThermalTicketModal({
               employeeName={employeeName}
               deviceName={deviceName}
               showCutLine
+              qrUrl={receiptQrUrl}
+              qrLabel={receiptQrUrl ? receiptQrLabel : null}
             />
 
             {printNote ? (

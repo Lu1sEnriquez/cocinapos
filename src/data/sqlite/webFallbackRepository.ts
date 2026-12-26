@@ -821,6 +821,18 @@ export class WebFallbackPosRepository implements PosRepository {
     this.persistState();
   }
 
+  async wipeTransactionalData(): Promise<void> {
+    await this.initialize();
+    const state = this.refreshFromStorage();
+    state.orders = [];
+    state.shifts = [];
+    state.refunds = [];
+    state.legacyPaymentInfoByOrderId = {};
+    state.storeState = { ...state.storeState, customers: [] };
+    state.catalog = { ...state.catalog, customers: [] };
+    this.persistState();
+  }
+
   async loadLocalConfig(key: string): Promise<string | null> {
     return this.readStorageItem(key);
   }

@@ -689,8 +689,73 @@ export function buildEscPosRasterImageCommand(raster: ThermalLogoRaster): string
 }
 
 /**
+ * Encodes a native centered ESC/POS QR code (`GS ( k`, Model 2, ECC level M)
+ * supported by Epson, Xprinter, Linmeng, and Loyverse-compatible 58mm/80mm thermal printers.
+ */
+export function buildEscPosQrCodeCommand(
+  data: string,
+  options?: {
+    moduleSize?: number;
+    errorCorrection?: 'L' | 'M' | 'Q' | 'H';
+    label?: string;
+  }
+): string {
+  const cleanData = data.trim();
+  if (!cleanData) return '';
+
+  // Encode UTF-8 bytes safely into byte string (0..255)
+  const utf8Bytes =
+    typeof TextEncoder !== 'undefined'
+      ? Array.from(new TextEncoder().encode(cleanData))
+      : Array.from(cleanData, (ch) => {
+          const code = ch.charCodeAt(0);
+          return code <= 0x7f ? code : 0x3f;
+        });
+
+  if (utf8Bytes.length === 0 || utf8Bytes.length > 700) return '';
+
+  const moduleSize = Math.max(3, Math.min(8, Math.trunc(options?.moduleSize ?? 5)));
+  const eccMap: Readonly<Record<'L' | 'M' | 'Q' | 'H', number>> = {
+    L: 48,
+    M: 49,
+    Q: 50,
+    H: 51,
+  };
+  const eccByte = eccMap[options?.errorCorrection ?? 'M'];
+
+  // Store length = payload bytes + 3 (cn, fn, m)
+  const storeLen = utf8Bytes.length + 3;
+  const pL = storeLen & 0xff;
+  const pH = (storeLen >> 8) & 0xff;
+
+  const ESC_ALIGN_CENTER = '\x1B\x61\x01';
+  const ESC_ALIGN_LEFT = '\x1B\x61\x00';
+  const labelLine = options?.label?.trim()
+    ? `${sanitizeEscPosLine(options.label.trim())}\n`
+    : '';
+
+  // Select Model 2: GS ( k 04 00 31 41 32 00
+  const selectModel = '\x1D\x28\x6B\x04\x00\x31\x41\x32\x00';
+  // Set module size: GS ( k 03 00 31 43 n
+  const setSize = `\x1D\x28\x6B\x03\x00\x31\x43${String.fromCharCode(moduleSize)}`;
+  // Set error correction level: GS ( k 03 00 31 45 n
+  const setEcc = `\x1D\x28\x6B\x03\x00\x31\x45${String.fromCharCode(eccByte)}`;
+  // Store data in symbol storage area: GS ( k pL pH 31 50 30 d1...dk
+  let storePayload = '';
+  for (let i = 0; i < utf8Bytes.length; i += 1) {
+    storePayload += String.fromCharCode(utf8Bytes[i]);
+  }
+  const storeCmd = `\x1D\x28\x6B${String.fromCharCode(pL, pH)}\x31\x50\x30${storePayload}`;
+  // Print stored QR symbol: GS ( k 03 00 31 51 30
+  const printCmd = '\x1D\x28\x6B\x03\x00\x31\x51\x30';
+
+  return `\n${ESC_ALIGN_CENTER}${labelLine}${selectModel}${setSize}${setEcc}${storeCmd}${printCmd}\n${ESC_ALIGN_LEFT}`;
+}
+
+/**
  * Generates standard ESC/POS command payload (ESC @ init + optional drawer kick +
- * optional centered raster logo + lines + GS V partial cut) ready for Bluetooth / LAN printers.
+ * optional centered raster logo + lines + optional QR code + GS V partial cut)
+ * ready for Bluetooth / LAN printers.
  */
 export function buildEscPosPayload(
   lines: readonly string[],
@@ -700,6 +765,9 @@ export function buildEscPosPayload(
     feedLines?: number;
     logoRaster?: ThermalLogoRaster | null;
     boldLineIndices?: ReadonlySet<number>;
+    qrData?: string | null;
+    qrLabel?: string | null;
+    qrModuleSize?: number;
   }
 ): string {
   const ESC_INIT = '\x1B\x40';
@@ -708,6 +776,12 @@ export function buildEscPosPayload(
   const drawerKick = options?.openCashDrawer ? ESC_POS_CASH_DRAWER_KICK : '';
   const logoCmd = options?.logoRaster
     ? buildEscPosRasterImageCommand(options.logoRaster)
+    : '';
+  const qrCmd = options?.qrData
+    ? buildEscPosQrCodeCommand(options.qrData, {
+        moduleSize: options.qrModuleSize,
+        label: options.qrLabel ?? undefined,
+      })
     : '';
   const feedCount = Math.max(0, Math.min(8, Math.trunc(options?.feedLines ?? 3)));
   const feed = '\n'.repeat(feedCount);
@@ -719,7 +793,7 @@ export function buildEscPosPayload(
       return boldSet?.has(idx) ? `${ESC_BOLD_ON}${sanitized}${ESC_BOLD_OFF}` : sanitized;
     })
     .join('\n');
-  return `${ESC_INIT}${drawerKick}${logoCmd}${cleanLines}${feed}${cut}`;
+  return `${ESC_INIT}${drawerKick}${logoCmd}${cleanLines}${qrCmd}${feed}${cut}`;
 }
 
 const BASE64_ALPHABET =

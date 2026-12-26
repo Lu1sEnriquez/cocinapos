@@ -331,10 +331,23 @@
     var params = new URLSearchParams(window.location.search);
 
     var apiOverride = sanitizeHttpUrl(params.get('api') || '');
-    state.apiBaseUrl = (apiOverride || CONFIG.apiBaseUrl || 'https://api.tumenu.app').replace(
-      /\/+$/,
-      '',
-    );
+    var hostname = window.location.hostname.toLowerCase();
+    var isLocalHost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      /^192\.168\.\d+\.\d+$/.test(hostname) ||
+      /^10\.\d+\.\d+\.\d+$/.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(hostname);
+    var localDefaultApi =
+      isLocalHost && window.location.port === '4173'
+        ? 'http://' + hostname + ':8788'
+        : '';
+    state.apiBaseUrl = (
+      apiOverride ||
+      localDefaultApi ||
+      CONFIG.apiBaseUrl ||
+      'https://api.tumenu.app'
+    ).replace(/\/+$/, '');
 
     var rawMesa = (params.get('mesa') || '').trim();
     if (rawMesa) {

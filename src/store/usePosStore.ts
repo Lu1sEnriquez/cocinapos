@@ -41,7 +41,9 @@ import {
   buildDefaultOnlineMenuConfig,
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
+  DEFAULT_RECEIPT_QR_LABEL,
   mergeOnlineMenuConfig,
+  resolveReceiptOnlineMenuQrUrl,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
@@ -462,6 +464,7 @@ interface PosStoreState {
   importStoreBackup: (
     rawJson: string
   ) => Promise<{ ok: boolean; error?: string; summary?: string }>;
+  unlinkAndWipeClientDevice: () => Promise<{ ok: boolean; error?: string }>;
   createCustomer: (input: {
     name: string;
     phone?: string;
@@ -2525,6 +2528,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           employeeName,
           deviceName,
         });
+        const tableName =
+          order.tableId && catalog
+            ? (catalog.tables.find((t) => t.id === order.tableId)?.name ?? null)
+            : null;
+        const receiptQrUrl =
+          kind !== 'KITCHEN'
+            ? resolveReceiptOnlineMenuQrUrl({
+                store: storeProfile,
+                onlineMenuConfig: get().onlineMenuConfig,
+                tableName,
+              })
+            : null;
+        const receiptQrLabel =
+          storeProfile.receiptOnlineMenuQrLabel?.trim() || DEFAULT_RECEIPT_QR_LABEL;
         const payload = buildEscPosPayload(lines, {
           openCashDrawer:
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
@@ -2535,6 +2552,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             kind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
               ? (storeProfile.thermalLogoRaster ?? null)
               : null,
+          qrData: receiptQrUrl,
+          qrLabel: receiptQrUrl ? receiptQrLabel : null,
+          qrModuleSize: target.paperWidthMm === 58 ? 4 : 5,
         });
         const payloadBase64 = encodeEscPosPayloadBase64(payload);
         const res =
@@ -3144,6 +3164,103 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             err instanceof Error
               ? err.message
               : 'No se pudo restaurar el respaldo en la base de datos local.',
+        };
+      }
+    },
+
+    unlinkAndWipeClientDevice: async () => {
+      try {
+        await get().setNetworkRole('STANDALONE', { hubUrl: '' });
+        const repo = getPosRepository();
+        if (repo.wipeTransactionalData) {
+          await repo.wipeTransactionalData();
+        }
+        const freshCatalog = buildTaqueriaSeedData();
+        const nowIso = new Date().toISOString();
+        const freshProfile = buildDefaultStoreProfile('Mi Negocio', 'Sucursal Principal');
+        const freshStaff = buildDefaultStaffMembers(nowIso);
+        const freshOnlineMenu = buildDefaultOnlineMenuConfig(freshProfile.organizationName);
+        const freshFloor = reconcileFloorRoomsAndTables(
+          freshCatalog.tables,
+          [],
+          DEFAULT_POS_LAYOUT_PREFS.floorMapCols,
+          DEFAULT_POS_LAYOUT_PREFS.floorMapRows
+        );
+        const freshCatalogClean: TaqueriaCatalogSnapshot = {
+          ...freshCatalog,
+          organizationName: freshProfile.organizationName,
+          storeName: freshProfile.storeName,
+          tables: freshFloor.tables,
+          customers: [],
+        };
+        const freshSettings: PersistedStoreSettings = {
+          storeProfile: freshProfile,
+          kdsMode: 'ONE_TAP',
+          pinSecurity: { ...DEFAULT_PIN_SECURITY_SETTINGS },
+          autoPrintKitchenOnSend: true,
+          catalogUpdatedAt: nowIso,
+          floorMapGrid: {
+            cols: DEFAULT_POS_LAYOUT_PREFS.floorMapCols,
+            rows: DEFAULT_POS_LAYOUT_PREFS.floorMapRows,
+          },
+          onlineMenuConfig: freshOnlineMenu,
+          seedVersion: 2,
+        };
+        await repo.saveSharedStateBundle({
+          catalog: freshCatalogClean,
+          settings: freshSettings,
+          floorRooms: freshFloor.rooms,
+          printers: [],
+          taxChargeRules: [],
+          posPages: freshCatalogClean.defaultPages,
+          kdsStationAssignments: {},
+          staffMembers: freshStaff,
+          customers: [],
+        });
+        const prevLan = get().lanConfig;
+        const cleanLan: LanDeviceConfig = {
+          ...prevLan,
+          enabled: false,
+          networkRole: 'STANDALONE',
+          hubUrl: '',
+        };
+        persistLanConfig(cleanLan);
+        set({
+          catalog: freshCatalogClean,
+          storeProfile: freshProfile,
+          onlineMenuConfig: freshOnlineMenu,
+          kdsMode: 'ONE_TAP',
+          pinSecurity: { ...DEFAULT_PIN_SECURITY_SETTINGS },
+          autoPrintKitchenOnSend: true,
+          catalogUpdatedAt: nowIso,
+          floorRooms: freshFloor.rooms,
+          printers: [],
+          taxChargeRules: [],
+          posPages: freshCatalogClean.defaultPages,
+          activePageId: freshCatalogClean.defaultPages[0]?.id ?? 'ALL',
+          kdsStationAssignments: {},
+          staffMembers: freshStaff,
+          activeStaffId: null,
+          customers: [],
+          orders: [],
+          shifts: [],
+          refunds: [],
+          paymentInfoByOrderId: {},
+          activeOrderId: null,
+          lockedDeviceMode: null,
+          lanConfig: cleanLan,
+          connectedDevices: [],
+          lastSyncedAt: null,
+        });
+        persistUiPrefs();
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'No se pudieron limpiar los datos locales del dispositivo.',
         };
       }
     },

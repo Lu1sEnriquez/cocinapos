@@ -47,3 +47,7 @@ example
 
 # Local LAN sync hub state
 .lan-hub-state.json
+
+# Local Cloudflare dev secrets and simulated state
+.dev.vars
+.wrangler/

@@ -3092,6 +3092,29 @@ export class SqlitePosRepository implements PosRepository {
     });
   }
 
+  async wipeTransactionalData(): Promise<void> {
+    await this.initialize();
+    await this.enqueueWrite(async () => {
+      const db = await this.getDb();
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM refund_items');
+        await db.runAsync('DELETE FROM refunds');
+        await db.runAsync('DELETE FROM cash_movements');
+        await db.runAsync('DELETE FROM payments');
+        await db.runAsync('DELETE FROM shifts');
+        await db.runAsync('DELETE FROM kitchen_events');
+        await db.runAsync('DELETE FROM order_item_modifiers');
+        await db.runAsync('DELETE FROM order_items');
+        await db.runAsync('DELETE FROM kitchen_batches');
+        await db.runAsync('DELETE FROM orders');
+        await db.runAsync('DELETE FROM local_order_counters');
+        await db.runAsync('DELETE FROM local_print_jobs');
+        await db.runAsync('DELETE FROM audit_logs');
+        await db.runAsync('DELETE FROM customers');
+      });
+    });
+  }
+
   async loadLocalConfig(key: string): Promise<string | null> {
     await this.initialize();
     const db = await this.getDb();

@@ -1,8 +1,9 @@
-import { Check, Lock, Pencil, Plus, User } from 'lucide-react-native';
+import { AlertTriangle, Check, Lock, Pencil, Plus, User } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Switch } from 'react-native-paper';
 import {
+  hasDefaultDemoPins,
   ROLE_LABELS_ES,
   type PinSecuritySettings,
   type StaffMember,
@@ -79,8 +80,33 @@ export function TeamPinPanel({
     }
   };
 
+  const defaultPinActive = hasDefaultDemoPins(staffMembers);
+
   return (
     <View style={styles.stack}>
+      {defaultPinActive ? (
+        <View
+          style={[
+            styles.panel,
+            {
+              backgroundColor: colors.warningSoft,
+              borderColor: colors.warningBorder,
+            },
+          ]}>
+          <View style={styles.titleRow}>
+            <AlertTriangle size={18} color={colors.warning} />
+            <Text style={[styles.panelTitle, { color: colors.warning }]}>
+              Cambia el PIN de fábrica (1234)
+            </Text>
+          </View>
+          <Text style={[styles.panelSub, { color: colors.ink }]}>
+            El usuario Administrador sigue usando el PIN predeterminado 1234.
+            Cámbialo antes de prestar celulares a meseros o cocina para que no
+            puedan salir de su modo ni entrar a Configuración.
+          </Text>
+        </View>
+      ) : null}
+
       {/* Security Rules */}
       <View
         style={[

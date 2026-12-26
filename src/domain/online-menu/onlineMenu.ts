@@ -9,6 +9,32 @@ export const MAX_ONLINE_MENU_BYTES = 500_000;
 export const MAX_INLINE_DATA_URI_BYTES = 45_000;
 export const DEFAULT_ONLINE_MENU_BASE_URL = 'https://tumenu.app';
 export const DEFAULT_ONLINE_MENU_API_URL = 'https://api.tumenu.app';
+export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por WhatsApp';
+
+export type QrDotStyle = 'SQUARE' | 'ROUNDED' | 'DOTS';
+export type QrEyeStyle = 'SQUARE' | 'ROUNDED' | 'CIRCLE';
+
+export interface OnlineMenuQrStyle {
+  dotStyle: QrDotStyle;
+  eyeStyle: QrEyeStyle;
+  fgColor: string;
+  bgColor: string;
+  showLogo: boolean;
+  cardTitle: string;
+  cardSubtitle: string;
+  showTableBadge: boolean;
+}
+
+export const DEFAULT_ONLINE_MENU_QR_STYLE: OnlineMenuQrStyle = {
+  dotStyle: 'ROUNDED',
+  eyeStyle: 'ROUNDED',
+  fgColor: '#0F4C5C',
+  bgColor: '#FFFFFF',
+  showLogo: true,
+  cardTitle: 'Escanea nuestro menú',
+  cardSubtitle: 'Ve fotos, precios y pide por WhatsApp',
+  showTableBadge: true,
+};
 
 export interface OnlineMenuConfig {
   enabled: boolean;
@@ -23,6 +49,7 @@ export interface OnlineMenuConfig {
   allowDeliveryOrders: boolean;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
+  qrStyle?: OnlineMenuQrStyle;
 }
 
 export interface OnlineMenuStoreInfo {
@@ -204,6 +231,48 @@ export function sanitizeWhatsappPhone(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 15);
 }
 
+function sanitizeHexColor(raw: string | undefined, fallback: string): string {
+  if (typeof raw === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim())) {
+    return raw.trim().toUpperCase();
+  }
+  return fallback;
+}
+
+export function mergeOnlineMenuQrStyle(
+  partial?: Partial<OnlineMenuQrStyle> | null
+): OnlineMenuQrStyle {
+  if (!partial) return { ...DEFAULT_ONLINE_MENU_QR_STYLE };
+  const dotStyle: QrDotStyle =
+    partial.dotStyle === 'SQUARE' ||
+    partial.dotStyle === 'ROUNDED' ||
+    partial.dotStyle === 'DOTS'
+      ? partial.dotStyle
+      : DEFAULT_ONLINE_MENU_QR_STYLE.dotStyle;
+  const eyeStyle: QrEyeStyle =
+    partial.eyeStyle === 'SQUARE' ||
+    partial.eyeStyle === 'ROUNDED' ||
+    partial.eyeStyle === 'CIRCLE'
+      ? partial.eyeStyle
+      : DEFAULT_ONLINE_MENU_QR_STYLE.eyeStyle;
+  return {
+    dotStyle,
+    eyeStyle,
+    fgColor: sanitizeHexColor(partial.fgColor, DEFAULT_ONLINE_MENU_QR_STYLE.fgColor),
+    bgColor: sanitizeHexColor(partial.bgColor, DEFAULT_ONLINE_MENU_QR_STYLE.bgColor),
+    showLogo: partial.showLogo ?? DEFAULT_ONLINE_MENU_QR_STYLE.showLogo,
+    cardTitle:
+      typeof partial.cardTitle === 'string'
+        ? partial.cardTitle
+        : DEFAULT_ONLINE_MENU_QR_STYLE.cardTitle,
+    cardSubtitle:
+      typeof partial.cardSubtitle === 'string'
+        ? partial.cardSubtitle
+        : DEFAULT_ONLINE_MENU_QR_STYLE.cardSubtitle,
+    showTableBadge:
+      partial.showTableBadge ?? DEFAULT_ONLINE_MENU_QR_STYLE.showTableBadge,
+  };
+}
+
 export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConfig {
   const fallbackSlug = sanitizeMenuSlug(storeName ?? '') || 'mi-negocio';
   return {
@@ -219,6 +288,7 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     allowDeliveryOrders: true,
     lastPublishedAt: null,
     lastPublishedUrl: null,
+    qrStyle: { ...DEFAULT_ONLINE_MENU_QR_STYLE },
   };
 }
 
@@ -268,7 +338,27 @@ export function mergeOnlineMenuConfig(
       partial.allowDeliveryOrders ?? defaults.allowDeliveryOrders,
     lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
     lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
+    qrStyle: mergeOnlineMenuQrStyle(partial.qrStyle),
   };
+}
+
+/**
+ * Resolves the Online Menu QR URL to embed on a customer receipt or pre-bill.
+ * Returns null when disabled, when no slug exists, or for kitchen tickets.
+ */
+export function resolveReceiptOnlineMenuQrUrl(params: {
+  store: Pick<StoreProfile, 'receiptShowOnlineMenuQr' | 'organizationName'>;
+  onlineMenuConfig: Pick<OnlineMenuConfig, 'publicBaseUrl' | 'slug' | 'lastPublishedUrl'>;
+  tableName?: string | null;
+}): string | null {
+  if (!params.store.receiptShowOnlineMenuQr) return null;
+  const slug = sanitizeMenuSlug(params.onlineMenuConfig.slug || params.store.organizationName);
+  if (!slug) return null;
+  return buildPublicMenuUrl(
+    params.onlineMenuConfig.publicBaseUrl || DEFAULT_ONLINE_MENU_BASE_URL,
+    slug,
+    params.tableName
+  );
 }
 
 export function buildPublicMenuUrl(

@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { DeviceMode } from '@/data/device-config/schemas';
 import {
   canRolePerformAction,
+  resolveStationStaffId,
   ROLE_LABELS_ES,
   type ProtectedAction,
 } from '@/domain/auth/pinAuth';
@@ -134,15 +135,34 @@ export default function DeviceStationLauncherScreen() {
   const activeStaff =
     staffMembers.find((m) => m.id === activeStaffId && m.isActive) ?? null;
 
+  const openStationWithAppropriateRole = (
+    option: StationOption,
+    authorizedStaffId: string | null
+  ) => {
+    if (option.deviceMode !== 'ADMIN') {
+      setLockedDeviceMode(option.deviceMode);
+      if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+        const nextStaffId = resolveStationStaffId({
+          deviceMode: option.deviceMode,
+          staff: staffMembers,
+          currentStaffId: authorizedStaffId,
+        });
+        setActiveStaff(nextStaffId);
+      } else {
+        setActiveStaff(authorizedStaffId);
+      }
+    } else {
+      setActiveStaff(authorizedStaffId);
+    }
+    router.replace(option.href);
+  };
+
   const handleSelectOption = (option: StationOption) => {
     if (
       !pinSecurity.pinLockEnabled ||
       (activeStaff && canRolePerformAction(activeStaff.role, option.action))
     ) {
-      if (option.deviceMode !== 'ADMIN') {
-        setLockedDeviceMode(option.deviceMode);
-      }
-      router.replace(option.href);
+      openStationWithAppropriateRole(option, activeStaff?.id ?? null);
       return;
     }
     setPendingOption(option);
@@ -346,12 +366,10 @@ export default function DeviceStationLauncherScreen() {
         onAuthorized={(member) => {
           const target = pendingOption;
           setPendingOption(null);
-          setActiveStaff(member.id);
           if (target) {
-            if (target.deviceMode !== 'ADMIN') {
-              setLockedDeviceMode(target.deviceMode);
-            }
-            router.replace(target.href);
+            openStationWithAppropriateRole(target, member.id);
+          } else {
+            setActiveStaff(member.id);
           }
         }}
       />
