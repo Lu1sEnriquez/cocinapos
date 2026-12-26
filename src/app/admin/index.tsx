@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   CreditCard,
+  Globe,
   History,
   ImagePlus,
   Layers,
@@ -55,6 +56,7 @@ import {
 import type { KdsMode } from '@/domain/types';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
+import { OnlineMenuPanel } from '@/features/admin/OnlineMenuPanel';
 import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
 import {
@@ -89,6 +91,7 @@ import { playPosSound } from '@/utils/posSounds';
 
 type StoreConfigTab =
   | 'STORE'
+  | 'ONLINE_MENU'
   | 'RECEIPT'
   | 'CHANNELS'
   | 'TAX_CHARGES'
@@ -103,6 +106,7 @@ type StoreConfigTab =
 
 const VALID_TABS: readonly StoreConfigTab[] = [
   'STORE',
+  'ONLINE_MENU',
   'RECEIPT',
   'CHANNELS',
   'TAX_CHARGES',
@@ -144,6 +148,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     posViewMode,
     kdsMode,
     storeProfile,
+    onlineMenuConfig,
     posLayoutPrefs,
     staffMembers,
     pinSecurity,
@@ -169,6 +174,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     setPosViewMode,
     setKdsMode,
     updateStoreProfile,
+    updateOnlineMenuConfig,
+    publishOnlineMenu,
     updatePosLayoutPrefs,
     updatePinSecurity,
     updateLanConfig,
@@ -597,6 +604,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           subtitle: 'Nombre, sucursal, dirección, teléfono y logo principal',
           icon: Store,
           badge: storeProfile.logoUrl ? 'Con logo' : undefined,
+          badgeTone: 'success',
+        },
+        {
+          id: 'ONLINE_MENU',
+          title: 'Menú Web y QR',
+          subtitle: 'Carta digital QR, WhatsApp y publicación',
+          icon: Globe,
+          badge: onlineMenuConfig.lastPublishedAt ? 'Publicado' : undefined,
           badgeTone: 'success',
         },
         {
@@ -1130,6 +1145,18 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               </View>
             </View>
           </View>
+        ) : null}
+
+        {activeTab === 'ONLINE_MENU' ? (
+          <OnlineMenuPanel
+            config={onlineMenuConfig}
+            catalog={catalog}
+            storeProfile={storeProfile}
+            tables={catalog.tables}
+            onSaveConfig={updateOnlineMenuConfig}
+            onPublish={publishOnlineMenu}
+            onToast={setToast}
+          />
         ) : null}
 
         {activeTab === 'RECEIPT' ? (

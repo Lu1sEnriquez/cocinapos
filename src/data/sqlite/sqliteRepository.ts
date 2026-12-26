@@ -8,6 +8,12 @@ import {
   type StaffRole,
 } from '@/domain/auth/pinAuth';
 import { formatOfflineDisplayNumber } from '@/domain/kitchen/kds';
+import {
+  mergeOnlineMenuConfig,
+  sanitizeMenuSlug,
+  sanitizeWhatsappPhone,
+  type OnlineMenuConfig,
+} from '@/domain/online-menu/onlineMenu';
 import type { TaxChargeRule, TaxChargeScope } from '@/domain/pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
 import {
@@ -108,6 +114,7 @@ interface StoredSettingsJson {
   autoPrintKitchenOnSend?: boolean;
   catalogUpdatedAt?: string | null;
   floorMapGrid?: { cols: number; rows: number };
+  onlineMenuConfig?: Partial<OnlineMenuConfig>;
   seedVersion?: number;
 }
 
@@ -523,6 +530,18 @@ export class SqlitePosRepository implements PosRepository {
       {}
     );
 
+    const nextOnlineMenuConfig = settings.onlineMenuConfig
+      ? mergeOnlineMenuConfig(
+          settings.onlineMenuConfig,
+          settings.storeProfile.organizationName
+        )
+      : existingParsed.onlineMenuConfig
+        ? mergeOnlineMenuConfig(
+            existingParsed.onlineMenuConfig,
+            settings.storeProfile.organizationName
+          )
+        : undefined;
+
     const nextSettingsJson: StoredSettingsJson = {
       ...existingParsed,
       kdsMode: settings.kdsMode,
@@ -533,8 +552,16 @@ export class SqlitePosRepository implements PosRepository {
       autoPrintKitchenOnSend: settings.autoPrintKitchenOnSend,
       catalogUpdatedAt: settings.catalogUpdatedAt,
       floorMapGrid: settings.floorMapGrid,
+      ...(nextOnlineMenuConfig ? { onlineMenuConfig: nextOnlineMenuConfig } : {}),
       seedVersion: settings.seedVersion ?? 2,
     };
+
+    const persistedSlug = nextOnlineMenuConfig?.slug
+      ? sanitizeMenuSlug(nextOnlineMenuConfig.slug) || null
+      : null;
+    const persistedWhatsappPhone = nextOnlineMenuConfig?.whatsappPhone
+      ? sanitizeWhatsappPhone(nextOnlineMenuConfig.whatsappPhone) || null
+      : null;
 
     await db.runAsync(
       'UPDATE organizations SET name = ?, updated_at = ? WHERE id = ?',
@@ -545,11 +572,13 @@ export class SqlitePosRepository implements PosRepository {
 
     await db.runAsync(
       `UPDATE stores
-       SET name = ?, address = ?, phone = ?, settings_json = ?, updated_at = ?
+       SET name = ?, address = ?, phone = ?, slug = ?, whatsapp_phone = ?, settings_json = ?, updated_at = ?
        WHERE id = ?`,
       settings.storeProfile.storeName,
       settings.storeProfile.address || null,
       settings.storeProfile.phone || null,
+      persistedSlug,
+      persistedWhatsappPhone,
       JSON.stringify(nextSettingsJson),
       now,
       storeId
@@ -2032,12 +2061,14 @@ export class SqlitePosRepository implements PosRepository {
     const storeRow = await db.getFirstAsync<{
       id: string;
       organization_id: string;
+      slug: string | null;
       name: string;
       address: string | null;
       phone: string | null;
+      whatsapp_phone: string | null;
       settings_json: string;
     }>(
-      'SELECT id, organization_id, name, address, phone, settings_json FROM stores WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 1'
+      'SELECT id, organization_id, slug, name, address, phone, whatsapp_phone, settings_json FROM stores WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 1'
     );
 
     const organizationId = orgRow?.id ?? seedFallback.organizationId;
@@ -2069,6 +2100,18 @@ export class SqlitePosRepository implements PosRepository {
     const floorMapGrid = clampFloorGridConfig(
       parsedSettings.floorMapGrid?.cols,
       parsedSettings.floorMapGrid?.rows
+    );
+    const onlineMenuConfig = mergeOnlineMenuConfig(
+      {
+        ...parsedSettings.onlineMenuConfig,
+        slug:
+          parsedSettings.onlineMenuConfig?.slug ?? storeRow?.slug ?? undefined,
+        whatsappPhone:
+          parsedSettings.onlineMenuConfig?.whatsappPhone ??
+          storeRow?.whatsapp_phone ??
+          undefined,
+      },
+      storeProfile.organizationName
     );
 
     // Floor rooms & elements
@@ -2349,6 +2392,7 @@ export class SqlitePosRepository implements PosRepository {
       autoPrintKitchenOnSend,
       catalogUpdatedAt,
       floorMapGrid,
+      onlineMenuConfig,
       seedVersion: parsedSettings.seedVersion ?? 2,
       floorRooms,
       printers,

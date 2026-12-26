@@ -1,5 +1,6 @@
 import type { PrinterConfig } from '@/data/device-config/schemas';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
+import type { OnlineMenuConfig } from '@/domain/online-menu/onlineMenu';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
 import type { ThermalPaperWidth, ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
 import type {
@@ -137,10 +138,12 @@ export interface PersistedStoreSettings {
   autoPrintKitchenOnSend: boolean;
   catalogUpdatedAt: string | null;
   floorMapGrid: { cols: number; rows: number };
+  onlineMenuConfig?: OnlineMenuConfig;
   seedVersion?: number;
 }
 
 export interface PersistedStoreState extends PersistedStoreSettings {
+  onlineMenuConfig: OnlineMenuConfig;
   floorRooms: FloorRoom[];
   printers: PrinterConfig[];
   taxChargeRules: TaxChargeRule[];

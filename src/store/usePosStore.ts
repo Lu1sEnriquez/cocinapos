@@ -16,6 +16,7 @@ import {
   printViaLanHub,
   type LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
+import { publishOnlineMenuSnapshot } from '@/data/online-menu/onlineMenuClient';
 import { lanSyncClient } from '@/data/sync/lanSyncClient';
 import type {
   DeviceMode,
@@ -36,6 +37,15 @@ import {
   getBusinessPreset,
   type BusinessPresetId,
 } from '@/domain/onboarding/presets';
+import {
+  buildDefaultOnlineMenuConfig,
+  buildOnlineMenuSnapshot,
+  buildPublicMenuUrl,
+  mergeOnlineMenuConfig,
+  sanitizeMenuSlug,
+  sanitizeWhatsappPhone,
+  type OnlineMenuConfig,
+} from '@/domain/online-menu/onlineMenu';
 import {
   mergeOrderLists,
   normalizeHubWsUrl,
@@ -274,6 +284,7 @@ interface PosStoreState {
   colorSchemeMode: ColorSchemeMode;
   showProductImages: boolean;
   storeProfile: StoreProfile;
+  onlineMenuConfig: OnlineMenuConfig;
   posLayoutPrefs: PosLayoutPrefs;
   posPages: PosPageConfig[];
   activePageId: string;
@@ -406,6 +417,14 @@ interface PosStoreState {
   setColorSchemeMode: (colorSchemeMode: ColorSchemeMode) => void;
   setShowProductImages: (show: boolean) => void;
   updateStoreProfile: (patch: Partial<StoreProfile>) => void;
+  updateOnlineMenuConfig: (patch: Partial<OnlineMenuConfig>) => void;
+  publishOnlineMenu: () => Promise<{
+    ok: boolean;
+    publicUrl?: string;
+    remainingToday?: number;
+    error?: string;
+    skippedLocalImages?: number;
+  }>;
   updatePosLayoutPrefs: (patch: Partial<PosLayoutPrefs>) => void;
   applyOperationMode: (mode: PosOperationMode) => void;
   openShift: (openingCashCents: number, openedByName?: string) => ShiftRecord;
@@ -931,6 +950,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         rows: state.posLayoutPrefs.floorMapRows,
       },
       floorRooms: state.floorRooms,
+      onlineMenuConfig: state.onlineMenuConfig,
     };
   }
 
@@ -945,6 +965,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         cols: state.posLayoutPrefs.floorMapCols,
         rows: state.posLayoutPrefs.floorMapRows,
       },
+      onlineMenuConfig: state.onlineMenuConfig,
       seedVersion: 2,
     };
   }
@@ -1159,6 +1180,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
               overlay.comboSlotOptions ?? currentCatalog.comboSlotOptions,
           },
           storeProfile: overlay.storeProfile,
+          onlineMenuConfig: overlay.onlineMenuConfig
+            ? mergeOnlineMenuConfig(
+                overlay.onlineMenuConfig,
+                overlay.storeProfile.organizationName
+              )
+            : get().onlineMenuConfig,
           kdsMode: overlay.kdsMode,
           customers: overlay.customers,
           staffMembers: overlay.staffMembers,
@@ -1281,6 +1308,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     colorSchemeMode: 'SYSTEM',
     showProductImages: true,
     storeProfile: buildDefaultStoreProfile(),
+    onlineMenuConfig: buildDefaultOnlineMenuConfig(),
     posLayoutPrefs: DEFAULT_POS_LAYOUT_PREFS,
     posPages: [],
     activePageId: 'page-1',
@@ -1523,6 +1551,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           refunds,
           paymentInfoByOrderId,
           storeProfile: storeState.storeProfile,
+          onlineMenuConfig: mergeOnlineMenuConfig(
+            storeState.onlineMenuConfig,
+            storeState.storeProfile.organizationName
+          ),
           kdsMode: storeState.kdsMode,
           posLayoutPrefs,
           posViewMode: prefs.posViewMode ?? 'GRID',
@@ -1678,6 +1710,83 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           : null,
       });
       broadcastSharedCatalogUpdate('SETTINGS_ONLY');
+    },
+
+    updateOnlineMenuConfig: (patch) => {
+      const current = get().onlineMenuConfig;
+      const next: OnlineMenuConfig = {
+        ...current,
+        ...patch,
+        slug:
+          patch.slug !== undefined
+            ? sanitizeMenuSlug(patch.slug)
+            : current.slug,
+        whatsappPhone:
+          patch.whatsappPhone !== undefined
+            ? sanitizeWhatsappPhone(patch.whatsappPhone)
+            : current.whatsappPhone,
+      };
+      set({ onlineMenuConfig: next });
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
+    },
+
+    publishOnlineMenu: async () => {
+      const { catalog, storeProfile, onlineMenuConfig } = get();
+      if (!catalog) {
+        return {
+          ok: false,
+          error: 'El catálogo aún no está listo para publicarse.',
+        };
+      }
+
+      const built = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config: onlineMenuConfig,
+      });
+      if (!built.ok) {
+        return {
+          ok: false,
+          error: built.error,
+        };
+      }
+
+      const res = await publishOnlineMenuSnapshot({
+        endpointBaseUrl: onlineMenuConfig.publishEndpointUrl,
+        licenseKey: onlineMenuConfig.licenseKey,
+        slug: built.snapshot.slug,
+        snapshot: built.snapshot,
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: res.error,
+          skippedLocalImages: built.skippedLocalImages,
+        };
+      }
+
+      const resolvedPublicUrl =
+        res.publicUrl ||
+        buildPublicMenuUrl(onlineMenuConfig.publicBaseUrl, res.slug);
+
+      const updatedConfig: OnlineMenuConfig = {
+        ...onlineMenuConfig,
+        enabled: true,
+        slug: res.slug,
+        lastPublishedAt: res.publishedAt,
+        lastPublishedUrl: resolvedPublicUrl,
+      };
+
+      set({ onlineMenuConfig: updatedConfig });
+      broadcastSharedCatalogUpdate('SETTINGS_ONLY');
+
+      return {
+        ok: true,
+        publicUrl: resolvedPublicUrl,
+        remainingToday: res.remainingToday,
+        skippedLocalImages: built.skippedLocalImages,
+      };
     },
 
     updatePosLayoutPrefs: (patch) => {
@@ -2841,6 +2950,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers: repoStoreState.customers,
         },
         storeProfile: repoStoreState.storeProfile,
+        onlineMenuConfig: mergeOnlineMenuConfig(
+          repoStoreState.onlineMenuConfig,
+          repoStoreState.storeProfile.organizationName
+        ),
         kdsMode: repoStoreState.kdsMode,
         pinSecurity: repoStoreState.pinSecurity,
         autoPrintKitchenOnSend: repoStoreState.autoPrintKitchenOnSend,
@@ -2873,6 +2986,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         kdsMode: state.kdsMode,
         pinSecurity: state.pinSecurity,
         autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
+        onlineMenuConfig: state.onlineMenuConfig,
         catalog: state.catalog,
         floorRooms: state.floorRooms,
         printers: state.printers,
@@ -2915,6 +3029,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         defaultPages: resolvedPages,
         customers: backup.customers,
       };
+      const restoredOnlineMenuConfig = mergeOnlineMenuConfig(
+        backup.onlineMenuConfig ?? current.onlineMenuConfig,
+        backup.storeProfile.organizationName
+      );
       const nextSettings: PersistedStoreSettings = {
         storeProfile: backup.storeProfile,
         kdsMode: backup.kdsMode,
@@ -2925,6 +3043,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           cols: current.posLayoutPrefs.floorMapCols,
           rows: current.posLayoutPrefs.floorMapRows,
         },
+        onlineMenuConfig: restoredOnlineMenuConfig,
         seedVersion: 2,
       };
 
@@ -2991,6 +3110,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         set({
           catalog: nextCatalog,
           storeProfile: backup.storeProfile,
+          onlineMenuConfig: restoredOnlineMenuConfig,
           kdsMode: backup.kdsMode,
           pinSecurity: backup.pinSecurity,
           autoPrintKitchenOnSend: backup.autoPrintKitchenOnSend,

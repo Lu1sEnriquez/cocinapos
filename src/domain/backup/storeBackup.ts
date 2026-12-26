@@ -10,6 +10,7 @@ import type {
   TaqueriaCatalogSnapshot,
 } from '../../data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '../auth/pinAuth';
+import type { OnlineMenuConfig } from '../online-menu/onlineMenu';
 import type { TaxChargeRule } from '../pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '../printing/escpos';
 import type { ShiftRecord } from '../shifts/shift';
@@ -27,6 +28,7 @@ export interface StoreBackupPayload {
   kdsMode: KdsMode;
   pinSecurity: PinSecuritySettings;
   autoPrintKitchenOnSend: boolean;
+  onlineMenuConfig?: OnlineMenuConfig;
   catalog: TaqueriaCatalogSnapshot;
   floorRooms: FloorRoom[];
   printers: PrinterConfig[];
@@ -103,6 +105,7 @@ export function serializeStoreBackup(
     kdsMode: input.kdsMode,
     pinSecurity: input.pinSecurity,
     autoPrintKitchenOnSend: input.autoPrintKitchenOnSend,
+    ...(input.onlineMenuConfig ? { onlineMenuConfig: input.onlineMenuConfig } : {}),
     catalog: input.catalog,
     floorRooms: input.floorRooms,
     printers: input.printers,
@@ -301,6 +304,9 @@ export function parseStoreBackupJson(rawJson: string): ParseStoreBackupResult {
     kdsMode: parsed.kdsMode,
     pinSecurity: parsed.pinSecurity as unknown as PinSecuritySettings,
     autoPrintKitchenOnSend: Boolean(parsed.autoPrintKitchenOnSend),
+    ...(isPlainRecord(parsed.onlineMenuConfig)
+      ? { onlineMenuConfig: parsed.onlineMenuConfig as unknown as OnlineMenuConfig }
+      : {}),
     catalog: parsed.catalog as unknown as TaqueriaCatalogSnapshot,
     floorRooms: parsed.floorRooms as FloorRoom[],
     printers: (parsed.printers as PrinterConfig[]).map((p) => {

@@ -5,6 +5,10 @@ import {
   type StaffMember,
 } from '@/domain/auth/pinAuth';
 import { formatOfflineDisplayNumber } from '@/domain/kitchen/kds';
+import {
+  buildDefaultOnlineMenuConfig,
+  mergeOnlineMenuConfig,
+} from '@/domain/online-menu/onlineMenu';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
 import type {
@@ -83,6 +87,7 @@ function buildDefaultWebState(): WebPersistedState {
     autoPrintKitchenOnSend: false,
     catalogUpdatedAt: null,
     floorMapGrid: { cols: DEFAULT_FLOOR_COLS, rows: DEFAULT_FLOOR_ROWS },
+    onlineMenuConfig: buildDefaultOnlineMenuConfig(seed.organizationName),
     seedVersion: 2,
     floorRooms: reconciled.rooms,
     printers: [],
@@ -114,17 +119,22 @@ function normalizeLoadedWebState(raw: Partial<WebPersistedState>): WebPersistedS
     raw.storeState?.floorMapGrid?.cols ?? DEFAULT_FLOOR_COLS,
     raw.storeState?.floorMapGrid?.rows ?? DEFAULT_FLOOR_ROWS
   );
+  const resolvedStoreProfile = {
+    ...defaults.storeState.storeProfile,
+    ...(raw.storeState?.storeProfile ?? {}),
+  };
   const storeState: PersistedStoreState = {
     ...defaults.storeState,
     ...(raw.storeState ?? {}),
-    storeProfile: {
-      ...defaults.storeState.storeProfile,
-      ...(raw.storeState?.storeProfile ?? {}),
-    },
+    storeProfile: resolvedStoreProfile,
     pinSecurity: {
       ...DEFAULT_PIN_SECURITY_SETTINGS,
       ...(raw.storeState?.pinSecurity ?? {}),
     },
+    onlineMenuConfig: mergeOnlineMenuConfig(
+      raw.storeState?.onlineMenuConfig,
+      resolvedStoreProfile.organizationName
+    ),
     floorRooms:
       raw.storeState?.floorRooms && raw.storeState.floorRooms.length > 0
         ? raw.storeState.floorRooms
@@ -301,6 +311,10 @@ export class WebFallbackPosRepository implements PosRepository {
     state.catalog = plan.bundle.catalog;
     state.storeState = {
       ...plan.bundle.settings,
+      onlineMenuConfig: mergeOnlineMenuConfig(
+        plan.bundle.settings.onlineMenuConfig ?? state.storeState.onlineMenuConfig,
+        plan.bundle.settings.storeProfile.organizationName
+      ),
       floorRooms: plan.bundle.floorRooms,
       printers: plan.bundle.printers,
       taxChargeRules: plan.bundle.taxChargeRules,
@@ -410,6 +424,10 @@ export class WebFallbackPosRepository implements PosRepository {
       storeProfile: { ...state.storeState.storeProfile },
       pinSecurity: { ...state.storeState.pinSecurity },
       floorMapGrid: { ...state.storeState.floorMapGrid },
+      onlineMenuConfig: mergeOnlineMenuConfig(
+        state.storeState.onlineMenuConfig,
+        state.storeState.storeProfile.organizationName
+      ),
       floorRooms: state.storeState.floorRooms.map((r) => ({
         ...r,
         elements: [...r.elements],
@@ -622,6 +640,10 @@ export class WebFallbackPosRepository implements PosRepository {
     state.storeState = {
       ...state.storeState,
       ...settings,
+      onlineMenuConfig: mergeOnlineMenuConfig(
+        settings.onlineMenuConfig ?? state.storeState.onlineMenuConfig,
+        settings.storeProfile.organizationName
+      ),
     };
     state.catalog = {
       ...state.catalog,
@@ -746,6 +768,10 @@ export class WebFallbackPosRepository implements PosRepository {
     };
     state.storeState = {
       ...bundle.settings,
+      onlineMenuConfig: mergeOnlineMenuConfig(
+        bundle.settings.onlineMenuConfig ?? state.storeState.onlineMenuConfig,
+        bundle.settings.storeProfile.organizationName
+      ),
       floorRooms: bundle.floorRooms.map((r) => ({ ...r, elements: [...r.elements] })),
       printers: bundle.printers.map(normalizePrinterConfig),
       taxChargeRules: [...bundle.taxChargeRules],

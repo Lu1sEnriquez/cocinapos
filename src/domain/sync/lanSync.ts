@@ -10,6 +10,7 @@ import type {
   SeedStation,
 } from '@/data/seed/taqueriaSeed';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
+import type { OnlineMenuConfig } from '@/domain/online-menu/onlineMenu';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
 import type { FloorRoom } from '@/domain/tables/floorMap';
 import type {
@@ -72,6 +73,7 @@ export interface SharedCatalogOverlay {
   taxChargeRules?: TaxChargeRule[];
   floorMapGrid?: { cols: number; rows: number };
   floorRooms?: FloorRoom[];
+  onlineMenuConfig?: OnlineMenuConfig;
 }
 
 export interface LanSyncEnvelope {

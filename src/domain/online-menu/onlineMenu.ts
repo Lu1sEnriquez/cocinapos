@@ -1,0 +1,606 @@
+import type { StoreProfile } from '@/data/repository';
+import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
+import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import { formatCurrencyCents } from '@/utils/format';
+
+export const ONLINE_MENU_PROTOCOL = 'COCINA_WEB_MENU_V1' as const;
+export const MAX_ONLINE_MENU_PRODUCTS = 120;
+export const MAX_ONLINE_MENU_BYTES = 500_000;
+export const MAX_INLINE_DATA_URI_BYTES = 45_000;
+export const DEFAULT_ONLINE_MENU_BASE_URL = 'https://tumenu.app';
+export const DEFAULT_ONLINE_MENU_API_URL = 'https://api.tumenu.app';
+
+export interface OnlineMenuConfig {
+  enabled: boolean;
+  slug: string;
+  licenseKey: string;
+  publishEndpointUrl: string;
+  publicBaseUrl: string;
+  whatsappPhone: string;
+  businessHours: string;
+  googleReviewsUrl: string;
+  enableWhatsappCart: boolean;
+  allowDeliveryOrders: boolean;
+  lastPublishedAt: string | null;
+  lastPublishedUrl: string | null;
+}
+
+export interface OnlineMenuStoreInfo {
+  name: string;
+  branchName: string;
+  logoUrl: string | null;
+  address: string;
+  phone: string;
+  whatsappPhone: string;
+  businessHours: string;
+  googleReviewsUrl: string;
+  enableWhatsappCart: boolean;
+  allowDeliveryOrders: boolean;
+}
+
+export interface OnlineMenuCategory {
+  id: string;
+  name: string;
+  color: string;
+  imageUrl: string | null;
+  sortOrder: number;
+}
+
+export interface OnlineMenuProductVariant {
+  id: string;
+  name: string;
+  priceCents: number;
+  isDefault: boolean;
+}
+
+export interface OnlineMenuProduct {
+  id: string;
+  categoryId: string | null;
+  name: string;
+  description: string | null;
+  productType: 'SINGLE' | 'COMBO';
+  imageUrl: string | null;
+  tileColor: string;
+  variants: OnlineMenuProductVariant[];
+  modifierGroupIds: string[];
+  isAvailable: boolean;
+}
+
+export interface OnlineMenuModifierOption {
+  id: string;
+  name: string;
+  priceDeltaCents: number;
+  triggersGroupId: string | null;
+}
+
+export interface OnlineMenuModifierGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  isRequired: boolean;
+  options: OnlineMenuModifierOption[];
+}
+
+export interface OnlineMenuDiningOption {
+  id: string;
+  name: string;
+  code: 'DINE_IN' | 'TAKEOUT' | 'DELIVERY';
+}
+
+export interface OnlineMenuSnapshot {
+  protocol: typeof ONLINE_MENU_PROTOCOL;
+  slug: string;
+  publishedAt: string;
+  store: OnlineMenuStoreInfo;
+  categories: OnlineMenuCategory[];
+  products: OnlineMenuProduct[];
+  modifierGroups: OnlineMenuModifierGroup[];
+  diningOptions: OnlineMenuDiningOption[];
+}
+
+export type BuildOnlineMenuSnapshotResult =
+  | {
+      ok: true;
+      snapshot: OnlineMenuSnapshot;
+      json: string;
+      bytes: number;
+      productsCount: number;
+      skippedLocalImages: number;
+    }
+  | {
+      ok: false;
+      error: string;
+      productsCount: number;
+      bytes: number;
+    };
+
+export interface WhatsappOrderItemInput {
+  quantity: number;
+  name: string;
+  variantName?: string | null;
+  modifiers?: readonly string[];
+  unitPriceCents: number;
+  notes?: string | null;
+}
+
+export interface BuildWhatsappOrderMessageParams {
+  storeName: string;
+  tableName?: string | null;
+  diningOptionName?: string | null;
+  customerName?: string | null;
+  deliveryAddress?: string | null;
+  notes?: string | null;
+  items: readonly WhatsappOrderItemInput[];
+  totalCents: number;
+}
+
+const LOCAL_FILE_URI_PREFIXES = [
+  'file://',
+  'content://',
+  'ph://',
+  'assets-library://',
+] as const;
+
+function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  return text.length;
+}
+
+function sanitizeImageForPublicWeb(rawUrl: string | null | undefined): {
+  url: string | null;
+  skipped: boolean;
+} {
+  if (!rawUrl) {
+    return { url: null, skipped: false };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { url: null, skipped: false };
+  }
+  const lower = trimmed.toLowerCase();
+
+  if (lower.startsWith('https://') || lower.startsWith('http://')) {
+    return { url: trimmed, skipped: false };
+  }
+
+  if (lower.startsWith('data:')) {
+    if (utf8ByteLength(trimmed) > MAX_INLINE_DATA_URI_BYTES) {
+      return { url: null, skipped: true };
+    }
+    return { url: trimmed, skipped: false };
+  }
+
+  if (LOCAL_FILE_URI_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+    return { url: null, skipped: true };
+  }
+
+  // Bundled native/app asset URIs (e.g. asset://taco-asada) cannot be loaded by public browsers.
+  if (lower.startsWith('asset://')) {
+    return { url: null, skipped: false };
+  }
+
+  return { url: null, skipped: true };
+}
+
+export function sanitizeMenuSlug(raw: string): string {
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+
+  return normalized;
+}
+
+export function sanitizeWhatsappPhone(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, 15);
+}
+
+export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConfig {
+  const fallbackSlug = sanitizeMenuSlug(storeName ?? '') || 'mi-negocio';
+  return {
+    enabled: false,
+    slug: fallbackSlug,
+    licenseKey: '',
+    publishEndpointUrl: DEFAULT_ONLINE_MENU_API_URL,
+    publicBaseUrl: DEFAULT_ONLINE_MENU_BASE_URL,
+    whatsappPhone: '',
+    businessHours: '',
+    googleReviewsUrl: '',
+    enableWhatsappCart: true,
+    allowDeliveryOrders: true,
+    lastPublishedAt: null,
+    lastPublishedUrl: null,
+  };
+}
+
+export function mergeOnlineMenuConfig(
+  partial: Partial<OnlineMenuConfig> | null | undefined,
+  storeName?: string
+): OnlineMenuConfig {
+  const defaults = buildDefaultOnlineMenuConfig(storeName);
+  if (!partial) return defaults;
+  const mergedSlug =
+    typeof partial.slug === 'string' && partial.slug.trim().length > 0
+      ? sanitizeMenuSlug(partial.slug) || defaults.slug
+      : defaults.slug;
+
+  return {
+    enabled: partial.enabled ?? defaults.enabled,
+    slug: mergedSlug,
+    licenseKey:
+      typeof partial.licenseKey === 'string'
+        ? partial.licenseKey
+        : defaults.licenseKey,
+    publishEndpointUrl:
+      typeof partial.publishEndpointUrl === 'string' &&
+      partial.publishEndpointUrl.trim().length > 0
+        ? partial.publishEndpointUrl.trim()
+        : defaults.publishEndpointUrl,
+    publicBaseUrl:
+      typeof partial.publicBaseUrl === 'string' &&
+      partial.publicBaseUrl.trim().length > 0
+        ? partial.publicBaseUrl.trim()
+        : defaults.publicBaseUrl,
+    whatsappPhone:
+      typeof partial.whatsappPhone === 'string'
+        ? sanitizeWhatsappPhone(partial.whatsappPhone)
+        : defaults.whatsappPhone,
+    businessHours:
+      typeof partial.businessHours === 'string'
+        ? partial.businessHours
+        : defaults.businessHours,
+    googleReviewsUrl:
+      typeof partial.googleReviewsUrl === 'string'
+        ? partial.googleReviewsUrl
+        : defaults.googleReviewsUrl,
+    enableWhatsappCart:
+      partial.enableWhatsappCart ?? defaults.enableWhatsappCart,
+    allowDeliveryOrders:
+      partial.allowDeliveryOrders ?? defaults.allowDeliveryOrders,
+    lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
+    lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
+  };
+}
+
+export function buildPublicMenuUrl(
+  baseUrl: string,
+  slug: string,
+  tableName?: string | null
+): string {
+  const cleanBase = (baseUrl.trim() || DEFAULT_ONLINE_MENU_BASE_URL).replace(
+    /\/+$/,
+    ''
+  );
+  const cleanSlug = sanitizeMenuSlug(slug);
+  const basePath = cleanSlug ? `${cleanBase}/${cleanSlug}` : cleanBase;
+  const trimmedTable = tableName?.trim();
+  if (!trimmedTable) {
+    return basePath;
+  }
+  return `${basePath}?mesa=${encodeURIComponent(trimmedTable)}`;
+}
+
+function buildVariantLabel(option1: string | null, option2: string | null): string {
+  const parts = [option1, option2]
+    .map((part) => (part ?? '').trim())
+    .filter((part) => part.length > 0);
+  return parts.length > 0 ? parts.join(' / ') : 'Estándar';
+}
+
+export function buildOnlineMenuSnapshot(params: {
+  catalog: TaqueriaCatalogSnapshot;
+  storeProfile: StoreProfile;
+  config: OnlineMenuConfig;
+  publishedAt?: string;
+}): BuildOnlineMenuSnapshotResult {
+  const { catalog, storeProfile, config } = params;
+  const publishedAt = params.publishedAt ?? new Date().toISOString();
+  const slug =
+    sanitizeMenuSlug(config.slug || storeProfile.organizationName) || 'mi-negocio';
+
+  const standaloneProducts = catalog.products.filter(
+    (meta) => meta.product.sellStandalone !== false
+  );
+
+  if (standaloneProducts.length > MAX_ONLINE_MENU_PRODUCTS) {
+    return {
+      ok: false,
+      error: `Tu menú tiene ${standaloneProducts.length} productos vendibles y el máximo para menú web es ${MAX_ONLINE_MENU_PRODUCTS}. Oculta algunos artículos o contáctanos para ampliar el límite.`,
+      productsCount: standaloneProducts.length,
+      bytes: 0,
+    };
+  }
+
+  let skippedLocalImages = 0;
+
+  const storeLogoResult = sanitizeImageForPublicWeb(storeProfile.logoUrl);
+  if (storeLogoResult.skipped) {
+    skippedLocalImages += 1;
+  }
+
+  const categories: OnlineMenuCategory[] = [...catalog.categories]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((cat) => {
+      const img = sanitizeImageForPublicWeb(cat.imageUrl);
+      if (img.skipped) {
+        skippedLocalImages += 1;
+      }
+      return {
+        id: cat.id,
+        name: cat.name,
+        color: cat.color,
+        imageUrl: img.url,
+        sortOrder: cat.sortOrder,
+      };
+    });
+
+  const variantsByProductId = new Map<string, typeof catalog.variants>();
+  for (const variant of catalog.variants) {
+    const list = variantsByProductId.get(variant.productId) ?? [];
+    list.push(variant);
+    variantsByProductId.set(variant.productId, list);
+  }
+
+  const pmgByProductId = new Map<
+    string,
+    { modifierGroupId: string; sortOrder: number }[]
+  >();
+  for (const link of catalog.productModifierGroups) {
+    const list = pmgByProductId.get(link.productId) ?? [];
+    list.push({ modifierGroupId: link.modifierGroupId, sortOrder: link.sortOrder });
+    pmgByProductId.set(link.productId, list);
+  }
+
+  const referencedGroupIds = new Set<string>();
+
+  const products: OnlineMenuProduct[] = standaloneProducts.map((meta) => {
+    const img = sanitizeImageForPublicWeb(meta.imageUrl);
+    if (img.skipped) {
+      skippedLocalImages += 1;
+    }
+
+    const rawVariants = variantsByProductId.get(meta.product.id) ?? [];
+    const resolvedVariants = rawVariants.map((variant) => {
+      const resolved = resolveVariantConfig(
+        variant,
+        catalog.overrides,
+        catalog.storeId,
+        null
+      );
+      return {
+        variant: {
+          id: variant.id,
+          name: buildVariantLabel(variant.option1Value, variant.option2Value),
+          priceCents: resolved.priceCents,
+          isDefault: variant.isDefault,
+        },
+        isAvailable: resolved.isAvailable,
+      };
+    });
+
+    const isAvailable =
+      resolvedVariants.length > 0
+        ? resolvedVariants.some((entry) => entry.isAvailable)
+        : true;
+
+    const links = [...(pmgByProductId.get(meta.product.id) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder
+    );
+    const modifierGroupIds: string[] = [];
+    const seenGroups = new Set<string>();
+    for (const link of links) {
+      if (!seenGroups.has(link.modifierGroupId)) {
+        seenGroups.add(link.modifierGroupId);
+        modifierGroupIds.push(link.modifierGroupId);
+        referencedGroupIds.add(link.modifierGroupId);
+      }
+    }
+
+    const maybeDescription = (
+      meta.product as { description?: string | null }
+    ).description;
+
+    return {
+      id: meta.product.id,
+      categoryId: meta.product.categoryId,
+      name: meta.product.name,
+      description:
+        typeof maybeDescription === 'string' && maybeDescription.trim().length > 0
+          ? maybeDescription.trim()
+          : null,
+      productType: meta.product.productType,
+      imageUrl: img.url,
+      tileColor: meta.tileColor,
+      variants: resolvedVariants.map((entry) => entry.variant),
+      modifierGroupIds,
+      isAvailable,
+    };
+  });
+
+  // Include transitively triggered modifier groups so nested choices remain valid
+  const modifiersByGroupId = new Map<string, typeof catalog.modifiers>();
+  for (const mod of catalog.modifiers) {
+    if (mod.isAvailable === false) continue;
+    const list = modifiersByGroupId.get(mod.groupId) ?? [];
+    list.push(mod);
+    modifiersByGroupId.set(mod.groupId, list);
+  }
+
+  const queue = [...referencedGroupIds];
+  while (queue.length > 0) {
+    const groupId = queue.shift()!;
+    const mods = modifiersByGroupId.get(groupId) ?? [];
+    for (const mod of mods) {
+      if (mod.triggersGroupId && !referencedGroupIds.has(mod.triggersGroupId)) {
+        referencedGroupIds.add(mod.triggersGroupId);
+        queue.push(mod.triggersGroupId);
+      }
+    }
+  }
+
+  const modifierGroups: OnlineMenuModifierGroup[] = [...catalog.modifierGroups]
+    .filter((grp) => referencedGroupIds.has(grp.id))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((grp) => {
+      const options: OnlineMenuModifierOption[] = [
+        ...(modifiersByGroupId.get(grp.id) ?? []),
+      ]
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .map((mod) => ({
+          id: mod.id,
+          name: mod.name,
+          priceDeltaCents: mod.priceDeltaCents,
+          triggersGroupId: mod.triggersGroupId ?? null,
+        }));
+
+      return {
+        id: grp.id,
+        name: grp.name,
+        minSelect: grp.minSelect,
+        maxSelect: grp.maxSelect,
+        isRequired: grp.isRequired,
+        options,
+      };
+    });
+
+  const diningOptions: OnlineMenuDiningOption[] = [...catalog.diningOptions]
+    .filter(
+      (opt) =>
+        opt.isActive !== false &&
+        (config.allowDeliveryOrders || opt.code !== 'DELIVERY')
+    )
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((opt) => ({
+      id: opt.id,
+      name: opt.name,
+      code: opt.code,
+    }));
+
+  const snapshot: OnlineMenuSnapshot = {
+    protocol: ONLINE_MENU_PROTOCOL,
+    slug,
+    publishedAt,
+    store: {
+      name: storeProfile.organizationName.trim() || catalog.organizationName,
+      branchName: storeProfile.storeName.trim() || catalog.storeName,
+      logoUrl: storeLogoResult.url,
+      address: storeProfile.address.trim(),
+      phone: storeProfile.phone.trim(),
+      whatsappPhone: sanitizeWhatsappPhone(config.whatsappPhone),
+      businessHours: config.businessHours.trim(),
+      googleReviewsUrl: config.googleReviewsUrl.trim(),
+      enableWhatsappCart: Boolean(config.enableWhatsappCart),
+      allowDeliveryOrders: Boolean(config.allowDeliveryOrders),
+    },
+    categories,
+    products,
+    modifierGroups,
+    diningOptions,
+  };
+
+  const json = JSON.stringify(snapshot);
+  const bytes = utf8ByteLength(json);
+
+  if (bytes > MAX_ONLINE_MENU_BYTES) {
+    const sizeKb = Math.ceil(bytes / 1024);
+    const maxKb = Math.floor(MAX_ONLINE_MENU_BYTES / 1000);
+    return {
+      ok: false,
+      error: `El menú generado pesa ${sizeKb} KB y supera el límite de ${maxKb} KB. Reduce imágenes incrustadas o utiliza enlaces https://.`,
+      productsCount: products.length,
+      bytes,
+    };
+  }
+
+  return {
+    ok: true,
+    snapshot,
+    json,
+    bytes,
+    productsCount: products.length,
+    skippedLocalImages,
+  };
+}
+
+export function buildWhatsappOrderMessage(
+  params: BuildWhatsappOrderMessageParams
+): string {
+  const lines: string[] = [];
+  const storeLabel = params.storeName.trim() || 'Pedido';
+  lines.push(`Hola, quiero hacer un pedido en *${storeLabel}*:`);
+
+  const metaParts: string[] = [];
+  if (params.diningOptionName?.trim()) {
+    metaParts.push(`Tipo: ${params.diningOptionName.trim()}`);
+  }
+  if (params.tableName?.trim()) {
+    metaParts.push(`Mesa: ${params.tableName.trim()}`);
+  }
+  if (params.customerName?.trim()) {
+    metaParts.push(`Nombre: ${params.customerName.trim()}`);
+  }
+  if (params.deliveryAddress?.trim()) {
+    metaParts.push(`Dirección: ${params.deliveryAddress.trim()}`);
+  }
+
+  if (metaParts.length > 0) {
+    lines.push('');
+    for (const part of metaParts) {
+      lines.push(part);
+    }
+  }
+
+  if (params.items.length > 0) {
+    lines.push('');
+    for (const item of params.items) {
+      const qty = Math.max(1, Math.trunc(item.quantity));
+      const variantText =
+        item.variantName && item.variantName.trim() && item.variantName !== 'Estándar'
+          ? ` (${item.variantName.trim()})`
+          : '';
+      const lineTotalCents = qty * Math.trunc(item.unitPriceCents);
+      lines.push(
+        `• ${qty}x ${item.name.trim()}${variantText} — ${formatCurrencyCents(lineTotalCents)}`
+      );
+      if (item.modifiers && item.modifiers.length > 0) {
+        const cleanMods = item.modifiers
+          .map((m) => m.trim())
+          .filter((m) => m.length > 0);
+        if (cleanMods.length > 0) {
+          lines.push(`  + ${cleanMods.join(', ')}`);
+        }
+      }
+      if (item.notes?.trim()) {
+        lines.push(`  Nota: ${item.notes.trim()}`);
+      }
+    }
+  }
+
+  if (params.notes?.trim()) {
+    lines.push('');
+    lines.push(`Notas generales: ${params.notes.trim()}`);
+  }
+
+  lines.push('');
+  lines.push(`*Total estimado: ${formatCurrencyCents(params.totalCents)}*`);
+
+  return lines.join('\n');
+}
+
+export function buildWhatsappOrderUrl(phone: string, message: string): string {
+  const digits = sanitizeWhatsappPhone(phone);
+  const encodedMessage = encodeURIComponent(message);
+  if (!digits) {
+    return `https://wa.me/?text=${encodedMessage}`;
+  }
+  return `https://wa.me/${digits}?text=${encodedMessage}`;
+}
