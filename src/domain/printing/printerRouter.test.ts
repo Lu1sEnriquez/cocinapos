@@ -10,6 +10,8 @@ import {
 import {
   buildKitchenPrintJobs,
   buildTestTicketLines,
+  mergeRemoteSharedPrinters,
+  resolvePrintersForDevice,
   validatePrinterInput,
 } from './printerRouter';
 
@@ -310,5 +312,210 @@ describe('printerRouter and ESC/POS binary encoding', () => {
       'Sucursal Centro'
     );
     expect(lines.join('\n')).toContain('192.168.1.200:9100');
+  });
+
+  it('resolves device-aware receipt/prebill printers with LOCAL_ONLY priority, hiding other devices, and SHARED fallback', () => {
+    const sharedReceipt: PrinterConfig = {
+      id: 'pr-shared',
+      name: 'Caja Principal',
+      connectionType: 'TCP_LAN',
+      printerScope: 'SHARED',
+      ownerDeviceCode: null,
+      address: '192.168.1.100',
+      port: 9100,
+      paperWidthMm: 80,
+      printsReceipts: true,
+      printsKitchen: false,
+      opensCashDrawer: true,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const m1Belt: PrinterConfig = {
+      id: 'pr-m1-belt',
+      name: 'Portátil Mesero 1',
+      connectionType: 'BLUETOOTH',
+      printerScope: 'LOCAL_ONLY',
+      ownerDeviceCode: 'M1',
+      address: '11:22:33:44:55:66',
+      port: 9100,
+      paperWidthMm: 58,
+      printsReceipts: true,
+      printsKitchen: false,
+      opensCashDrawer: false,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const m2Belt: PrinterConfig = {
+      id: 'pr-m2-belt',
+      name: 'Portátil Mesero 2',
+      connectionType: 'BLUETOOTH',
+      printerScope: 'LOCAL_ONLY',
+      ownerDeviceCode: 'm2',
+      address: 'AA:BB:CC:DD:EE:11',
+      port: 9100,
+      paperWidthMm: 58,
+      printsReceipts: true,
+      printsKitchen: false,
+      opensCashDrawer: false,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const disabledLocal: PrinterConfig = {
+      ...m1Belt,
+      id: 'pr-m1-disabled',
+      isEnabled: false,
+    };
+
+    const all = [sharedReceipt, m1Belt, m2Belt, disabledLocal];
+
+    // M1 gets its own LOCAL_ONLY first, then SHARED, never M2's LOCAL_ONLY
+    const forM1Receipt = resolvePrintersForDevice(all, ' m1 ', 'RECEIPT');
+    expect(forM1Receipt.map((p) => p.id)).toEqual(['pr-m1-belt', 'pr-shared']);
+
+    const forM1Prebill = resolvePrintersForDevice(all, 'M1', 'PREBILL');
+    expect(forM1Prebill.map((p) => p.id)).toEqual(['pr-m1-belt', 'pr-shared']);
+
+    // Device A (no local printer) falls back cleanly to SHARED only
+    const forAReceipt = resolvePrintersForDevice(all, 'A', 'RECEIPT');
+    expect(forAReceipt.map((p) => p.id)).toEqual(['pr-shared']);
+  });
+
+  it('combines matching LOCAL_ONLY and SHARED kitchen printers and respects currentDeviceCode in buildKitchenPrintJobs', () => {
+    const sharedKitchen: PrinterConfig = {
+      id: 'pr-kitchen-shared',
+      name: 'Plancha Compartida',
+      connectionType: 'TCP_LAN',
+      printerScope: 'SHARED',
+      address: '192.168.1.201',
+      port: 9100,
+      paperWidthMm: 80,
+      printsReceipts: false,
+      printsKitchen: true,
+      opensCashDrawer: false,
+      stationIds: ['st-plancha'],
+      isEnabled: true,
+    };
+    const localKitchenA: PrinterConfig = {
+      id: 'pr-kitchen-a',
+      name: 'Comandera Local A',
+      connectionType: 'BLUETOOTH',
+      printerScope: 'LOCAL_ONLY',
+      ownerDeviceCode: 'A',
+      address: 'AA:AA:AA:AA:AA:01',
+      port: 9100,
+      paperWidthMm: 58,
+      printsReceipts: false,
+      printsKitchen: true,
+      opensCashDrawer: false,
+      stationIds: ['st-plancha'],
+      isEnabled: true,
+    };
+    const localKitchenB: PrinterConfig = {
+      id: 'pr-kitchen-b',
+      name: 'Comandera Local B',
+      connectionType: 'BLUETOOTH',
+      printerScope: 'LOCAL_ONLY',
+      ownerDeviceCode: 'B',
+      address: 'BB:BB:BB:BB:BB:02',
+      port: 9100,
+      paperWidthMm: 58,
+      printsReceipts: false,
+      printsKitchen: true,
+      opensCashDrawer: false,
+      stationIds: ['st-plancha'],
+      isEnabled: true,
+    };
+
+    const kitchenResolved = resolvePrintersForDevice(
+      [sharedKitchen, localKitchenA, localKitchenB],
+      'A',
+      'KITCHEN'
+    );
+    expect(kitchenResolved.map((p) => p.id)).toEqual([
+      'pr-kitchen-a',
+      'pr-kitchen-shared',
+    ]);
+
+    const jobs = buildKitchenPrintJobs({
+      printers: [sharedKitchen, localKitchenA, localKitchenB],
+      order: BASE_ORDER,
+      stations: [{ id: 'st-plancha', name: 'Plancha' }],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b1',
+      currentDeviceCode: 'A',
+    });
+    expect(jobs.map((j) => j.printer.id)).toEqual([
+      'pr-kitchen-a',
+      'pr-kitchen-shared',
+    ]);
+  });
+
+  it('merges remote SHARED printers while keeping all local LOCAL_ONLY printers intact', () => {
+    const localSharedOld: PrinterConfig = {
+      id: 'pr-shared-old',
+      name: 'Vieja Compartida',
+      connectionType: 'TCP_LAN',
+      printerScope: 'SHARED',
+      ownerDeviceCode: null,
+      address: '192.168.1.50',
+      port: 9100,
+      paperWidthMm: 80,
+      printsReceipts: true,
+      printsKitchen: false,
+      opensCashDrawer: false,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const localBelt: PrinterConfig = {
+      id: 'pr-local-belt',
+      name: 'Mi Portátil BT',
+      connectionType: 'BLUETOOTH',
+      printerScope: 'LOCAL_ONLY',
+      ownerDeviceCode: 'M1',
+      address: '10:20:30:40:50:60',
+      port: 9100,
+      paperWidthMm: 58,
+      printsReceipts: true,
+      printsKitchen: false,
+      opensCashDrawer: false,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const incomingSharedNew: PrinterConfig = {
+      id: 'pr-shared-new',
+      name: 'Nueva Barra',
+      connectionType: 'TCP_LAN',
+      printerScope: 'SHARED',
+      ownerDeviceCode: null,
+      address: '192.168.1.210',
+      port: 9100,
+      paperWidthMm: 80,
+      printsReceipts: false,
+      printsKitchen: true,
+      opensCashDrawer: false,
+      stationIds: [],
+      isEnabled: true,
+    };
+    const incomingStrayLocal: PrinterConfig = {
+      ...localBelt,
+      id: 'pr-host-private',
+      ownerDeviceCode: 'HOST',
+    };
+
+    const merged = mergeRemoteSharedPrinters(
+      [localSharedOld, localBelt],
+      [incomingSharedNew, incomingStrayLocal]
+    );
+
+    expect(merged.map((p) => p.id)).toEqual(['pr-shared-new', 'pr-local-belt']);
+    expect(merged.find((p) => p.id === 'pr-local-belt')?.ownerDeviceCode).toBe('M1');
+    expect(merged.find((p) => p.id === 'pr-shared-new')?.printerScope).toBe('SHARED');
   });
 });

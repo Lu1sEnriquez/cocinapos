@@ -177,6 +177,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     setKdsStationAssignment,
     reconnectLanHub,
     triggerManualSync,
+    exportStoreBackup,
+    importStoreBackup,
     setAutoPrintKitchenOnSend,
     addPrinter,
     updatePrinter,
@@ -2170,6 +2172,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             onUpdateConfig={updateLanConfig}
             onReconnect={reconnectLanHub}
             onSyncNow={triggerManualSync}
+            onExportBackup={exportStoreBackup}
+            onImportBackup={importStoreBackup}
             onToast={setToast}
           />
         ) : null}
@@ -2291,6 +2295,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {activeTab === 'PRINTERS' ? (
           <PrintersPanel
             printers={printers}
+            currentDeviceCode={lanConfig.deviceCode}
             stations={catalog.stations}
             storeProfile={storeProfile}
             storeId={catalog.storeId}

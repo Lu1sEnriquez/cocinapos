@@ -89,6 +89,7 @@ describe('SQLite & PostgreSQL schema parity', () => {
         'commission_bps_snapshot',
       ],
       refunds: ['order_display_number', 'method_type'],
+      printers: ['printer_scope', 'owner_device_code'],
     };
 
     const migrationKeys = new Set(

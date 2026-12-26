@@ -38,6 +38,8 @@ export const PosViewModeSchema = z.enum(['GRID', 'LIST']);
 
 export const PrinterConnectionTypeSchema = z.enum(['TCP_LAN', 'BLUETOOTH']);
 export const PrinterDriverProtocolSchema = z.enum(['ESC_POS', 'STAR_PRNT']);
+export const PrinterScopeSchema = z.enum(['SHARED', 'LOCAL_ONLY']);
+export type PrinterScope = z.infer<typeof PrinterScopeSchema>;
 
 export const PrinterConfigSchema = z.object({
   id: z.string().min(1),
@@ -46,6 +48,8 @@ export const PrinterConfigSchema = z.object({
   modelName: z.string().optional(),
   driverProtocol: PrinterDriverProtocolSchema.optional(),
   connectionType: PrinterConnectionTypeSchema,
+  printerScope: PrinterScopeSchema.default('SHARED').optional(),
+  ownerDeviceCode: z.string().nullable().optional(),
   address: z.string().min(1), // IP address for TCP_LAN or MAC/identifier for BLUETOOTH
   port: z.number().int().min(1).max(65535).default(9100),
   paperWidthMm: z.union([z.literal(58), z.literal(80)]).default(80),

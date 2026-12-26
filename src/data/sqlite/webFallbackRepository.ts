@@ -129,7 +129,9 @@ function normalizeLoadedWebState(raw: Partial<WebPersistedState>): WebPersistedS
       raw.storeState?.floorRooms && raw.storeState.floorRooms.length > 0
         ? raw.storeState.floorRooms
         : reconciled.rooms,
-    printers: Array.isArray(raw.storeState?.printers) ? raw.storeState.printers : [],
+    printers: Array.isArray(raw.storeState?.printers)
+      ? raw.storeState.printers.map(normalizePrinterConfig)
+      : [],
     taxChargeRules: Array.isArray(raw.storeState?.taxChargeRules)
       ? raw.storeState.taxChargeRules
       : [],
@@ -160,6 +162,19 @@ function normalizeLoadedWebState(raw: Partial<WebPersistedState>): WebPersistedS
     legacyPaymentInfoByOrderId: raw.legacyPaymentInfoByOrderId ?? {},
     events: Array.isArray(raw.events) ? raw.events : [],
     counters: raw.counters ?? {},
+  };
+}
+
+function normalizePrinterConfig(printer: PrinterConfig): PrinterConfig {
+  const printerScope =
+    printer.printerScope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED';
+  return {
+    ...printer,
+    printerScope,
+    ownerDeviceCode:
+      printerScope === 'LOCAL_ONLY'
+        ? (printer.ownerDeviceCode?.trim() || null)
+        : null,
   };
 }
 
@@ -399,7 +414,7 @@ export class WebFallbackPosRepository implements PosRepository {
         ...r,
         elements: [...r.elements],
       })),
-      printers: [...state.storeState.printers],
+      printers: state.storeState.printers.map(normalizePrinterConfig),
       taxChargeRules: [...state.storeState.taxChargeRules],
       posPages: [...state.storeState.posPages],
       kdsStationAssignments: { ...state.storeState.kdsStationAssignments },
@@ -673,7 +688,7 @@ export class WebFallbackPosRepository implements PosRepository {
     const state = this.refreshFromStorage();
     state.storeState = {
       ...state.storeState,
-      printers: [...printers],
+      printers: printers.map(normalizePrinterConfig),
     };
     this.persistState();
   }
@@ -732,7 +747,7 @@ export class WebFallbackPosRepository implements PosRepository {
     state.storeState = {
       ...bundle.settings,
       floorRooms: bundle.floorRooms.map((r) => ({ ...r, elements: [...r.elements] })),
-      printers: [...bundle.printers],
+      printers: bundle.printers.map(normalizePrinterConfig),
       taxChargeRules: [...bundle.taxChargeRules],
       posPages: [...bundle.posPages],
       kdsStationAssignments: { ...bundle.kdsStationAssignments },

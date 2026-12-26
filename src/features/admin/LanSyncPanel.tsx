@@ -1,23 +1,35 @@
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
+  CloudDownload,
+  Database,
+  Download,
+  FileUp,
   Pencil,
   QrCode,
   Radio,
   RefreshCw,
+  Share2,
   Smartphone,
+  Upload,
   Wifi,
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
+  Platform,
   Pressable,
+  ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
 import {
   formatHubDisplayAddress,
   normalizeHubWsUrl,
@@ -57,6 +69,16 @@ interface LanSyncPanelProps {
   onUpdateConfig: (patch: Partial<LanDeviceConfig>) => void;
   onReconnect: () => void;
   onSyncNow: () => Promise<void>;
+  onExportBackup?: () => {
+    json: string;
+    filename: string;
+    ordersCount: number;
+    productsCount: number;
+    sizeKb: number;
+  } | null;
+  onImportBackup?: (
+    rawJson: string
+  ) => Promise<{ ok: boolean; error?: string; summary?: string }>;
   onToast: (message: string) => void;
 }
 
@@ -86,6 +108,8 @@ export function LanSyncPanel({
   onUpdateConfig,
   onReconnect,
   onSyncNow,
+  onExportBackup,
+  onImportBackup,
   onToast,
 }: LanSyncPanelProps) {
   const { colors } = useAppTheme();
@@ -132,6 +156,19 @@ export function LanSyncPanel({
   const [switchingRole, setSwitchingRole] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [editingIdentity, setEditingIdentity] = useState(false);
+  const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
+  const [exportPreview, setExportPreview] = useState<{
+    json: string;
+    filename: string;
+    ordersCount: number;
+    productsCount: number;
+    sizeKb: number;
+  } | null>(null);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [restoreJsonInput, setRestoreJsonInput] = useState('');
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
   const localIpDisplay = useMemo(() => {
     if (nativeHostIp && nativeHostIp.trim().length > 0) {
@@ -325,6 +362,113 @@ export function LanSyncPanel({
       onToast('No se pudo sincronizar con la red local');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleDownloadHostSnapshot = async () => {
+    if (downloadingSnapshot) return;
+    setDownloadingSnapshot(true);
+    try {
+      await onSyncNow();
+      onToast('Base completa descargada del Anfitrión');
+    } catch {
+      onToast('No se pudo descargar la base del Anfitrión. Verifica el Wi-Fi.');
+    } finally {
+      setDownloadingSnapshot(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    if (!onExportBackup) return;
+    const exported = onExportBackup();
+    if (!exported) {
+      onToast('No hay datos cargados para respaldar.');
+      return;
+    }
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      try {
+        const blob = new Blob([exported.json], {
+          type: 'application/json;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = exported.filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        URL.revokeObjectURL(url);
+        onToast(
+          `Respaldo descargado: ${exported.filename} (${exported.sizeKb} KB)`
+        );
+        return;
+      } catch {
+        setExportPreview(exported);
+        return;
+      }
+    }
+
+    setExportPreview(exported);
+    try {
+      await Share.share({
+        title: exported.filename,
+        message: exported.json,
+      });
+    } catch {
+      // Preview/copy modal remains open as clean fallback
+    }
+  };
+
+  const handlePickBackupFileWeb = () => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : '';
+        setRestoreJsonInput(text);
+        setRestoreError(null);
+        onToast(`Archivo cargado: ${file.name}`);
+      };
+      reader.onerror = () => {
+        setRestoreError('No se pudo leer el archivo seleccionado.');
+      };
+      reader.readAsText(file);
+    };
+    input.click();
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!onImportBackup || restoring) return;
+    if (!restoreJsonInput.trim()) {
+      setRestoreError('Pega o selecciona un respaldo JSON antes de restaurar.');
+      return;
+    }
+    if (!restoreConfirmed) {
+      setRestoreError(
+        'Confirma la casilla de advertencia para reemplazar los datos locales.'
+      );
+      return;
+    }
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      const result = await onImportBackup(restoreJsonInput);
+      if (!result.ok) {
+        setRestoreError(result.error ?? 'No se pudo restaurar el respaldo.');
+        return;
+      }
+      setRestoreModalOpen(false);
+      setRestoreJsonInput('');
+      setRestoreConfirmed(false);
+      onToast(result.summary ?? 'Respaldo restaurado correctamente');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -976,6 +1120,367 @@ export function LanSyncPanel({
         </View>
       ) : null}
 
+      {/* Local Database Backup / Restore & One-Tap Host Snapshot Download */}
+      <View
+        style={[
+          styles.panel,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}>
+        <View style={styles.backupHeaderRow}>
+          <View
+            style={[
+              styles.identityIconWrap,
+              { backgroundColor: colors.primarySoft },
+            ]}>
+            <Database size={18} color={colors.primary} />
+          </View>
+          <View style={styles.identityInfoCol}>
+            <Text style={[styles.panelTitle, { color: colors.ink }]}>
+              Respaldo y datos locales
+            </Text>
+            <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+              Guarda una copia completa de tu menú, pedidos, clientes, turnos e
+              impresoras, o restaura un respaldo en otro equipo.
+            </Text>
+          </View>
+        </View>
+
+        {currentRole === 'CLIENT' ? (
+          <Pressable
+            disabled={downloadingSnapshot}
+            onPress={() => void handleDownloadHostSnapshot()}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+              {
+                backgroundColor: colors.primary,
+                opacity: downloadingSnapshot ? 0.65 : 1,
+              },
+              pressed && { opacity: 0.88 },
+            ]}>
+            {downloadingSnapshot ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <CloudDownload size={16} color="#FFFFFF" />
+            )}
+            <Text style={styles.primaryBtnText}>
+              {downloadingSnapshot
+                ? 'Descargando base del Anfitrión...'
+                : 'Descargar base completa del Anfitrión'}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        <View style={styles.backupButtonsRow}>
+          {onExportBackup ? (
+            <Pressable
+              onPress={() => void handleExportBackup()}
+              style={({ pressed }) => [
+                styles.backupActionBtn,
+                {
+                  borderColor: colors.primaryBorder,
+                  backgroundColor: colors.primarySoft,
+                },
+                pressed && { opacity: 0.85 },
+              ]}>
+              <Download size={16} color={colors.primary} />
+              <Text style={[styles.backupActionText, { color: colors.primary }]}>
+                Exportar respaldo (JSON)
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {onImportBackup ? (
+            <Pressable
+              onPress={() => {
+                setRestoreError(null);
+                setRestoreConfirmed(false);
+                setRestoreModalOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.backupActionBtn,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                },
+                pressed && { opacity: 0.85 },
+              ]}>
+              <Upload size={16} color={colors.ink} />
+              <Text style={[styles.backupActionText, { color: colors.ink }]}>
+                Restaurar desde respaldo
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Export Preview / Copy Fallback Modal (Native + fallback) */}
+      <Modal
+        visible={exportPreview !== null}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setExportPreview(null)}>
+        <ModalSafeAreaView
+          style={[styles.backupModalScreen, { backgroundColor: colors.canvas }]}>
+          <View style={[styles.backupModalHeader, { backgroundColor: colors.primary }]}>
+            <Pressable
+              onPress={() => setExportPreview(null)}
+              style={styles.backupModalCloseBtn}
+              hitSlop={8}>
+              <X size={20} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.backupModalHeaderTextCol}>
+              <Text style={styles.backupModalHeaderTitle}>Respaldo listo</Text>
+              <Text style={styles.backupModalHeaderSub}>
+                {exportPreview
+                  ? `${exportPreview.filename} · ${exportPreview.productsCount} artículos · ${exportPreview.ordersCount} pedidos · ${exportPreview.sizeKb} KB`
+                  : ''}
+              </Text>
+            </View>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.backupModalContent}>
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Comparte este respaldo por WhatsApp, correo o Google Drive, o
+                mantén presionado el cuadro de texto para copiar todo el JSON.
+              </Text>
+
+              {exportPreview ? (
+                <Pressable
+                  onPress={async () => {
+                    try {
+                      await Share.share({
+                        title: exportPreview.filename,
+                        message: exportPreview.json,
+                      });
+                    } catch {
+                      onToast('No se pudo abrir el menú de compartir.');
+                    }
+                  }}
+                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
+                  <Share2 size={16} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>Compartir respaldo</Text>
+                </Pressable>
+              ) : null}
+
+              <TextInput
+                value={exportPreview?.json ?? ''}
+                editable={false}
+                multiline
+                selectTextOnFocus
+                style={[
+                  styles.backupJsonArea,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+
+              <Pressable
+                onPress={() => setExportPreview(null)}
+                style={[
+                  styles.backupSecondaryBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text style={[styles.backupActionText, { color: colors.ink }]}>
+                  Cerrar
+                </Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </ModalSafeAreaView>
+      </Modal>
+
+      {/* Restore Backup Modal */}
+      <Modal
+        visible={restoreModalOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => {
+          if (!restoring) setRestoreModalOpen(false);
+        }}>
+        <ModalSafeAreaView
+          style={[styles.backupModalScreen, { backgroundColor: colors.canvas }]}>
+          <View style={[styles.backupModalHeader, { backgroundColor: colors.primary }]}>
+            <Pressable
+              disabled={restoring}
+              onPress={() => setRestoreModalOpen(false)}
+              style={styles.backupModalCloseBtn}
+              hitSlop={8}>
+              <X size={20} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.backupModalHeaderTextCol}>
+              <Text style={styles.backupModalHeaderTitle}>
+                Restaurar desde respaldo
+              </Text>
+              <Text style={styles.backupModalHeaderSub}>
+                Importa un archivo JSON de CocinaPOS (COCINA_BACKUP_V1)
+              </Text>
+            </View>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={styles.backupModalContent}
+            keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.warningBox,
+                {
+                  backgroundColor: colors.warningSoft,
+                  borderColor: colors.warningBorder,
+                },
+              ]}>
+              <AlertTriangle size={18} color={colors.warning} />
+              <View style={styles.warningTextCol}>
+                <Text style={[styles.warningTitle, { color: colors.warning }]}>
+                  Esto reemplazará los datos locales
+                </Text>
+                <Text style={[styles.warningSub, { color: colors.inkSecondary }]}>
+                  Al restaurar se sustituirá el menú, precios, mesas, pedidos,
+                  turnos, clientes e impresoras de este dispositivo por el
+                  contenido del respaldo.
+                </Text>
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              {Platform.OS === 'web' ? (
+                <Pressable
+                  onPress={handlePickBackupFileWeb}
+                  style={[
+                    styles.backupActionBtn,
+                    {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primarySoft,
+                    },
+                  ]}>
+                  <FileUp size={16} color={colors.primary} />
+                  <Text style={[styles.backupActionText, { color: colors.primary }]}>
+                    Seleccionar archivo .json
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Contenido del respaldo (JSON)
+                </Text>
+                <TextInput
+                  value={restoreJsonInput}
+                  onChangeText={(txt) => {
+                    setRestoreJsonInput(txt);
+                    if (restoreError) setRestoreError(null);
+                  }}
+                  placeholder='Pega aquí el respaldo JSON ({"protocol":"COCINA_BACKUP_V1",...})'
+                  placeholderTextColor={colors.inkMuted}
+                  multiline
+                  textAlignVertical="top"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.backupJsonArea,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  setRestoreConfirmed((prev) => !prev);
+                  if (restoreError) setRestoreError(null);
+                }}
+                style={[
+                  styles.confirmCheckRow,
+                  {
+                    borderColor: restoreConfirmed
+                      ? colors.primary
+                      : colors.borderStrong,
+                    backgroundColor: restoreConfirmed
+                      ? colors.primarySoft
+                      : colors.surfaceSubtle,
+                  },
+                ]}>
+                <View
+                  style={[
+                    styles.confirmCheckbox,
+                    {
+                      borderColor: restoreConfirmed
+                        ? colors.primary
+                        : colors.inkMuted,
+                      backgroundColor: restoreConfirmed
+                        ? colors.primary
+                        : 'transparent',
+                    },
+                  ]}>
+                  {restoreConfirmed ? (
+                    <Check size={13} color="#FFFFFF" strokeWidth={3} />
+                  ) : null}
+                </View>
+                <Text style={[styles.confirmCheckText, { color: colors.ink }]}>
+                  Entiendo que esta acción reemplazará los datos locales actuales.
+                </Text>
+              </Pressable>
+
+              {restoreError ? (
+                <View
+                  style={[
+                    styles.infoBanner,
+                    {
+                      backgroundColor: colors.dangerSoft,
+                      borderColor: colors.dangerBorder,
+                    },
+                  ]}>
+                  <Text style={[styles.infoBannerText, { color: colors.danger }]}>
+                    {restoreError}
+                  </Text>
+                </View>
+              ) : null}
+
+              <Pressable
+                disabled={restoring || !restoreConfirmed || !restoreJsonInput.trim()}
+                onPress={() => void handleConfirmRestore()}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: colors.danger,
+                    opacity:
+                      restoring || !restoreConfirmed || !restoreJsonInput.trim()
+                        ? 0.5
+                        : 1,
+                  },
+                  pressed && { opacity: 0.88 },
+                ]}>
+                {restoring ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Upload size={16} color="#FFFFFF" />
+                )}
+                <Text style={styles.primaryBtnText}>
+                  {restoring ? 'Restaurando respaldo...' : 'Restaurar respaldo ahora'}
+                </Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </ModalSafeAreaView>
+      </Modal>
+
       <QrScannerModal
         visible={scannerOpen}
         onClose={() => setScannerOpen(false)}
@@ -1336,5 +1841,133 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  backupHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  backupButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  backupActionBtn: {
+    flex: 1,
+    minWidth: 160,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  backupSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  backupActionText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  backupModalScreen: {
+    flex: 1,
+  },
+  backupModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  backupModalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backupModalHeaderTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  backupModalHeaderTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  backupModalHeaderSub: {
+    color: 'rgba(255,255,255,0.84)',
+    fontSize: 11.5,
+  },
+  backupModalContent: {
+    padding: 16,
+    gap: 14,
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  backupJsonArea: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    minHeight: 190,
+    maxHeight: 320,
+    fontSize: 12,
+    fontFamily: Platform.select({
+      ios: 'Menlo',
+      android: 'monospace',
+      default: 'monospace',
+    }),
+  },
+  warningBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+  },
+  warningTextCol: {
+    flex: 1,
+    gap: 3,
+  },
+  warningTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  warningSub: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  confirmCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 11,
+  },
+  confirmCheckbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCheckText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 17,
   },
 });

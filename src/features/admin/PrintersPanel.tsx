@@ -9,7 +9,9 @@ import {
   Plus,
   Printer,
   Search,
+  Smartphone,
   Trash2,
+  Users,
   Wifi,
   X,
 } from 'lucide-react-native';
@@ -28,7 +30,7 @@ import {
 } from 'react-native';
 import { Switch } from 'react-native-paper';
 import { ModalSafeAreaView } from '@/ui/ModalSafeArea';
-import type { PrinterConfig } from '@/data/device-config/schemas';
+import type { PrinterConfig, PrinterScope } from '@/data/device-config/schemas';
 import type {
   NativeBluetoothListResult,
   PairedBluetoothPrinter,
@@ -46,12 +48,14 @@ import {
   type PrinterDriverProtocol,
   type PrinterModelProfile,
 } from '@/domain/printing/printerProfiles';
+import { isPrinterVisibleToDevice } from '@/domain/printing/printerRouter';
 import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import type { StoreProfile } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 
 interface PrintersPanelProps {
   printers: readonly PrinterConfig[];
+  currentDeviceCode?: string;
   stations: readonly SeedStation[];
   storeProfile: StoreProfile;
   storeId: string;
@@ -202,6 +206,7 @@ function PrinterModelPickerModal({
 
 export function PrintersPanel({
   printers,
+  currentDeviceCode = '',
   stations,
   storeProfile,
   storeId,
@@ -232,6 +237,7 @@ export function PrintersPanel({
   const [connectionType, setConnectionType] = useState<'TCP_LAN' | 'BLUETOOTH'>(
     'TCP_LAN'
   );
+  const [printerScope, setPrinterScope] = useState<PrinterScope>('SHARED');
   const [addressInput, setAddressInput] = useState('');
   const [portInput, setPortInput] = useState('9100');
   const [paperWidthMm, setPaperWidthMm] = useState<58 | 80>(80);
@@ -263,6 +269,11 @@ export function PrintersPanel({
   const [btError, setBtError] = useState<string | null>(null);
   const [btScannedOnce, setBtScannedOnce] = useState(false);
 
+  const visiblePrinters = useMemo(
+    () => printers.filter((p) => isPrinterVisibleToDevice(p, currentDeviceCode)),
+    [printers, currentDeviceCode]
+  );
+
   const selectedModel = findPrinterModelProfile(modelId);
 
   const sampleOrder = useMemo(
@@ -276,6 +287,7 @@ export function PrintersPanel({
     setModelId('generic-80');
     setDriverProtocol('ESC_POS');
     setConnectionType('TCP_LAN');
+    setPrinterScope('SHARED');
     setAddressInput('');
     setPortInput('9100');
     setPaperWidthMm(defaultPaperWidthMm);
@@ -304,6 +316,9 @@ export function PrintersPanel({
     setModelId(printer.modelId ?? 'other');
     setDriverProtocol(printer.driverProtocol ?? 'ESC_POS');
     setConnectionType(printer.connectionType);
+    setPrinterScope(
+      printer.printerScope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED'
+    );
     setAddressInput(printer.address);
     setPortInput(String(printer.port || 9100));
     setPaperWidthMm(printer.paperWidthMm);
@@ -398,6 +413,9 @@ export function PrintersPanel({
       modelName: selectedModel.name,
       driverProtocol,
       connectionType,
+      printerScope,
+      ownerDeviceCode:
+        printerScope === 'LOCAL_ONLY' ? (currentDeviceCode.trim() || null) : null,
       address: addressInput.trim(),
       port: Number.isFinite(parsedPort) ? parsedPort : 9100,
       paperWidthMm,
@@ -610,10 +628,10 @@ export function PrintersPanel({
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <Text style={[styles.panelTitle, { color: colors.ink }]}>
-          Impresoras configuradas ({printers.length})
+          Impresoras configuradas ({visiblePrinters.length})
         </Text>
 
-        {printers.length === 0 ? (
+        {visiblePrinters.length === 0 ? (
           <View
             style={[
               styles.emptyBox,
@@ -629,7 +647,7 @@ export function PrintersPanel({
             </Text>
           </View>
         ) : (
-          printers.map((printer) => {
+          visiblePrinters.map((printer) => {
             const roles: string[] = [];
             if (printer.printsReceipts) roles.push('Recibos');
             if (printer.printsKitchen) {
@@ -644,6 +662,8 @@ export function PrintersPanel({
             }
             if (printer.opensCashDrawer) roles.push('Cajón');
             const isTesting = testingId === printer.id;
+            const isLocalOnly = (printer.printerScope ?? 'SHARED') === 'LOCAL_ONLY';
+            const ownerLabel = printer.ownerDeviceCode || currentDeviceCode || 'Local';
 
             return (
               <View
@@ -679,9 +699,33 @@ export function PrintersPanel({
                     )}
                   </View>
                   <View style={styles.printerInfo}>
-                    <Text style={[styles.printerName, { color: colors.ink }]}>
-                      {printer.name}
-                    </Text>
+                    <View style={styles.printerTitleRow}>
+                      <Text style={[styles.printerName, { color: colors.ink }]}>
+                        {printer.name}
+                      </Text>
+                      <View
+                        style={[
+                          styles.scopeBadge,
+                          {
+                            backgroundColor: isLocalOnly
+                              ? colors.warningSoft
+                              : colors.primarySoft,
+                            borderColor: isLocalOnly
+                              ? colors.warningBorder
+                              : colors.primaryBorder,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.scopeBadgeText,
+                            { color: isLocalOnly ? colors.warning : colors.primary },
+                          ]}>
+                          {isLocalOnly
+                            ? `Solo este equipo (${ownerLabel})`
+                            : 'Compartida'}
+                        </Text>
+                      </View>
+                    </View>
                     <Text style={[styles.printerModel, { color: colors.inkSecondary }]}>
                       {printer.modelName ?? 'Térmica ESC/POS'} · {printer.paperWidthMm} mm
                     </Text>
@@ -856,6 +900,57 @@ export function PrintersPanel({
                 </View>
                 <ChevronRight size={18} color={colors.inkMuted} />
               </Pressable>
+
+              <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
+                Alcance de esta impresora
+              </Text>
+              <View style={styles.scopeSegmentedRow}>
+                {(
+                  [
+                    {
+                      id: 'SHARED' as const,
+                      label: 'Compartida con todos',
+                      icon: Users,
+                    },
+                    {
+                      id: 'LOCAL_ONLY' as const,
+                      label: 'Solo este equipo',
+                      icon: Smartphone,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = printerScope === opt.id;
+                  const Icon = opt.icon;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => setPrinterScope(opt.id)}
+                      style={[
+                        styles.scopeSegmentBtn,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Icon size={14} color={active ? '#FFFFFF' : colors.ink} />
+                      <Text
+                        style={[
+                          styles.scopeSegmentText,
+                          { color: active ? '#FFFFFF' : colors.ink },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                {printerScope === 'SHARED'
+                  ? 'Todos los meseros y cajas imprimen aquí; si es Bluetooth, pasa por la fila del Anfitrión.'
+                  : 'Impresora propia de esta terminal (ej. portátil de mesero o caja secundaria).'}
+              </Text>
 
               <Text style={[styles.fieldLabel, { color: colors.inkSecondary }]}>
                 Interfaz de conexión
@@ -1628,6 +1723,42 @@ const styles = StyleSheet.create({
   printerInfo: {
     flex: 1,
     gap: 2,
+  },
+  printerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  scopeBadge: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  scopeBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  scopeSegmentedRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  scopeSegmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  scopeSegmentText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    textAlign: 'center',
   },
   printerName: {
     fontSize: 14,

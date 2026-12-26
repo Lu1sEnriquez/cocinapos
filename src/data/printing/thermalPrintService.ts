@@ -90,62 +90,125 @@ export async function printViaLanHub(params: {
   }
 }
 
+const bluetoothQueueByAddress = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializes rapid back-to-back Bluetooth print calls per normalized device address
+ * so concurrent jobs from the UI never collide on the same SPP socket.
+ */
+function enqueueBluetoothPrint<T>(
+  address: string,
+  task: () => Promise<T>
+): Promise<T> {
+  const key = address.trim().toUpperCase() || '__DEFAULT_BT__';
+  const previous = bluetoothQueueByAddress.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  const settled = next.then(
+    () => undefined,
+    () => undefined
+  );
+  bluetoothQueueByAddress.set(key, settled);
+  void settled.then(() => {
+    if (bluetoothQueueByAddress.get(key) === settled) {
+      bluetoothQueueByAddress.delete(key);
+    }
+  });
+  return next;
+}
+
+async function sendBluetoothViaHost(params: {
+  address: string;
+  payloadBase64: string;
+  hubWsUrl: string;
+}): Promise<LanPrintResult> {
+  if (typeof fetch === 'undefined') {
+    return { ok: false, error: 'Fetch no disponible en este entorno.' };
+  }
+  try {
+    const httpUrl = hubWsUrlToHttpUrl(params.hubWsUrl);
+    const res = await fetch(`${httpUrl}/print/bluetooth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        address: params.address,
+        payloadBase64: params.payloadBase64,
+      }),
+    });
+    const data = (await res.json()) as LanPrintResult;
+    if (res.ok && data.ok) {
+      return { ok: true, bytesSent: data.bytesSent, via: 'LAN_HOST' };
+    }
+    return {
+      ok: false,
+      error:
+        data.error ||
+        'No se pudo imprimir por Bluetooth en el dispositivo Anfitrión.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar al Anfitrión LAN para imprimir por Bluetooth.',
+    };
+  }
+}
+
 /**
  * Prints raw ESC/POS bytes to a Classic Bluetooth printer:
- * - Tries direct native Bluetooth SPP first (Android APK / Play Store).
- * - If direct Bluetooth is unavailable (e.g. waiter phone sharing Host's BT printer or iPhone),
- *   forwards the job to the Android Host's `/print/bluetooth` endpoint.
+ * - Serializes calls per normalized address using an in-process promise queue.
+ * - When `preferHostRelay` is true and LAN is configured, forwards directly to the Host's
+ *   `/print/bluetooth` endpoint without trying local Bluetooth on the client device first.
+ * - Otherwise tries direct native Bluetooth SPP first (Android APK / Play Store) with
+ *   optional fallback to the Android Host when LAN is enabled.
  */
 export async function printViaBluetoothOrHost(params: {
   address: string;
   payloadBase64: string;
   hubWsUrl?: string;
   lanEnabled?: boolean;
+  preferHostRelay?: boolean;
 }): Promise<LanPrintResult> {
-  if (isNativeLanModuleAvailable()) {
-    const direct = await sendNativeBluetoothRaw({
-      address: params.address,
-      payloadBase64: params.payloadBase64,
-    });
-    if (direct.ok) {
-      return { ...direct, via: 'DIRECT_NATIVE' };
-    }
-    if (!params.lanEnabled || !params.hubWsUrl) {
-      return { ...direct, via: 'DIRECT_NATIVE' };
-    }
-  }
-
-  if (params.lanEnabled && params.hubWsUrl && typeof fetch !== 'undefined') {
-    try {
-      const httpUrl = hubWsUrlToHttpUrl(params.hubWsUrl);
-      const res = await fetch(`${httpUrl}/print/bluetooth`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          address: params.address,
-          payloadBase64: params.payloadBase64,
-        }),
+  return enqueueBluetoothPrint(params.address, async () => {
+    if (params.preferHostRelay && params.lanEnabled && params.hubWsUrl) {
+      return sendBluetoothViaHost({
+        address: params.address,
+        payloadBase64: params.payloadBase64,
+        hubWsUrl: params.hubWsUrl,
       });
-      const data = (await res.json()) as LanPrintResult;
-      if (res.ok && data.ok) {
-        return { ok: true, bytesSent: data.bytesSent, via: 'LAN_HOST' };
-      }
-      return {
-        ok: false,
-        error:
-          data.error ||
-          'No se pudo imprimir por Bluetooth en el dispositivo Anfitrión.',
-      };
-    } catch {
-      // Fall through to informative message below
     }
-  }
 
-  return {
-    ok: false,
-    error:
-      'Impresión Bluetooth directa requiere compilar el APK nativo (Play Store / EAS) o conectarte a una tablet Android Anfitrión.',
-  };
+    if (isNativeLanModuleAvailable()) {
+      const direct = await sendNativeBluetoothRaw({
+        address: params.address,
+        payloadBase64: params.payloadBase64,
+      });
+      if (direct.ok) {
+        return { ...direct, via: 'DIRECT_NATIVE' };
+      }
+      if (!params.lanEnabled || !params.hubWsUrl) {
+        return { ...direct, via: 'DIRECT_NATIVE' };
+      }
+    }
+
+    if (params.lanEnabled && params.hubWsUrl && typeof fetch !== 'undefined') {
+      const relayed = await sendBluetoothViaHost({
+        address: params.address,
+        payloadBase64: params.payloadBase64,
+        hubWsUrl: params.hubWsUrl,
+      });
+      if (relayed.ok || relayed.error) {
+        return relayed;
+      }
+    }
+
+    return {
+      ok: false,
+      error:
+        'Impresión Bluetooth directa requiere compilar el APK nativo (Play Store / EAS) o conectarte a una tablet Android Anfitrión.',
+    };
+  });
 }
 
 export async function listPairedBluetoothPrinters(): Promise<NativeBluetoothListResult> {

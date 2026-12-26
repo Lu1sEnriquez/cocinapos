@@ -1128,14 +1128,18 @@ export class SqlitePosRepository implements PosRepository {
       now
     );
     for (const p of printers) {
+      const scope = p.printerScope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED';
+      const ownerDeviceCode =
+        scope === 'LOCAL_ONLY' ? (p.ownerDeviceCode?.trim() || null) : null;
       await db.runAsync(
         `INSERT OR REPLACE INTO printers (
           id, store_id, name, model_id, model_name, driver_protocol, connection_type,
+          printer_scope, owner_device_code,
           address, port, paper_width_mm, auto_cut, feed_lines, prints_receipts,
           prints_kitchen, auto_print_receipts, print_single_item_per_ticket,
           group_identical_kitchen_items, opens_cash_drawer, station_ids_json,
           is_enabled, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         p.id,
         storeId,
         p.name,
@@ -1143,6 +1147,8 @@ export class SqlitePosRepository implements PosRepository {
         p.modelName ?? null,
         p.driverProtocol ?? 'ESC_POS',
         p.connectionType,
+        scope,
+        ownerDeviceCode,
         p.address,
         p.port,
         p.paperWidthMm,
@@ -2168,6 +2174,8 @@ export class SqlitePosRepository implements PosRepository {
       model_name: string | null;
       driver_protocol: 'ESC_POS' | 'STAR_PRNT';
       connection_type: 'TCP_LAN' | 'BLUETOOTH';
+      printer_scope: string | null;
+      owner_device_code: string | null;
       address: string;
       port: number;
       paper_width_mm: number;
@@ -2185,27 +2193,32 @@ export class SqlitePosRepository implements PosRepository {
       'SELECT * FROM printers WHERE store_id = ? AND deleted_at IS NULL ORDER BY created_at ASC',
       storeId
     );
-    const printers: PrinterConfig[] = printerRows.map((p) => ({
-      id: p.id,
-      name: p.name,
-      modelId: p.model_id ?? undefined,
-      modelName: p.model_name ?? undefined,
-      driverProtocol: p.driver_protocol,
-      connectionType: p.connection_type,
-      address: p.address,
-      port: p.port,
-      paperWidthMm: p.paper_width_mm === 58 ? 58 : 80,
-      autoCut: p.auto_cut === 1,
-      feedLines: p.feed_lines,
-      printsReceipts: p.prints_receipts === 1,
-      printsKitchen: p.prints_kitchen === 1,
-      autoPrintReceipts: p.auto_print_receipts === 1,
-      printSingleItemPerTicket: p.print_single_item_per_ticket === 1,
-      groupIdenticalKitchenItems: p.group_identical_kitchen_items === 1,
-      opensCashDrawer: p.opens_cash_drawer === 1,
-      stationIds: safeParseJson<string[]>(p.station_ids_json, []),
-      isEnabled: p.is_enabled === 1,
-    }));
+    const printers: PrinterConfig[] = printerRows.map((p) => {
+      const printerScope = p.printer_scope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED';
+      return {
+        id: p.id,
+        name: p.name,
+        modelId: p.model_id ?? undefined,
+        modelName: p.model_name ?? undefined,
+        driverProtocol: p.driver_protocol,
+        connectionType: p.connection_type,
+        printerScope,
+        ownerDeviceCode: printerScope === 'LOCAL_ONLY' ? (p.owner_device_code ?? null) : null,
+        address: p.address,
+        port: p.port,
+        paperWidthMm: p.paper_width_mm === 58 ? 58 : 80,
+        autoCut: p.auto_cut === 1,
+        feedLines: p.feed_lines,
+        printsReceipts: p.prints_receipts === 1,
+        printsKitchen: p.prints_kitchen === 1,
+        autoPrintReceipts: p.auto_print_receipts === 1,
+        printSingleItemPerTicket: p.print_single_item_per_ticket === 1,
+        groupIdenticalKitchenItems: p.group_identical_kitchen_items === 1,
+        opensCashDrawer: p.opens_cash_drawer === 1,
+        stationIds: safeParseJson<string[]>(p.station_ids_json, []),
+        isEnabled: p.is_enabled === 1,
+      };
+    });
 
     // Tax / charge rules
     const taxRows = await db.getAllAsync<{

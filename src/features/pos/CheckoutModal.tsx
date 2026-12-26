@@ -45,6 +45,7 @@ import {
   type TaxChargeRule,
 } from '@/domain/pricing/taxCharges';
 import type { ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
+import { resolvePrintersForDevice } from '@/domain/printing/printerRouter';
 import { PrintFailureSheet } from '@/features/printing/PrintFailureSheet';
 import { usePosStore } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -148,10 +149,11 @@ function CheckoutModalContent({
   );
   const catalogProducts = usePosStore((s) => s.catalog?.products);
   const printers = usePosStore((s) => s.printers);
+  const lanDeviceCode = usePosStore((s) => s.lanConfig.deviceCode);
   const printOrderTicketLan = usePosStore((s) => s.printOrderTicketLan);
   const receiptPrinters = useMemo(
-    () => printers.filter((p) => p.isEnabled && p.printsReceipts),
-    [printers]
+    () => resolvePrintersForDevice(printers, lanDeviceCode, 'RECEIPT'),
+    [printers, lanDeviceCode]
   );
   const hasReceiptPrinter = receiptPrinters.length > 0 && Platform.OS !== 'web';
   const autoPrintPrinter = useMemo(

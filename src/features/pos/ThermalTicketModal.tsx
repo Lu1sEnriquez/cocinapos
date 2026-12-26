@@ -20,6 +20,10 @@ import {
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
+import {
+  isPrinterVisibleToDevice,
+  resolvePrintersForDevice,
+} from '@/domain/printing/printerRouter';
 import { ReceiptPaperPreview } from '@/features/printing/ReceiptPaperPreview';
 import { usePosStore, type StoreProfile } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -271,12 +275,12 @@ export function ThermalTicketModal({
   );
 
   const matchingLanPrinters = useMemo(() => {
-    const enabled = printers.filter((p) => p.isEnabled);
-    const filtered = enabled.filter((p) =>
-      kind === 'KITCHEN' ? p.printsKitchen : p.printsReceipts
+    const resolved = resolvePrintersForDevice(printers, lanConfig.deviceCode, kind);
+    if (resolved.length > 0) return resolved;
+    return printers.filter(
+      (p) => p.isEnabled && isPrinterVisibleToDevice(p, lanConfig.deviceCode)
     );
-    return filtered.length > 0 ? filtered : enabled;
-  }, [printers, kind]);
+  }, [printers, lanConfig.deviceCode, kind]);
 
   const activeLanPrinter =
     matchingLanPrinters.find((p) => p.id === selectedPrinterId) ??

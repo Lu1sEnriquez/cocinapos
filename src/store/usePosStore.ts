@@ -161,8 +161,15 @@ import {
 import {
   buildKitchenPrintJobs,
   buildTestTicketLines,
+  isPrinterVisibleToDevice,
+  mergeRemoteSharedPrinters,
+  resolvePrintersForDevice,
   validatePrinterInput,
 } from '@/domain/printing/printerRouter';
+import {
+  parseStoreBackupJson,
+  serializeStoreBackup,
+} from '@/domain/backup/storeBackup';
 import {
   computeShiftSummary,
   type CashMovementRecord,
@@ -426,6 +433,16 @@ interface PosStoreState {
   swapPageSlots: (pageId: string, fromSlotIndex: number, toSlotIndex: number) => void;
   deletePosPage: (pageId: string) => void;
   triggerManualSync: () => Promise<void>;
+  exportStoreBackup: () => {
+    json: string;
+    filename: string;
+    ordersCount: number;
+    productsCount: number;
+    sizeKb: number;
+  } | null;
+  importStoreBackup: (
+    rawJson: string
+  ) => Promise<{ ok: boolean; error?: string; summary?: string }>;
   createCustomer: (input: {
     name: string;
     phone?: string;
@@ -903,7 +920,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customers: state.customers,
       staffMembers: state.staffMembers,
       pinSecurity: state.pinSecurity,
-      printers: state.printers,
+      printers: state.printers.filter(
+        (p) => (p.printerScope ?? 'SHARED') !== 'LOCAL_ONLY'
+      ),
       autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
       kdsStationAssignments: state.kdsStationAssignments,
       taxChargeRules: state.taxChargeRules,
@@ -1144,7 +1163,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           customers: overlay.customers,
           staffMembers: overlay.staffMembers,
           pinSecurity: overlay.pinSecurity,
-          printers: overlay.printers ?? get().printers,
+          printers: overlay.printers
+            ? mergeRemoteSharedPrinters(get().printers, overlay.printers)
+            : get().printers,
           autoPrintKitchenOnSend:
             overlay.autoPrintKitchenOnSend ?? get().autoPrintKitchenOnSend,
           kdsStationAssignments:
@@ -1194,6 +1215,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       store: storeProfile,
       diningOptionName,
       batchId,
+      currentDeviceCode: lanConfig.deviceCode,
     });
     for (const job of jobs) {
       if (job.printer.connectionType === 'BLUETOOTH') {
@@ -1202,6 +1224,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           payloadBase64: job.payloadBase64,
           hubWsUrl: lanConfig.hubUrl,
           lanEnabled: lanConfig.enabled,
+          preferHostRelay:
+            (job.printer.printerScope ?? 'SHARED') === 'SHARED' &&
+            lanConfig.networkRole === 'CLIENT',
         });
       } else {
         void printViaLanHub({
@@ -1880,12 +1905,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     addPrinter: (input) => {
       const validated = validatePrinterInput(input);
+      const scope = input.printerScope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED';
+      const ownerDeviceCode =
+        scope === 'LOCAL_ONLY'
+          ? sanitizeDeviceCode(
+              input.ownerDeviceCode?.trim() || get().lanConfig.deviceCode
+            )
+          : null;
       const printer: PrinterConfig = {
         ...input,
         id: createUuid(),
         name: validated.name,
         address: validated.address,
         port: validated.port,
+        printerScope: scope,
+        ownerDeviceCode,
       };
       set((prev) => ({ printers: [...prev.printers, printer] }));
       broadcastSharedCatalogUpdate('PRINTERS');
@@ -1897,11 +1931,21 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (!current) return;
       const merged: PrinterConfig = { ...current, ...patch };
       const validated = validatePrinterInput(merged);
+      const scope =
+        merged.printerScope === 'LOCAL_ONLY' ? 'LOCAL_ONLY' : 'SHARED';
+      const ownerDeviceCode =
+        scope === 'LOCAL_ONLY'
+          ? sanitizeDeviceCode(
+              merged.ownerDeviceCode?.trim() || get().lanConfig.deviceCode
+            )
+          : null;
       const updated: PrinterConfig = {
         ...merged,
         name: validated.name,
         address: validated.address,
         port: validated.port,
+        printerScope: scope,
+        ownerDeviceCode,
       };
       set((prev) => ({
         printers: prev.printers.map((p) => (p.id === id ? updated : p)),
@@ -1944,6 +1988,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           payloadBase64,
           hubWsUrl: lanConfig.hubUrl,
           lanEnabled: lanConfig.enabled,
+          preferHostRelay:
+            (printer.printerScope ?? 'SHARED') === 'SHARED' &&
+            lanConfig.networkRole === 'CLIENT',
         });
       }
       return printViaLanHub({
@@ -1985,6 +2032,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           payloadBase64,
           hubWsUrl: lanConfig.hubUrl,
           lanEnabled: lanConfig.enabled,
+          preferHostRelay:
+            (tempPrinter.printerScope ?? 'SHARED') === 'SHARED' &&
+            lanConfig.networkRole === 'CLIENT',
         });
       }
       return printViaLanHub({
@@ -2319,13 +2369,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
-      const enabledPrinters = printers.filter((p) => p.isEnabled);
+      const visibleEnabledPrinters = printers.filter(
+        (p) => p.isEnabled && isPrinterVisibleToDevice(p, lanConfig.deviceCode)
+      );
+      const resolvedForKind = resolvePrintersForDevice(
+        printers,
+        lanConfig.deviceCode,
+        kind
+      );
       const target =
-        (printerId ? enabledPrinters.find((p) => p.id === printerId) : undefined) ??
-        (kind === 'KITCHEN'
-          ? enabledPrinters.find((p) => p.printsKitchen)
-          : enabledPrinters.find((p) => p.printsReceipts)) ??
-        enabledPrinters[0];
+        (printerId
+          ? visibleEnabledPrinters.find((p) => p.id === printerId)
+          : undefined) ??
+        resolvedForKind[0] ??
+        visibleEnabledPrinters[0];
 
       if (!target) {
         return {
@@ -2378,6 +2435,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                 payloadBase64,
                 hubWsUrl: lanConfig.hubUrl,
                 lanEnabled: lanConfig.enabled,
+                preferHostRelay:
+                  (target.printerScope ?? 'SHARED') === 'SHARED' &&
+                  lanConfig.networkRole === 'CLIENT',
               })
             : await printViaLanHub({
                 hubWsUrl: lanConfig.hubUrl,
@@ -2803,6 +2863,169 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
         lastSyncedAt: new Date().toISOString(),
       });
+    },
+
+    exportStoreBackup: () => {
+      const state = get();
+      if (!state.catalog) return null;
+      return serializeStoreBackup({
+        storeProfile: state.storeProfile,
+        kdsMode: state.kdsMode,
+        pinSecurity: state.pinSecurity,
+        autoPrintKitchenOnSend: state.autoPrintKitchenOnSend,
+        catalog: state.catalog,
+        floorRooms: state.floorRooms,
+        printers: state.printers,
+        taxChargeRules: state.taxChargeRules,
+        posPages: state.posPages,
+        kdsStationAssignments: state.kdsStationAssignments,
+        staffMembers: state.staffMembers,
+        customers: state.customers,
+        orders: state.orders,
+        shifts: state.shifts,
+        refunds: state.refunds,
+        paymentInfoByOrderId: state.paymentInfoByOrderId,
+      });
+    },
+
+    importStoreBackup: async (rawJson) => {
+      const parsed = parseStoreBackupJson(rawJson);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+
+      const { backup, summary } = parsed;
+      const current = get();
+      const repo = getPosRepository();
+      const nowIso = new Date().toISOString();
+
+      const reconciledFloor = reconcileFloorRoomsAndTables(
+        backup.catalog.tables,
+        backup.floorRooms,
+        current.posLayoutPrefs.floorMapCols,
+        current.posLayoutPrefs.floorMapRows
+      );
+      const resolvedPages =
+        backup.posPages.length > 0 ? backup.posPages : backup.catalog.defaultPages;
+      const nextCatalog: TaqueriaCatalogSnapshot = {
+        ...backup.catalog,
+        organizationName: backup.storeProfile.organizationName,
+        storeName: backup.storeProfile.storeName,
+        tables: reconciledFloor.tables,
+        defaultPages: resolvedPages,
+        customers: backup.customers,
+      };
+      const nextSettings: PersistedStoreSettings = {
+        storeProfile: backup.storeProfile,
+        kdsMode: backup.kdsMode,
+        pinSecurity: backup.pinSecurity,
+        autoPrintKitchenOnSend: backup.autoPrintKitchenOnSend,
+        catalogUpdatedAt: nowIso,
+        floorMapGrid: {
+          cols: current.posLayoutPrefs.floorMapCols,
+          rows: current.posLayoutPrefs.floorMapRows,
+        },
+        seedVersion: 2,
+      };
+
+      try {
+        await repo.saveSharedStateBundle({
+          catalog: nextCatalog,
+          settings: nextSettings,
+          floorRooms: reconciledFloor.rooms,
+          printers: backup.printers,
+          taxChargeRules: backup.taxChargeRules,
+          posPages: resolvedPages,
+          kdsStationAssignments: backup.kdsStationAssignments,
+          staffMembers: backup.staffMembers,
+          customers: backup.customers,
+        });
+
+        const ordersById = new Map<string, PersistedOrderRecord>();
+        for (const order of backup.orders) {
+          ordersById.set(order.id, order);
+          await repo.saveOrder(order);
+        }
+
+        const fallbackPaymentMethodId =
+          nextCatalog.paymentMethods[0]?.id ?? TAQUERIA_IDS.pmCash;
+
+        for (const shift of backup.shifts) {
+          await repo.saveShift(nextCatalog.storeId, shift);
+          for (const movement of shift.movements) {
+            await repo.saveCashMovement(shift.id, movement);
+          }
+          for (const payment of shift.payments) {
+            const matchedOrder = ordersById.get(payment.orderId);
+            if (!matchedOrder) continue;
+            await repo.recordPayment(
+              {
+                id: payment.id,
+                orderId: payment.orderId,
+                shiftId: shift.id,
+                paymentMethodId: payment.paymentMethodId || fallbackPaymentMethodId,
+                paymentMethodNameSnapshot: payment.paymentMethodName,
+                methodTypeSnapshot: payment.methodType,
+                commissionBpsSnapshot: payment.commissionBpsSnapshot ?? 0,
+                idempotencyKey: `backup-${payment.id}`,
+                amountCents: payment.amountCents,
+                tenderedCents: payment.tenderedCents,
+                changeCents: payment.changeCents,
+                tipCents: payment.tipCents,
+                createdBy: nextCatalog.defaultUserId,
+                createdAt: payment.createdAt,
+              },
+              matchedOrder
+            );
+          }
+        }
+
+        for (const refund of backup.refunds) {
+          const matchedPm =
+            nextCatalog.paymentMethods.find((m) => m.methodType === refund.methodType) ??
+            nextCatalog.paymentMethods[0];
+          await repo.saveRefund(refund, matchedPm?.id ?? fallbackPaymentMethodId);
+        }
+
+        const nextActivePageId = resolvedPages[0]?.id ?? 'ALL';
+        set({
+          catalog: nextCatalog,
+          storeProfile: backup.storeProfile,
+          kdsMode: backup.kdsMode,
+          pinSecurity: backup.pinSecurity,
+          autoPrintKitchenOnSend: backup.autoPrintKitchenOnSend,
+          catalogUpdatedAt: nowIso,
+          floorRooms: reconciledFloor.rooms,
+          printers: backup.printers,
+          taxChargeRules: backup.taxChargeRules,
+          posPages: resolvedPages,
+          activePageId: nextActivePageId,
+          kdsStationAssignments: backup.kdsStationAssignments,
+          staffMembers: backup.staffMembers,
+          customers: backup.customers,
+          orders: backup.orders,
+          shifts: backup.shifts,
+          refunds: backup.refunds,
+          paymentInfoByOrderId: backup.paymentInfoByOrderId,
+          activeOrderId: null,
+          lastSyncedAt: nowIso,
+        });
+
+        broadcastSharedCatalogUpdate('BUNDLE');
+
+        return {
+          ok: true,
+          summary: `Respaldo restaurado (${summary.productsCount} artículos, ${summary.ordersCount} pedidos, ${summary.shiftsCount} turnos).`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'No se pudo restaurar el respaldo en la base de datos local.',
+        };
+      }
     },
 
     createCustomer: ({ name, phone, defaultAddress, notes }) => {

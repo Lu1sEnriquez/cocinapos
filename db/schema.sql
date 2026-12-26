@@ -349,6 +349,8 @@ CREATE TABLE printers (
   model_name TEXT,
   driver_protocol TEXT NOT NULL DEFAULT 'ESC_POS' CHECK (driver_protocol IN ('ESC_POS','STAR_PRNT')),
   connection_type TEXT NOT NULL CHECK (connection_type IN ('TCP_LAN','BLUETOOTH')),
+  printer_scope TEXT NOT NULL DEFAULT 'SHARED' CHECK (printer_scope IN ('SHARED','LOCAL_ONLY')),
+  owner_device_code TEXT,
   address TEXT NOT NULL,
   port INTEGER NOT NULL DEFAULT 9100,
   paper_width_mm INTEGER NOT NULL DEFAULT 80 CHECK (paper_width_mm IN (58,80)),

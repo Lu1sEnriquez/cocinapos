@@ -41,6 +41,7 @@ private fun nowIsoUtc(): String {
 
 class CocinaLanNativeModule : Module() {
   private var embeddedServer: EmbeddedLanHostServer? = null
+  private val bluetoothPrintLock = Any()
 
   private val reactContext: Context?
     get() = appContext.reactContext
@@ -274,38 +275,50 @@ class CocinaLanNativeModule : Module() {
 
   @SuppressLint("MissingPermission")
   private fun sendBluetoothRawInternal(address: String, payloadBase64: String): Map<String, Any?> {
-    val ctx = reactContext ?: return mapOf("ok" to false, "error" to "Contexto Android no disponible.")
-    val cleanAddr = address.trim().uppercase(Locale.US)
-    if (cleanAddr.isEmpty()) {
-      return mapOf("ok" to false, "error" to "Dirección MAC Bluetooth inválida.")
-    }
-    return try {
-      val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-      val adapter = manager?.adapter
-        ?: return mapOf("ok" to false, "error" to "Bluetooth no disponible en este equipo.")
-      if (!adapter.isEnabled) {
-        return mapOf("ok" to false, "error" to "Activa el Bluetooth antes de imprimir.")
+    synchronized(bluetoothPrintLock) {
+      val ctx = reactContext ?: return mapOf("ok" to false, "error" to "Contexto Android no disponible.")
+      val cleanAddr = address.trim().uppercase(Locale.US)
+      if (cleanAddr.isEmpty()) {
+        return mapOf("ok" to false, "error" to "Dirección MAC Bluetooth inválida.")
       }
-      val device = adapter.getRemoteDevice(cleanAddr)
-      val bytes = Base64.decode(payloadBase64, Base64.DEFAULT)
-      device.createRfcommSocketToServiceRecord(SPP_UUID).use { btSocket ->
-        adapter.cancelDiscovery()
-        btSocket.connect()
-        val out = btSocket.outputStream
-        out.write(bytes)
-        out.flush()
+      var wroteSuccessfully = false
+      return try {
+        val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = manager?.adapter
+          ?: return mapOf("ok" to false, "error" to "Bluetooth no disponible en este equipo.")
+        if (!adapter.isEnabled) {
+          return mapOf("ok" to false, "error" to "Activa el Bluetooth antes de imprimir.")
+        }
+        val device = adapter.getRemoteDevice(cleanAddr)
+        val bytes = Base64.decode(payloadBase64, Base64.DEFAULT)
+        device.createRfcommSocketToServiceRecord(SPP_UUID).use { btSocket ->
+          adapter.cancelDiscovery()
+          btSocket.connect()
+          val out = btSocket.outputStream
+          out.write(bytes)
+          out.flush()
+          wroteSuccessfully = true
+        }
+        mapOf("ok" to true, "bytesSent" to bytes.size)
+      } catch (sec: SecurityException) {
+        mapOf(
+          "ok" to false,
+          "error" to "Permite el acceso a Bluetooth (Dispositivos cercanos) en Ajustes de Android."
+        )
+      } catch (err: Exception) {
+        mapOf(
+          "ok" to false,
+          "error" to (err.message ?: "No se pudo imprimir por Bluetooth en $cleanAddr.")
+        )
+      } finally {
+        if (wroteSuccessfully) {
+          try {
+            Thread.sleep(220)
+          } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+          }
+        }
       }
-      mapOf("ok" to true, "bytesSent" to bytes.size)
-    } catch (sec: SecurityException) {
-      mapOf(
-        "ok" to false,
-        "error" to "Permite el acceso a Bluetooth (Dispositivos cercanos) en Ajustes de Android."
-      )
-    } catch (err: Exception) {
-      mapOf(
-        "ok" to false,
-        "error" to (err.message ?: "No se pudo imprimir por Bluetooth en $cleanAddr.")
-      )
     }
   }
 }

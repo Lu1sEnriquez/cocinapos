@@ -92,6 +92,12 @@ export const SQLITE_ADDITIVE_COLUMN_MIGRATIONS: readonly AdditiveColumnMigration
     column: 'method_type',
     definition: "TEXT NOT NULL DEFAULT 'CASH' CHECK (method_type IN ('CASH','CARD','TRANSFER','OTHER'))",
   },
+  {
+    table: 'printers',
+    column: 'printer_scope',
+    definition: "TEXT NOT NULL DEFAULT 'SHARED' CHECK (printer_scope IN ('SHARED','LOCAL_ONLY'))",
+  },
+  { table: 'printers', column: 'owner_device_code', definition: 'TEXT' },
 ];
 
 export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
@@ -401,6 +407,8 @@ export const SQLITE_SYNCED_SCHEMA_STATEMENTS: readonly string[] = [
     model_name TEXT,
     driver_protocol TEXT NOT NULL DEFAULT 'ESC_POS' CHECK (driver_protocol IN ('ESC_POS','STAR_PRNT')),
     connection_type TEXT NOT NULL CHECK (connection_type IN ('TCP_LAN','BLUETOOTH')),
+    printer_scope TEXT NOT NULL DEFAULT 'SHARED' CHECK (printer_scope IN ('SHARED','LOCAL_ONLY')),
+    owner_device_code TEXT,
     address TEXT NOT NULL,
     port INTEGER NOT NULL DEFAULT 9100,
     paper_width_mm INTEGER NOT NULL DEFAULT 80 CHECK (paper_width_mm IN (58,80)),

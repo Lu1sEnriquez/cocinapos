@@ -13,6 +13,85 @@ export interface KitchenPrintJob {
   payloadBase64: string;
 }
 
+function normalizeDeviceCode(code: string | null | undefined): string {
+  return (code ?? '').trim().toUpperCase();
+}
+
+export function isPrinterVisibleToDevice(
+  printer: PrinterConfig,
+  currentDeviceCode: string
+): boolean {
+  const scope = printer.printerScope ?? 'SHARED';
+  if (scope !== 'LOCAL_ONLY') {
+    return true;
+  }
+  const cleanCode = normalizeDeviceCode(currentDeviceCode);
+  const cleanOwner = normalizeDeviceCode(printer.ownerDeviceCode);
+  return cleanCode.length > 0 && cleanOwner === cleanCode;
+}
+
+/**
+ * Resolves enabled printers visible to the given device for a ticket kind.
+ * - Keeps SHARED printers and LOCAL_ONLY printers owned by `currentDeviceCode`.
+ * - Prioritizes the device's own LOCAL_ONLY printers ahead of SHARED printers
+ *   so receipts/prebills hit a local belt or register printer first with SHARED fallback,
+ *   and kitchen jobs include local + shared kitchen printers (LOCAL_ONLY first).
+ */
+export function resolvePrintersForDevice(
+  printers: readonly PrinterConfig[],
+  currentDeviceCode: string,
+  kind: 'RECEIPT' | 'PREBILL' | 'KITCHEN'
+): PrinterConfig[] {
+  const cleanCode = normalizeDeviceCode(currentDeviceCode);
+  const localMatches: PrinterConfig[] = [];
+  const sharedMatches: PrinterConfig[] = [];
+
+  for (const printer of printers) {
+    if (!printer.isEnabled) continue;
+    const matchesKind =
+      kind === 'KITCHEN' ? printer.printsKitchen : printer.printsReceipts;
+    if (!matchesKind) continue;
+
+    const scope = printer.printerScope ?? 'SHARED';
+    if (scope === 'LOCAL_ONLY') {
+      const ownerCode = normalizeDeviceCode(printer.ownerDeviceCode);
+      if (cleanCode.length > 0 && ownerCode === cleanCode) {
+        localMatches.push(printer);
+      }
+    } else {
+      sharedMatches.push(printer);
+    }
+  }
+
+  return [...localMatches, ...sharedMatches];
+}
+
+/**
+ * Merges incoming SHARED printers from a remote LAN Host while keeping all
+ * local LOCAL_ONLY printers untouched.
+ */
+export function mergeRemoteSharedPrinters(
+  localPrinters: readonly PrinterConfig[],
+  incomingSharedPrinters: readonly PrinterConfig[]
+): PrinterConfig[] {
+  const localOnly = localPrinters.filter(
+    (p) => (p.printerScope ?? 'SHARED') === 'LOCAL_ONLY'
+  );
+  const localOnlyIds = new Set(localOnly.map((p) => p.id));
+  const incomingShared = incomingSharedPrinters
+    .filter(
+      (p) =>
+        (p.printerScope ?? 'SHARED') !== 'LOCAL_ONLY' && !localOnlyIds.has(p.id)
+    )
+    .map((p) => ({
+      ...p,
+      printerScope: 'SHARED' as const,
+      ownerDeviceCode: null,
+    }));
+
+  return [...incomingShared, ...localOnly];
+}
+
 export function validatePrinterInput(input: {
   name: string;
   address: string;
@@ -36,6 +115,7 @@ export function validatePrinterInput(input: {
 /**
  * Builds ESC/POS print jobs for all enabled kitchen printers (both TCP_LAN and BLUETOOTH),
  * filtering items by each printer's assigned stationIds and respecting single-item and grouping flags.
+ * When `currentDeviceCode` is provided, resolves device-visible printers via `resolvePrintersForDevice`.
  */
 export function buildKitchenPrintJobs(params: {
   printers: readonly PrinterConfig[];
@@ -44,16 +124,25 @@ export function buildKitchenPrintJobs(params: {
   store: StoreProfile;
   diningOptionName?: string;
   batchId?: string | null;
+  currentDeviceCode?: string;
 }): KitchenPrintJob[] {
-  const { printers, order, stations, store, diningOptionName, batchId = null } =
-    params;
+  const {
+    printers,
+    order,
+    stations,
+    store,
+    diningOptionName,
+    batchId = null,
+    currentDeviceCode,
+  } = params;
   const stationNameById = new Map(stations.map((s) => [s.id, s.name]));
+  const eligiblePrinters =
+    currentDeviceCode !== undefined
+      ? resolvePrintersForDevice(printers, currentDeviceCode, 'KITCHEN')
+      : printers.filter((p) => p.isEnabled && p.printsKitchen);
   const jobs: KitchenPrintJob[] = [];
 
-  for (const printer of printers) {
-    if (!printer.isEnabled || !printer.printsKitchen) {
-      continue;
-    }
+  for (const printer of eligiblePrinters) {
 
     const uniqueStationIds = Array.from(new Set(printer.stationIds.filter(Boolean)));
     const groupSlices: { stationIds: string[]; stationName: string | null }[] =
