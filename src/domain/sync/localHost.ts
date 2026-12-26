@@ -16,6 +16,7 @@ export interface ConnectedLanDevice {
   role: DeviceMode;
   stationIds: string[];
   lastSeenAt: string;
+  ipAddress?: string | null;
 }
 
 const PRIVATE_IP_OR_LOCAL_RE =
@@ -113,10 +114,15 @@ export function upsertConnectedDevice(
   list: readonly ConnectedLanDevice[],
   incoming: ConnectedLanDevice
 ): ConnectedLanDevice[] {
+  const existing = list.find((d) => d.senderId === incoming.senderId);
+  const incomingIp = incoming.ipAddress?.trim() || null;
+  const resolvedIp = incomingIp ?? existing?.ipAddress ?? null;
+
   const normalized: ConnectedLanDevice = {
     ...incoming,
     deviceCode: sanitizeDeviceCode(incoming.deviceCode),
     deviceName: incoming.deviceName.trim() || 'Terminal POS',
+    ipAddress: resolvedIp,
   };
   const next = list.filter((d) => d.senderId !== normalized.senderId);
   next.push(normalized);

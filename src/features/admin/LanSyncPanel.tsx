@@ -1,5 +1,6 @@
 import {
   Check,
+  CheckCircle2,
   Pencil,
   QrCode,
   Radio,
@@ -18,6 +19,7 @@ import {
   View,
 } from 'react-native';
 import {
+  formatHubDisplayAddress,
   normalizeHubWsUrl,
   sanitizeDeviceCode,
   type LanDeviceConfig,
@@ -49,6 +51,9 @@ interface LanSyncPanelProps {
     role: LanNetworkRole,
     options?: { hubUrl?: string; port?: number }
   ) => Promise<{ ok: boolean; error?: string }>;
+  onWaitForConnection?: (
+    timeoutMs?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateConfig: (patch: Partial<LanDeviceConfig>) => void;
   onReconnect: () => void;
   onSyncNow: () => Promise<void>;
@@ -77,6 +82,7 @@ export function LanSyncPanel({
   nativeHostError,
   connectedDevices,
   onSetNetworkRole,
+  onWaitForConnection,
   onUpdateConfig,
   onReconnect,
   onSyncNow,
@@ -88,13 +94,37 @@ export function LanSyncPanel({
     lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE');
   const hostPort = lanConfig.hostPort ?? 8787;
 
+  const configuredHubDisplay = useMemo(
+    () => formatHubDisplayAddress(lanConfig.hubUrl ?? '', hostPort),
+    [lanConfig.hubUrl, hostPort]
+  );
+
+  const isConfiguredLocalhost = useMemo(() => {
+    const lower = configuredHubDisplay.toLowerCase();
+    return (
+      !lower ||
+      lower === 'localhost' ||
+      lower.startsWith('localhost:') ||
+      lower === '127.0.0.1' ||
+      lower.startsWith('127.0.0.1:') ||
+      lower === '0.0.0.0' ||
+      lower.startsWith('0.0.0.0:')
+    );
+  }, [configuredHubDisplay]);
+
   const [hubUrlInput, setHubUrlInput] = useState(() => {
-    const raw = lanConfig.hubUrl?.trim() ?? '';
-    const match = raw.match(/^(?:wss?|https?):\/\/([^/:]+)(?::(\d+))?/i);
-    if (!match?.[1]) return '';
-    const h = match[1];
-    if (h.toLowerCase() === 'localhost' || h === '127.0.0.1') return '';
-    return match[2] && match[2] !== '8787' ? `${h}:${match[2]}` : h;
+    const display = formatHubDisplayAddress(lanConfig.hubUrl ?? '', hostPort);
+    const lower = display.toLowerCase();
+    if (
+      !display ||
+      lower === 'localhost' ||
+      lower.startsWith('localhost:') ||
+      lower === '127.0.0.1' ||
+      lower.startsWith('127.0.0.1:')
+    ) {
+      return '';
+    }
+    return display;
   });
   const [deviceCodeInput, setDeviceCodeInput] = useState(lanConfig.deviceCode);
   const [deviceNameInput, setDeviceNameInput] = useState(lanConfig.deviceName);
@@ -105,26 +135,19 @@ export function LanSyncPanel({
 
   const localIpDisplay = useMemo(() => {
     if (nativeHostIp && nativeHostIp.trim().length > 0) {
-      return nativeHostIp.trim();
+      return formatHubDisplayAddress(nativeHostIp.trim(), hostPort);
     }
-    const candidate = lanConfig.hubUrl?.trim() ?? '';
-    const match = candidate.match(/^(?:wss?|https?):\/\/([^/:]+)/i);
-    if (
-      match?.[1] &&
-      match[1] !== 'localhost' &&
-      match[1] !== '127.0.0.1' &&
-      currentRole === 'HOST'
-    ) {
-      return match[1];
+    if (currentRole === 'HOST' && !isConfiguredLocalhost) {
+      return configuredHubDisplay;
     }
     return null;
-  }, [nativeHostIp, lanConfig.hubUrl, currentRole]);
+  }, [nativeHostIp, hostPort, currentRole, isConfiguredLocalhost, configuredHubDisplay]);
 
   const roleBadgeLabel =
     currentRole === 'HOST'
       ? 'Anfitrión'
       : currentRole === 'CLIENT'
-        ? 'Cliente LAN'
+        ? 'Cliente'
         : 'Individual';
 
   const shareableHostUrl = useMemo(() => {
@@ -145,6 +168,7 @@ export function LanSyncPanel({
   }, [nativeHostRunning, nativeHostIp, hostPort, lanConfig.hubUrl]);
 
   const shareableHostMeta = useMemo(() => {
+    const displayAddress = formatHubDisplayAddress(shareableHostUrl, 8787);
     const match = shareableHostUrl.match(/^(?:wss?|https?):\/\/([^/:]+)(?::(\d+))?/i);
     const host = match?.[1] ?? '';
     const port = match?.[2] ?? String(hostPort);
@@ -157,8 +181,7 @@ export function LanSyncPanel({
       host,
       port,
       isLocalhost,
-      displayAddress:
-        port === '8787' ? host : `${host}:${port}`,
+      displayAddress,
     };
   }, [shareableHostUrl, hostPort]);
 
@@ -206,7 +229,9 @@ export function LanSyncPanel({
           label:
             currentRole === 'HOST'
               ? 'Anfitrión conectado y sincronizando'
-              : 'Conectado en vivo al Anfitrión local',
+              : !isConfiguredLocalhost
+                ? `Conectado al Anfitrión · IP ${configuredHubDisplay}`
+                : 'Conectado en vivo al Anfitrión local',
           dot: colors.success,
           bg: colors.successSoft,
           border: colors.successBorder,
@@ -214,7 +239,10 @@ export function LanSyncPanel({
         };
       case 'CONNECTING':
         return {
-          label: 'Conectando en red Wi-Fi local...',
+          label:
+            currentRole === 'CLIENT' && !isConfiguredLocalhost
+              ? `Conectando con ${configuredHubDisplay}...`
+              : 'Conectando en red Wi-Fi local...',
           dot: colors.warning,
           bg: colors.warningSoft,
           border: colors.warningBorder,
@@ -222,7 +250,10 @@ export function LanSyncPanel({
         };
       default:
         return {
-          label: lastError || 'Sin conexión — operando en modo local offline',
+          label:
+            currentRole === 'CLIENT' && !isConfiguredLocalhost
+              ? `Sin conexión con ${configuredHubDisplay} — operando en modo local`
+              : lastError || 'Sin conexión — operando en modo local offline',
           dot: colors.warning,
           bg: colors.warningSoft,
           border: colors.warningBorder,
@@ -276,13 +307,7 @@ export function LanSyncPanel({
       return;
     }
     const cleanUrl = normalizeHubWsUrl(trimmed);
-    const match = cleanUrl.match(/^(?:wss?):\/\/([^/:]+)(?::(\d+))?/i);
-    const displayIp =
-      match?.[1] && (!match[2] || match[2] === '8787')
-        ? match[1]
-        : match?.[1]
-          ? `${match[1]}:${match[2]}`
-          : cleanUrl;
+    const displayIp = formatHubDisplayAddress(cleanUrl, 8787);
     setHubUrlInput(displayIp);
     onUpdateConfig({
       hubUrl: cleanUrl,
@@ -658,6 +683,44 @@ export function LanSyncPanel({
           <Text style={[styles.panelTitle, { color: colors.ink }]}>
             Enlazar con el dispositivo Anfitrión
           </Text>
+
+          {!isConfiguredLocalhost ? (
+            <View
+              style={[
+                styles.clientLinkBadge,
+                {
+                  backgroundColor:
+                    connectionState === 'CONNECTED'
+                      ? colors.successSoft
+                      : colors.surfaceSubtle,
+                  borderColor:
+                    connectionState === 'CONNECTED'
+                      ? colors.successBorder
+                      : colors.borderStrong,
+                },
+              ]}>
+              {connectionState === 'CONNECTED' ? (
+                <CheckCircle2 size={17} color={colors.success} />
+              ) : (
+                <Wifi size={16} color={colors.warning} />
+              )}
+              <Text
+                style={[
+                  styles.clientLinkBadgeText,
+                  {
+                    color:
+                      connectionState === 'CONNECTED'
+                        ? colors.success
+                        : colors.ink,
+                  },
+                ]}>
+                {connectionState === 'CONNECTED'
+                  ? `Conectado al Anfitrión · IP ${configuredHubDisplay}`
+                  : `IP configurada: ${configuredHubDisplay}`}
+              </Text>
+            </View>
+          ) : null}
+
           <Pressable
             onPress={() => setScannerOpen(true)}
             style={({ pressed }) => [
@@ -705,47 +768,111 @@ export function LanSyncPanel({
       ) : null}
 
       {/* Live Connected Devices */}
-      {currentRole !== 'STANDALONE' ? (
-        <View
-          style={[
-            styles.panel,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <View style={styles.connectedHeader}>
-            <Text
-              style={[styles.panelTitle, styles.connectedTitle, { color: colors.ink }]}
-              numberOfLines={2}>
-              Dispositivos vistos en red ({connectedDevices.length})
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Actualizar dispositivos"
-              disabled={syncing}
-              onPress={() => void handleManualSync()}
-              hitSlop={6}
-              style={[
-                styles.miniSyncBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  opacity: syncing ? 0.65 : 1,
-                },
-              ]}>
-              {syncing ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <RefreshCw size={16} color={colors.primary} />
-              )}
-            </Pressable>
-          </View>
+      {currentRole !== 'STANDALONE' ? (() => {
+        const isSelfOnline =
+          (currentRole === 'HOST' &&
+            (nativeHostRunning || !shareableHostMeta.isLocalhost)) ||
+          connectionState === 'CONNECTED';
+        const onlineCount = isSelfOnline
+          ? 1 + connectedDevices.length
+          : connectedDevices.length;
+        return (
+          <View
+            style={[
+              styles.panel,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <View style={styles.connectedHeader}>
+              <Text
+                style={[styles.panelTitle, styles.connectedTitle, { color: colors.ink }]}
+                numberOfLines={2}>
+                Equipos sincronizados ({onlineCount} en línea)
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Actualizar dispositivos"
+                disabled={syncing}
+                onPress={() => void handleManualSync()}
+                hitSlop={6}
+                style={[
+                  styles.miniSyncBtn,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    opacity: syncing ? 0.65 : 1,
+                  },
+                ]}>
+                {syncing ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <RefreshCw size={16} color={colors.primary} />
+                )}
+              </Pressable>
+            </View>
 
-          {connectedDevices.length === 0 ? (
-            <Text style={[styles.hint, { color: colors.inkMuted }]}>
-              Aquí aparecerán en vivo los celulares de mesero, cajas y pantallas de cocina
-              cuando se conecten al mismo Wi-Fi.
-            </Text>
-          ) : (
             <View style={styles.devicesList}>
+              {/* Always show "This device (You)" row first */}
+              <View
+                style={[
+                  styles.deviceRow,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <View
+                  style={[
+                    styles.deviceDot,
+                    {
+                      backgroundColor: isSelfOnline
+                        ? colors.success
+                        : colors.warning,
+                    },
+                  ]}
+                />
+                <View style={styles.deviceInfo}>
+                  <View style={styles.deviceTitleRow}>
+                    <Text
+                      style={[styles.deviceName, { color: colors.ink }]}
+                      numberOfLines={1}>
+                      {lanConfig.deviceCode} · {lanConfig.deviceName}
+                    </Text>
+                    <View
+                      style={[
+                        styles.selfBadge,
+                        { backgroundColor: colors.primary },
+                      ]}>
+                      <Text style={styles.selfBadgeText}>Tú</Text>
+                    </View>
+                  </View>
+                  <View style={styles.deviceMetaRow}>
+                    <View
+                      style={[
+                        styles.deviceRoleBadge,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.primaryBorder,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.deviceRoleBadgeText,
+                          { color: colors.primary },
+                        ]}>
+                        {roleBadgeLabel}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[styles.deviceMeta, { color: colors.inkSecondary }]}
+                      numberOfLines={1}>
+                      {localIpDisplay
+                        ? `IP: ${localIpDisplay}`
+                        : 'Este equipo'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
               {connectedDevices.map((dev) => (
                 <View
                   key={dev.senderId}
@@ -760,11 +887,34 @@ export function LanSyncPanel({
                     style={[styles.deviceDot, { backgroundColor: colors.success }]}
                   />
                   <View style={styles.deviceInfo}>
-                    <Text style={[styles.deviceName, { color: colors.ink }]}>
-                      {dev.deviceCode} · {dev.deviceName}
-                    </Text>
-                    <Text style={[styles.deviceMeta, { color: colors.inkSecondary }]}>
-                      {formatDeviceRoleLabel(dev.role)} · Visto{' '}
+                    <View style={styles.deviceTitleRow}>
+                      <Text
+                        style={[styles.deviceName, { color: colors.ink }]}
+                        numberOfLines={1}>
+                        {dev.deviceCode} · {dev.deviceName}
+                      </Text>
+                      <View
+                        style={[
+                          styles.deviceRoleBadge,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.borderStrong,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.deviceRoleBadgeText,
+                            { color: colors.inkSecondary },
+                          ]}>
+                          {formatDeviceRoleLabel(dev.role)}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text
+                      style={[styles.deviceMeta, { color: colors.inkSecondary }]}
+                      numberOfLines={1}>
+                      {dev.ipAddress ? `IP: ${dev.ipAddress} · ` : ''}
+                      Visto{' '}
                       {new Date(dev.lastSeenAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -773,10 +923,17 @@ export function LanSyncPanel({
                   </View>
                 </View>
               ))}
+
+              {connectedDevices.length === 0 ? (
+                <Text style={[styles.hint, { color: colors.inkMuted }]}>
+                  Aquí aparecerán en vivo los celulares de mesero, cajas y
+                  pantallas de cocina cuando se conecten al mismo Wi-Fi.
+                </Text>
+              ) : null}
             </View>
-          )}
-        </View>
-      ) : null}
+          </View>
+        );
+      })() : null}
 
       {/* Optional manual hub address when hosting without native server (e.g. Expo Go / Web) */}
       {currentRole === 'HOST' && !nativeHostRunning ? (
@@ -822,15 +979,33 @@ export function LanSyncPanel({
       <QrScannerModal
         visible={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onPaired={(data) => {
-          setHubUrlInput(data.hubUrl);
-          void onSetNetworkRole('CLIENT', { hubUrl: data.hubUrl }).then(() => {
-            onToast(
-              data.hostDeviceName
-                ? `Conectado a ${data.hostDeviceName} (${data.hubUrl})`
-                : `Conectado a ${data.hubUrl}`
-            );
+        onPaired={async (data) => {
+          const bareIp = formatHubDisplayAddress(data.hubUrl, 8787);
+          setHubUrlInput(bareIp);
+          const roleRes = await onSetNetworkRole('CLIENT', {
+            hubUrl: data.hubUrl,
           });
+          if (!roleRes.ok) {
+            return {
+              ok: false,
+              error:
+                roleRes.error ??
+                `No se pudo configurar la conexión hacia ${bareIp}.`,
+            };
+          }
+          const connRes = onWaitForConnection
+            ? await onWaitForConnection(5500)
+            : { ok: true };
+          if (!connRes.ok) {
+            return {
+              ok: false,
+              error: `No se pudo conectar a ${bareIp}. Verifica que el Anfitrión esté activo y en el mismo Wi-Fi.`,
+            };
+          }
+          const hostLabel =
+            data.hostDeviceName || data.storeName || 'Anfitrión local';
+          onToast(`Sincronizado con ${hostLabel} · IP ${bareIp}`);
+          return { ok: true, hostLabel };
         }}
       />
     </View>
@@ -938,6 +1113,20 @@ const styles = StyleSheet.create({
   scanQrBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
+    fontWeight: '800',
+  },
+  clientLinkBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  clientLinkBadgeText: {
+    flex: 1,
+    fontSize: 13,
     fontWeight: '800',
   },
   connectedHeader: {
@@ -1058,11 +1247,45 @@ const styles = StyleSheet.create({
   },
   deviceInfo: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
+    gap: 4,
+  },
+  deviceTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  deviceMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   deviceName: {
     fontSize: 13.5,
     fontWeight: '800',
+    flexShrink: 1,
+  },
+  selfBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  selfBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  deviceRoleBadge: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  deviceRoleBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   deviceMeta: {
     fontSize: 12,

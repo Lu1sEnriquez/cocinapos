@@ -1,8 +1,16 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { QrCode, X } from 'lucide-react-native';
-import QRCode from 'qrcode';
-import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
+  QrCode,
+  RefreshCw,
+  X,
+} from 'lucide-react-native';
+import QRCode from 'qrcode';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
   Modal,
   Platform,
   Pressable,
@@ -12,6 +20,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
+import { formatHubDisplayAddress } from '@/domain/sync/lanSync';
 import {
   parsePairingQrPayload,
   type PairingQrData,
@@ -110,24 +119,136 @@ export function PairingQrCard({
   );
 }
 
+export interface PairingAttemptResult {
+  ok: boolean;
+  error?: string;
+  hostLabel?: string;
+}
+
+type PairingModalState = 'SCANNING' | 'CONNECTING' | 'SUCCESS' | 'FAILED';
+
 interface QrScannerModalProps {
   visible: boolean;
   onClose: () => void;
-  onPaired: (data: PairingQrData) => void;
+  onPaired: (
+    data: PairingQrData
+  ) => Promise<PairingAttemptResult | void> | PairingAttemptResult | void;
 }
 
-export function QrScannerModal({
-  visible,
+function QrScannerModalContent({
   onClose,
   onPaired,
-}: QrScannerModalProps) {
+}: Omit<QrScannerModalProps, 'visible'>) {
   const { colors } = useAppTheme();
   const [permission, requestPermission] = useCameraPermissions();
   const [manualInput, setManualInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [scanLocked, setScanLocked] = useState(false);
+  const [pairingState, setPairingState] = useState<PairingModalState>('SCANNING');
+  const [activePairing, setActivePairing] = useState<PairingQrData | null>(null);
+  const [connectedHostLabel, setConnectedHostLabel] = useState<string | null>(null);
+  const [failureMessage, setFailureMessage] = useState<string | null>(null);
 
-  if (!visible) return null;
+  const [checkScale] = useState(() => new Animated.Value(0.4));
+  const [checkOpacity] = useState(() => new Animated.Value(0));
+  const attemptIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      attemptIdRef.current += 1;
+      if (autoCloseTimerRef.current !== null) {
+        clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pairingState !== 'SUCCESS') return;
+    checkScale.setValue(0.4);
+    checkOpacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(checkScale, {
+        toValue: 1,
+        friction: 5,
+        tension: 120,
+        useNativeDriver: false,
+      }),
+      Animated.timing(checkOpacity, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: false,
+      }),
+    ]).start();
+
+    autoCloseTimerRef.current = setTimeout(() => {
+      autoCloseTimerRef.current = null;
+      if (isMountedRef.current) {
+        onClose();
+      }
+    }, 1400);
+
+    return () => {
+      if (autoCloseTimerRef.current !== null) {
+        clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+    };
+  }, [pairingState, checkScale, checkOpacity, onClose]);
+
+  const handleClose = () => {
+    attemptIdRef.current += 1;
+    if (autoCloseTimerRef.current !== null) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+    onClose();
+  };
+
+  const runPairingAttempt = async (parsed: PairingQrData) => {
+    const bareIp = formatHubDisplayAddress(parsed.hubUrl);
+    const attemptId = ++attemptIdRef.current;
+
+    setErrorMsg(null);
+    setFailureMessage(null);
+    setScanLocked(true);
+    setActivePairing(parsed);
+    setPairingState('CONNECTING');
+
+    try {
+      const result = await onPaired(parsed);
+      if (!isMountedRef.current || attemptId !== attemptIdRef.current) return;
+
+      if (result && result.ok === false) {
+        setFailureMessage(
+          result.error ||
+            `No se pudo conectar a ${bareIp}. Verifica que el Anfitrión esté activo y en el mismo Wi-Fi.`
+        );
+        setPairingState('FAILED');
+        return;
+      }
+
+      const label =
+        result?.hostLabel ||
+        parsed.hostDeviceName ||
+        parsed.storeName ||
+        'Anfitrión local';
+      setConnectedHostLabel(label);
+      setPairingState('SUCCESS');
+    } catch (err) {
+      if (!isMountedRef.current || attemptId !== attemptIdRef.current) return;
+      setFailureMessage(
+        err instanceof Error && err.message
+          ? err.message
+          : `No se pudo conectar a ${bareIp}. Verifica que el Anfitrión esté activo y en el mismo Wi-Fi.`
+      );
+      setPairingState('FAILED');
+    }
+  };
 
   const handleParsedCandidate = (raw: string) => {
     const parsed = parsePairingQrPayload(raw);
@@ -137,14 +258,23 @@ export function QrScannerModal({
       );
       return;
     }
-    setErrorMsg(null);
-    setScanLocked(true);
-    onPaired(parsed);
-    onClose();
+    void runPairingAttempt(parsed);
   };
 
+  const handleResetToScanning = () => {
+    attemptIdRef.current += 1;
+    setScanLocked(false);
+    setErrorMsg(null);
+    setFailureMessage(null);
+    setPairingState('SCANNING');
+  };
+
+  const activeBareIp = activePairing
+    ? formatHubDisplayAddress(activePairing.hubUrl)
+    : '';
+
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" onRequestClose={handleClose}>
       <View style={styles.modalBackdrop}>
         <View
           style={[
@@ -153,99 +283,232 @@ export function QrScannerModal({
           ]}>
           <View style={[styles.modalHeader, { backgroundColor: colors.primary }]}>
             <Text style={styles.modalTitle}>Unirse al local por QR</Text>
-            <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+            <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
               <X size={20} color="#FFFFFF" />
             </Pressable>
           </View>
 
           <View style={styles.modalBody}>
-            {Platform.OS === 'web' ? (
-              <Text style={[styles.helperText, { color: colors.inkSecondary }]}>
-                En navegador web, escribe o pega la IP o código del dispositivo Anfitrión:
-              </Text>
-            ) : !permission?.granted ? (
-              <View
-                style={[
-                  styles.permBox,
-                  {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <Text style={[styles.permTitle, { color: colors.ink }]}>
-                  Permiso de cámara requerido
+            {pairingState === 'CONNECTING' ? (
+              <View style={styles.statusCard}>
+                <View
+                  style={[
+                    styles.statusIconCircle,
+                    { backgroundColor: colors.primarySoft },
+                  ]}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                </View>
+                <Text style={[styles.statusTitle, { color: colors.ink }]}>
+                  Conectando con {activeBareIp || 'el Anfitrión'}...
                 </Text>
-                <Text style={[styles.helperText, { color: colors.inkSecondary }]}>
-                  Permite usar la cámara para escanear el QR que aparece en el dispositivo
-                  Anfitrión.
+                <Text style={[styles.statusSub, { color: colors.inkSecondary }]}>
+                  Verificando red Wi-Fi local...
+                </Text>
+              </View>
+            ) : pairingState === 'SUCCESS' ? (
+              <View style={styles.statusCard}>
+                <Animated.View
+                  style={[
+                    styles.statusIconCircle,
+                    {
+                      backgroundColor: colors.successSoft,
+                      opacity: checkOpacity,
+                      transform: [{ scale: checkScale }],
+                    },
+                  ]}>
+                  <CheckCircle2
+                    size={52}
+                    color={colors.success}
+                    strokeWidth={2.2}
+                  />
+                </Animated.View>
+                <Text style={[styles.statusTitle, { color: colors.ink }]}>
+                  ¡Sincronizado!
+                </Text>
+                <Text style={[styles.statusSub, { color: colors.inkSecondary }]}>
+                  Conectado a {connectedHostLabel ?? 'Anfitrión local'} · IP{' '}
+                  {activeBareIp}
                 </Text>
                 <Pressable
-                  onPress={() => void requestPermission()}
-                  style={[styles.primaryBtn, { backgroundColor: colors.primary }]}>
-                  <Text style={styles.primaryBtnText}>Permitir cámara</Text>
+                  onPress={handleClose}
+                  style={[
+                    styles.statusPrimaryBtn,
+                    { backgroundColor: colors.primary },
+                  ]}>
+                  <Text style={styles.primaryBtnText}>Listo</Text>
                 </Pressable>
               </View>
-            ) : (
-              <View style={styles.cameraBox}>
-                <CameraView
-                  style={styles.camera}
-                  facing="back"
-                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                  onBarcodeScanned={
-                    scanLocked
-                      ? undefined
-                      : ({ data }) => {
-                          if (data) {
-                            handleParsedCandidate(data);
-                          }
-                        }
-                  }
-                />
-                <View pointerEvents="none" style={styles.reticleWrap}>
-                  <View style={styles.reticle} />
+            ) : pairingState === 'FAILED' ? (
+              <View style={styles.statusCard}>
+                <View
+                  style={[
+                    styles.statusIconCircle,
+                    { backgroundColor: colors.warningSoft },
+                  ]}>
+                  <AlertTriangle
+                    size={42}
+                    color={colors.warning}
+                    strokeWidth={2.2}
+                  />
+                </View>
+                <Text style={[styles.statusTitle, { color: colors.ink }]}>
+                  No se pudo conectar
+                </Text>
+                <Text style={[styles.statusSub, { color: colors.inkSecondary }]}>
+                  {failureMessage ??
+                    `No se pudo conectar a ${activeBareIp}. Verifica que el Anfitrión esté activo y en el mismo Wi-Fi.`}
+                </Text>
+                <View style={styles.failedActionsRow}>
+                  <Pressable
+                    onPress={() => {
+                      if (activePairing) {
+                        void runPairingAttempt(activePairing);
+                      } else {
+                        handleResetToScanning();
+                      }
+                    }}
+                    style={[
+                      styles.failedActionBtn,
+                      { backgroundColor: colors.primary },
+                    ]}>
+                    <RefreshCw size={15} color="#FFFFFF" />
+                    <Text style={styles.primaryBtnText}>Reintentar</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleResetToScanning}
+                    style={[
+                      styles.failedActionBtn,
+                      styles.failedOutlineBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <QrCode size={15} color={colors.ink} />
+                    <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
+                      Escanear otro QR
+                    </Text>
+                  </Pressable>
                 </View>
               </View>
+            ) : (
+              <>
+                {Platform.OS === 'web' ? (
+                  <Text
+                    style={[styles.helperText, { color: colors.inkSecondary }]}>
+                    En navegador web, escribe o pega la IP del dispositivo
+                    Anfitrión:
+                  </Text>
+                ) : !permission?.granted ? (
+                  <View
+                    style={[
+                      styles.permBox,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <Text style={[styles.permTitle, { color: colors.ink }]}>
+                      Permiso de cámara requerido
+                    </Text>
+                    <Text
+                      style={[
+                        styles.helperText,
+                        { color: colors.inkSecondary },
+                      ]}>
+                      Permite usar la cámara para escanear el QR que aparece en
+                      el dispositivo Anfitrión.
+                    </Text>
+                    <Pressable
+                      onPress={() => void requestPermission()}
+                      style={[
+                        styles.primaryBtn,
+                        { backgroundColor: colors.primary },
+                      ]}>
+                      <Text style={styles.primaryBtnText}>Permitir cámara</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.cameraBox}>
+                    <CameraView
+                      style={styles.camera}
+                      facing="back"
+                      barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                      onBarcodeScanned={
+                        scanLocked
+                          ? undefined
+                          : ({ data }) => {
+                              if (data) {
+                                handleParsedCandidate(data);
+                              }
+                            }
+                      }
+                    />
+                    <View pointerEvents="none" style={styles.reticleWrap}>
+                      <View style={styles.reticle} />
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.manualSection}>
+                  <Text
+                    style={[
+                      styles.manualLabel,
+                      { color: colors.inkSecondary },
+                    ]}>
+                    O ingresa la IP del Anfitrión manualmente
+                  </Text>
+                  <View style={styles.manualRow}>
+                    <TextInput
+                      value={manualInput}
+                      onChangeText={setManualInput}
+                      placeholder="Ej. 192.168.1.50"
+                      placeholderTextColor={colors.inkMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      returnKeyType="done"
+                      onSubmitEditing={() => handleParsedCandidate(manualInput)}
+                      style={[
+                        styles.manualInput,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surfaceSubtle,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+                    <Pressable
+                      onPress={() => handleParsedCandidate(manualInput)}
+                      style={[
+                        styles.connectBtn,
+                        { backgroundColor: colors.primary },
+                      ]}>
+                      <Text style={styles.connectBtnText}>Conectar</Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                {errorMsg ? (
+                  <Text style={[styles.errorText, { color: colors.danger }]}>
+                    {errorMsg}
+                  </Text>
+                ) : null}
+              </>
             )}
-
-            <View style={styles.manualSection}>
-              <Text style={[styles.manualLabel, { color: colors.inkSecondary }]}>
-                O ingresa la IP del Anfitrión manualmente
-              </Text>
-              <View style={styles.manualRow}>
-                <TextInput
-                  value={manualInput}
-                  onChangeText={setManualInput}
-                  placeholder="Ej. 192.168.1.50"
-                  placeholderTextColor={colors.inkMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[
-                    styles.manualInput,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-                <Pressable
-                  onPress={() => handleParsedCandidate(manualInput)}
-                  style={[styles.connectBtn, { backgroundColor: colors.primary }]}>
-                  <Text style={styles.connectBtnText}>Conectar</Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {errorMsg ? (
-              <Text style={[styles.errorText, { color: colors.danger }]}>
-                {errorMsg}
-              </Text>
-            ) : null}
           </View>
         </View>
       </View>
     </Modal>
   );
+}
+
+export function QrScannerModal({
+  visible,
+  onClose,
+  onPaired,
+}: QrScannerModalProps) {
+  if (!visible) return null;
+  return <QrScannerModalContent onClose={onClose} onPaired={onPaired} />;
 }
 
 const styles = StyleSheet.create({
@@ -412,5 +675,63 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  statusCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 24,
+    paddingHorizontal: 12,
+    gap: 12,
+  },
+  statusIconCircle: {
+    width: 84,
+    height: 84,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  statusTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  statusSub: {
+    fontSize: 13.5,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  statusPrimaryBtn: {
+    marginTop: 8,
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    borderRadius: 11,
+    minWidth: 150,
+    alignItems: 'center',
+  },
+  failedActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    width: '100%',
+    marginTop: 8,
+  },
+  failedActionBtn: {
+    flex: 1,
+    minWidth: 130,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+  },
+  failedOutlineBtn: {
+    borderWidth: 1,
+  },
+  outlineBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

@@ -173,6 +173,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     updatePinSecurity,
     updateLanConfig,
     setNetworkRole,
+    waitForLanConnection,
     setKdsStationAssignment,
     reconnectLanHub,
     triggerManualSync,
@@ -2165,6 +2166,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             nativeHostError={nativeHostError}
             connectedDevices={connectedDevices}
             onSetNetworkRole={setNetworkRole}
+            onWaitForConnection={waitForLanConnection}
             onUpdateConfig={updateLanConfig}
             onReconnect={reconnectLanHub}
             onSyncNow={triggerManualSync}

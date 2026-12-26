@@ -88,6 +88,7 @@ export interface LanSyncEnvelope {
   deviceCode?: string;
   deviceName?: string;
   deviceRole?: DeviceMode;
+  deviceIp?: string | null;
   stationIds?: string[];
   sentAt: string;
   orders?: PersistedOrderRecord[];
@@ -130,6 +131,26 @@ export function hubWsUrlToHttpUrl(wsUrl: string): string {
     return `https://${normalized.slice('wss://'.length)}`;
   }
   return `http://${normalized.slice('ws://'.length)}`;
+}
+
+/**
+ * Formats a hub WebSocket/HTTP URL or bare address into a clean user-facing host string,
+ * stripping protocol prefixes, paths, and the default port (e.g. `:8787`).
+ */
+export function formatHubDisplayAddress(
+  rawUrlOrIp: string,
+  defaultPort = 8787
+): string {
+  const trimmed = rawUrlOrIp.trim();
+  if (!trimmed) return '';
+  const withoutScheme = trimmed.replace(/^(?:wss?|https?):\/\//i, '');
+  const hostAndPort = withoutScheme.replace(/\/.*$/, '').trim();
+  if (!hostAndPort) return '';
+  const defaultSuffix = `:${defaultPort}`;
+  if (hostAndPort.endsWith(defaultSuffix)) {
+    return hostAndPort.slice(0, -defaultSuffix.length);
+  }
+  return hostAndPort;
 }
 
 export function sanitizeDeviceCode(raw: string): string {

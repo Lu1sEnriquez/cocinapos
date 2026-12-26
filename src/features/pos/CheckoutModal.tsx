@@ -139,8 +139,10 @@ function CheckoutModalContent({
   onPay,
 }: CheckoutModalContentProps) {
   const { colors } = useAppTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const isFullScreen = width < 780;
+  const isTabletWide = !isFullScreen;
+  const tabletSheetHeight = Math.min(Math.round(height * 0.86), 660);
   const taxChargeRules: readonly TaxChargeRule[] = usePosStore(
     (s) => s.taxChargeRules
   );
@@ -573,6 +575,10 @@ function CheckoutModalContent({
     payableBalanceCents + effectiveTipCents,
     effectiveTenderedCents
   );
+  const remainingAfterPaymentCents = Math.max(
+    0,
+    payableBalanceCents + effectiveTipCents - previewChange.appliedAmountCents
+  );
 
   const handleSelectSeat = (seat: 'FULL' | number, cents: number) => {
     setSelectedSeat(seat);
@@ -658,11 +664,506 @@ function CheckoutModalContent({
     setErrorMsg(null);
   };
 
+  const heroBalanceCardEl = (
+    <View
+      style={[
+        styles.heroBalanceCard,
+        {
+          backgroundColor: colors.surfaceSubtle,
+          borderColor: colors.border,
+        },
+      ]}>
+      <Text style={[styles.heroBalanceLabel, { color: colors.inkSecondary }]}>
+        POR COBRAR
+      </Text>
+      <Text style={[styles.heroBalanceValue, { color: colors.primary }]}>
+        {formatCurrencyCents(payableBalanceCents)}
+      </Text>
+      {currentOrder.paidCents > 0 || activeAddedChargeLines.length > 0 ? (
+        <View style={styles.heroMetaRow}>
+          <Text style={[styles.heroMetaText, { color: colors.inkMuted }]}>
+            Cuenta {formatCurrencyCents(balanceDueCents)}
+          </Text>
+          {activeAddedChargeLines.map((line) => (
+            <Text
+              key={line.ruleId}
+              style={[styles.heroMetaText, { color: colors.warning }]}>
+              • {line.name} ({formatBpsPercent(line.rateBps)}): +
+              {formatCurrencyCents(line.amountCents)}
+            </Text>
+          ))}
+          {currentOrder.paidCents > 0 ? (
+            <Text style={[styles.heroMetaText, { color: colors.success }]}>
+              • Pagado {formatCurrencyCents(currentOrder.paidCents)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const seatSelectorSectionEl =
+    seatBreakdown.length >= 2 && balanceDueCents > 0 ? (
+      <View style={styles.section}>
+        <View style={styles.sectionTitleRow}>
+          <Users size={14} color={colors.primary} />
+          <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+            Cobrar por plato o cuenta completa
+          </Text>
+        </View>
+        <View style={styles.rowWrap}>
+          <Pressable
+            onPress={() => handleSelectSeat('FULL', balanceDueCents)}
+            style={[
+              styles.seatChip,
+              {
+                borderColor:
+                  selectedSeat === 'FULL'
+                    ? colors.primary
+                    : colors.borderStrong,
+                backgroundColor:
+                  selectedSeat === 'FULL'
+                    ? colors.primary
+                    : colors.surfaceSubtle,
+              },
+            ]}>
+            <Text
+              style={[
+                styles.seatChipText,
+                { color: selectedSeat === 'FULL' ? '#FFFFFF' : colors.ink },
+              ]}>
+              Restante completo · {formatCurrencyCents(balanceDueCents)}
+            </Text>
+          </Pressable>
+
+          {seatBreakdown.map((seat) => {
+            const seatAmount = Math.min(seat.subtotalCents, balanceDueCents);
+            const active = selectedSeat === seat.seatNumber;
+            return (
+              <Pressable
+                key={seat.seatNumber}
+                onPress={() => handleSelectSeat(seat.seatNumber, seatAmount)}
+                style={[
+                  styles.seatChip,
+                  {
+                    borderColor: active ? colors.primary : colors.borderStrong,
+                    backgroundColor: active
+                      ? colors.primary
+                      : colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.seatChipText,
+                    { color: active ? '#FFFFFF' : colors.ink },
+                  ]}>
+                  {seat.label} · {formatCurrencyCents(seatAmount)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    ) : null;
+
+  const chargeToggleEl =
+    rawActiveAddedChargeLines.length > 0 ? (
+      <View style={styles.chargeToggleWrap}>
+        <Text style={[styles.chargeToggleHint, { color: colors.inkSecondary }]}>
+          Cargos aplicados (toca para omitir):
+        </Text>
+        <View style={styles.chargeToggleRow}>
+          {rawActiveAddedChargeLines.map((line) => {
+            const isOmitted = omittedRuleIds.includes(line.ruleId);
+            return (
+              <Pressable
+                key={line.ruleId}
+                onPress={() => handleToggleOmittedRule(line.ruleId)}
+                style={({ pressed }) => [
+                  styles.chargeToggleChip,
+                  {
+                    borderColor: isOmitted
+                      ? colors.borderStrong
+                      : colors.warning,
+                    backgroundColor: isOmitted
+                      ? colors.surfaceSubtle
+                      : colors.warningSoft,
+                  },
+                  pressed && { opacity: 0.8 },
+                ]}>
+                {isOmitted ? (
+                  <X size={12} color={colors.inkMuted} />
+                ) : (
+                  <Check size={12} color={colors.warning} strokeWidth={3} />
+                )}
+                <Text
+                  style={[
+                    styles.chargeToggleText,
+                    {
+                      color: isOmitted ? colors.inkMuted : colors.warning,
+                      textDecorationLine: isOmitted ? 'line-through' : 'none',
+                    },
+                  ]}>
+                  {line.name} ({formatBpsPercent(line.rateBps)}) · +
+                  {formatCurrencyCents(line.amountCents)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    ) : null;
+
+  const paymentMethodsSectionEl = (
+    <View style={styles.section}>
+      <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+        Método de pago
+      </Text>
+      <View style={styles.methodGrid}>
+        {visiblePaymentMethods.map((pm) => {
+          const active = pm.id === selectedMethodId;
+          const MethodIcon = getPaymentMethodIcon(pm.methodType);
+          const methodCharges = evaluatePaymentTriggeredRules({
+            items: currentOrder.items,
+            rules: effectiveTaxChargeRules,
+            productCategoryById,
+            diningOptionId: currentOrder.diningOptionId,
+            paymentMethodId: pm.id,
+          });
+          const methodRateBpsSum = methodCharges.lines
+            .filter((l) => l.taxType === 'ADDED')
+            .reduce((sum, l) => sum + l.rateBps, 0);
+          return (
+            <Pressable
+              key={pm.id}
+              onPress={() => {
+                setSelectedMethodId(pm.id);
+                if (selectedSeat === 'FULL') {
+                  setAmountInput(
+                    (
+                      (balanceDueCents + methodCharges.totalAddedCents) /
+                      100
+                    ).toFixed(2)
+                  );
+                }
+                if (pm.methodType === 'CASH') {
+                  setTipMode('NONE');
+                  setCustomTipInput('');
+                }
+              }}
+              style={({ pressed }) => [
+                styles.methodCard,
+                {
+                  flexBasis:
+                    isTabletWide && visiblePaymentMethods.length >= 3
+                      ? '30%'
+                      : visiblePaymentMethods.length <= 3
+                        ? '30%'
+                        : '46%',
+                  borderColor: active ? colors.primary : colors.borderStrong,
+                  backgroundColor: active
+                    ? colors.primary
+                    : colors.surfaceSubtle,
+                },
+                pressed && { opacity: 0.88 },
+              ]}>
+              <MethodIcon size={22} color={active ? '#FFFFFF' : colors.primary} />
+              <Text
+                numberOfLines={2}
+                adjustsFontSizeToFit
+                minimumFontScale={0.76}
+                style={[
+                  styles.methodCardText,
+                  { color: active ? '#FFFFFF' : colors.ink },
+                ]}>
+                {pm.name}
+              </Text>
+              {methodCharges.totalAddedCents > 0 ? (
+                <Text
+                  style={[
+                    styles.methodFeeTag,
+                    {
+                      color: active
+                        ? 'rgba(255,255,255,0.86)'
+                        : colors.warning,
+                    },
+                  ]}>
+                  +{formatBpsPercent(methodRateBpsSum)}
+                </Text>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </View>
+      {!isTabletWide ? chargeToggleEl : null}
+    </View>
+  );
+
+  const amountInputSectionEl = (
+    <View style={styles.section}>
+      <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+        {isCash ? 'Efectivo recibido' : 'Monto a aplicar'}
+      </Text>
+      <View
+        style={[
+          styles.amountInputWrap,
+          {
+            borderColor: colors.borderStrong,
+            backgroundColor: colors.surfaceSubtle,
+          },
+        ]}>
+        <Text style={[styles.amountPrefix, { color: colors.inkMuted }]}>$</Text>
+        <TextInput
+          value={amountInput}
+          onChangeText={(txt) => {
+            setSelectedSeat('FULL');
+            setAmountInput(txt);
+          }}
+          keyboardType="decimal-pad"
+          style={[styles.amountInputField, { color: colors.ink }]}
+        />
+      </View>
+
+      {isCash ? (
+        <View style={styles.quickBillsGrid}>
+          {(() => {
+            const exactActive = baseTenderedCents === payableBalanceCents;
+            return (
+              <Pressable
+                onPress={() =>
+                  setAmountInput((payableBalanceCents / 100).toFixed(2))
+                }
+                style={[
+                  styles.quickBillBtn,
+                  {
+                    borderColor: exactActive
+                      ? colors.primary
+                      : colors.primaryBorder,
+                    backgroundColor: exactActive
+                      ? colors.primary
+                      : colors.primarySoft,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.quickBillText,
+                    { color: exactActive ? '#FFFFFF' : colors.primary },
+                  ]}>
+                  Exacto
+                </Text>
+              </Pressable>
+            );
+          })()}
+          {smartCashBills.map((bill) => {
+            const billActive = baseTenderedCents === bill;
+            return (
+              <Pressable
+                key={bill}
+                onPress={() => setAmountInput((bill / 100).toFixed(2))}
+                style={[
+                  styles.quickBillBtn,
+                  {
+                    borderColor: billActive
+                      ? colors.primary
+                      : colors.borderStrong,
+                    backgroundColor: billActive
+                      ? colors.primarySoft
+                      : colors.surfaceSubtle,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.quickBillText,
+                    { color: billActive ? colors.primary : colors.ink },
+                  ]}>
+                  {formatCurrencyCents(bill)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const tipSectionEl = showTipControls ? (
+    <View style={styles.section}>
+      <Text style={[styles.sectionLabel, { color: colors.ink }]}>
+        Propina opcional (solo {activeMethod?.name})
+      </Text>
+      <View style={styles.tipOptionsGrid}>
+        {(
+          [
+            { id: 'NONE', label: 'Sin propina' },
+            { id: 'PCT_10', label: '+10%' },
+            { id: 'PCT_15', label: '+15%' },
+            { id: 'CUSTOM', label: 'Otro' },
+          ] as const
+        ).map((opt) => {
+          const active = tipMode === opt.id;
+          return (
+            <Pressable
+              key={opt.id}
+              onPress={() => setTipMode(opt.id)}
+              style={[
+                styles.tipOptionBtn,
+                opt.id === 'NONE' && styles.tipOptionBtnWide,
+                {
+                  borderColor: active ? colors.primary : colors.borderStrong,
+                  backgroundColor: active
+                    ? colors.primarySoft
+                    : colors.surfaceSubtle,
+                },
+              ]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                style={[
+                  styles.tipOptionText,
+                  { color: active ? colors.primary : colors.ink },
+                ]}>
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {tipMode === 'CUSTOM' ? (
+        <TextInput
+          value={customTipInput}
+          onChangeText={setCustomTipInput}
+          placeholder="Propina ($ MXN)"
+          placeholderTextColor={colors.inkMuted}
+          keyboardType="decimal-pad"
+          style={[
+            styles.customTipInput,
+            {
+              borderColor: colors.borderStrong,
+              backgroundColor: colors.surfaceSubtle,
+              color: colors.ink,
+            },
+          ]}
+        />
+      ) : null}
+
+      {effectiveTipCents > 0 ? (
+        <Text style={[styles.tipSummaryHint, { color: colors.success }]}>
+          Incluye propina de {formatCurrencyCents(effectiveTipCents)}
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
+
+  const liveChangeOrRemainingEl = isCash ? (
+    <View
+      style={[
+        styles.changePreview,
+        {
+          backgroundColor:
+            previewChange.changeCents > 0
+              ? colors.successSoft
+              : remainingAfterPaymentCents > 0
+                ? colors.warningSoft
+                : colors.primarySoft,
+          borderColor:
+            previewChange.changeCents > 0
+              ? colors.successBorder
+              : remainingAfterPaymentCents > 0
+                ? colors.warningBorder
+                : colors.primaryBorder,
+        },
+      ]}>
+      <View style={styles.changeTextCol}>
+        <Text
+          style={[
+            styles.changeLabel,
+            {
+              color:
+                previewChange.changeCents > 0
+                  ? colors.success
+                  : remainingAfterPaymentCents > 0
+                    ? colors.warning
+                    : colors.primary,
+            },
+          ]}>
+          {remainingAfterPaymentCents > 0
+            ? 'Saldo restante'
+            : 'Cambio al cliente'}
+        </Text>
+        <Text style={[styles.changeSubLabel, { color: colors.inkSecondary }]}>
+          {previewChange.changeCents > 0
+            ? 'Entrega este cambio al finalizar'
+            : remainingAfterPaymentCents > 0
+              ? 'Pago parcial · quedará saldo pendiente'
+              : 'Pago exacto sin cambio'}
+        </Text>
+      </View>
+      <Text
+        style={[
+          styles.changeValue,
+          {
+            color:
+              previewChange.changeCents > 0
+                ? colors.success
+                : remainingAfterPaymentCents > 0
+                  ? colors.warning
+                  : colors.primary,
+          },
+        ]}>
+        {formatCurrencyCents(
+          remainingAfterPaymentCents > 0
+            ? remainingAfterPaymentCents
+            : previewChange.changeCents
+        )}
+      </Text>
+    </View>
+  ) : isTabletWide && remainingAfterPaymentCents > 0 ? (
+    <View
+      style={[
+        styles.changePreview,
+        {
+          backgroundColor: colors.warningSoft,
+          borderColor: colors.warningBorder,
+        },
+      ]}>
+      <View style={styles.changeTextCol}>
+        <Text style={[styles.changeLabel, { color: colors.warning }]}>
+          Saldo restante
+        </Text>
+        <Text style={[styles.changeSubLabel, { color: colors.inkSecondary }]}>
+          Pago parcial · quedará pendiente
+        </Text>
+      </View>
+      <Text style={[styles.changeValue, { color: colors.warning }]}>
+        {formatCurrencyCents(remainingAfterPaymentCents)}
+      </Text>
+    </View>
+  ) : null;
+
+  const payButtonEl = (
+    <Pressable
+      disabled={submitting}
+      onPress={handleConfirmPayment}
+      style={({ pressed }) => [
+        styles.payBtn,
+        { backgroundColor: colors.primary },
+        pressed && { backgroundColor: colors.primaryPressed },
+        submitting && styles.disabled,
+      ]}>
+      <Text style={styles.payBtnText}>
+        Cobrar {formatCurrencyCents(previewChange.appliedAmountCents)}
+      </Text>
+    </Pressable>
+  );
+
   return (
     <View
       style={[
         styles.sheet,
         { backgroundColor: colors.surface },
+        isTabletWide && [styles.sheetTabletWide, { height: tabletSheetHeight }],
         isFullScreen && styles.sheetFullScreen,
       ]}>
       <View style={[styles.header, { backgroundColor: colors.primary }]}>
@@ -698,236 +1199,256 @@ function CheckoutModalContent({
       </View>
 
       {receiptFeedback ? (
-        <View style={styles.successBox}>
-          <Animated.View
+        <ScrollView
+          style={styles.scrollFlex}
+          contentContainerStyle={[
+            styles.successBox,
+            isTabletWide && styles.successBoxTablet,
+          ]}>
+          <View
             style={[
-              styles.checkCircleWrap,
-              {
-                backgroundColor: colors.successSoft,
-                opacity: checkOpacity,
-                transform: [{ scale: checkScale }],
-              },
+              styles.successInner,
+              isTabletWide && styles.successInnerTablet,
             ]}>
-            <CheckCircle2 size={54} color={colors.success} strokeWidth={2.2} />
-          </Animated.View>
-
-          <Text style={[styles.successTitle, { color: colors.ink }]}>
-            {receiptFeedback.closed ? '¡Pago recibido!' : 'Pago parcial registrado'}
-          </Text>
-
-          <Text style={[styles.paidMeta, { color: colors.inkSecondary }]}>
-            {receiptFeedback.paymentInfo.methodName} ·{' '}
-            {formatCurrencyCents(receiptFeedback.paymentInfo.tenderedCents)}
-          </Text>
-
-          {!receiptFeedback.closed ? (
-            <View
+            <Animated.View
               style={[
-                styles.changeBanner,
-                {
-                  backgroundColor: colors.warningSoft,
-                  borderColor: colors.warningBorder,
-                },
-              ]}>
-              <Text style={[styles.changeBannerLabel, { color: colors.warning }]}>
-                Saldo restante en cuenta
-              </Text>
-              <Text style={[styles.changeBig, { color: colors.warning }]}>
-                {formatCurrencyCents(
-                  Math.max(
-                    0,
-                    receiptFeedback.paidOrder.totalCents -
-                      receiptFeedback.paidOrder.paidCents
-                  )
-                )}
-              </Text>
-            </View>
-          ) : receiptFeedback.changeCents > 0 ? (
-            <View
-              style={[
-                styles.changeBanner,
-                {
-                  backgroundColor: colors.primarySoft,
-                  borderColor: colors.primaryBorder,
-                },
-              ]}>
-              <Text style={[styles.changeBannerLabel, { color: colors.primary }]}>
-                Cambio al cliente
-              </Text>
-              <Text style={[styles.changeBig, { color: colors.primary }]}>
-                {formatCurrencyCents(receiptFeedback.changeCents)}
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.successSubtitle, { color: colors.inkMuted }]}>
-              Pago exacto · sin cambio pendiente
-            </Text>
-          )}
-
-          {printStatus.kind === 'PRINTING' ? (
-            <View
-              style={[
-                styles.printBanner,
-                {
-                  backgroundColor: colors.primarySoft,
-                  borderColor: colors.primaryBorder,
-                },
-              ]}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={[styles.printBannerText, { color: colors.primary }]}>
-                Imprimiendo en {printStatus.printerName}...
-              </Text>
-            </View>
-          ) : printStatus.kind === 'SUCCESS' ? (
-            <View
-              style={[
-                styles.printBanner,
+                styles.checkCircleWrap,
                 {
                   backgroundColor: colors.successSoft,
-                  borderColor: colors.successBorder,
+                  opacity: checkOpacity,
+                  transform: [{ scale: checkScale }],
                 },
               ]}>
-              <CheckCircle2 size={16} color={colors.success} />
-              <Text style={[styles.printBannerText, { color: colors.success }]}>
-                Ticket impreso en {printStatus.printerName}
-              </Text>
-            </View>
-          ) : printStatus.kind === 'ERROR' ? (
-            <Pressable
-              onPress={() => setErrorSheetOpen(true)}
-              style={({ pressed }) => [
-                styles.printBanner,
-                {
-                  backgroundColor: colors.warningSoft,
-                  borderColor: colors.warningBorder,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}>
-              <AlertTriangle size={15} color={colors.warning} />
-              <Text style={[styles.printBannerText, { color: colors.warning }]}>
-                Ticket sin imprimir · Tocar para revisar
-              </Text>
-              <ChevronRight size={15} color={colors.warning} />
-            </Pressable>
-          ) : null}
+              <CheckCircle2 size={54} color={colors.success} strokeWidth={2.2} />
+            </Animated.View>
 
-          <PrintFailureSheet
-            visible={errorSheetOpen && printStatus.kind === 'ERROR'}
-            printerName={
-              printStatus.kind === 'ERROR' ? printStatus.printerName : null
-            }
-            rawError={printStatus.kind === 'ERROR' ? printStatus.message : null}
-            paymentSaved
-            retrying={printStatus.kind === 'PRINTING'}
-            onRetry={() => {
-              setErrorSheetOpen(false);
-              void triggerDirectReceiptPrint(
-                receiptFeedback.paidOrder,
-                receiptFeedback.paymentInfo,
-                true
-              );
-            }}
-            onOpenPrinters={() => {
-              setErrorSheetOpen(false);
-              onClose();
-              router.push('/admin?tab=PRINTERS' as Href);
-            }}
-            onClose={() => setErrorSheetOpen(false)}
-          />
+            <Text style={[styles.successTitle, { color: colors.ink }]}>
+              {receiptFeedback.closed ? '¡Pago recibido!' : 'Pago parcial registrado'}
+            </Text>
 
-          <View style={styles.successActions}>
+            <Text style={[styles.paidMeta, { color: colors.inkSecondary }]}>
+              {receiptFeedback.paymentInfo.methodName} ·{' '}
+              {formatCurrencyCents(receiptFeedback.paymentInfo.tenderedCents)}
+            </Text>
+
             {!receiptFeedback.closed ? (
-              <Pressable
-                onPress={handleContinueNextPart}
-                style={[styles.doneBtn, { backgroundColor: colors.primary }]}>
-                <Text style={styles.doneBtnText}>Cobrar siguiente parte</Text>
-              </Pressable>
-            ) : null}
-
-            {hasReceiptPrinter ? (
-              <Pressable
-                disabled={printStatus.kind === 'PRINTING'}
-                onPress={() =>
-                  void triggerDirectReceiptPrint(
-                    receiptFeedback.paidOrder,
-                    receiptFeedback.paymentInfo,
-                    printStatus.kind === 'SUCCESS'
-                  )
-                }
+              <View
                 style={[
-                  styles.printSecondaryBtn,
+                  styles.changeBanner,
                   {
-                    borderColor: colors.primaryBorder,
+                    backgroundColor: colors.warningSoft,
+                    borderColor: colors.warningBorder,
+                  },
+                ]}>
+                <Text style={[styles.changeBannerLabel, { color: colors.warning }]}>
+                  Saldo restante en cuenta
+                </Text>
+                <Text style={[styles.changeBig, { color: colors.warning }]}>
+                  {formatCurrencyCents(
+                    Math.max(
+                      0,
+                      receiptFeedback.paidOrder.totalCents -
+                        receiptFeedback.paidOrder.paidCents
+                    )
+                  )}
+                </Text>
+              </View>
+            ) : receiptFeedback.changeCents > 0 ? (
+              <View
+                style={[
+                  styles.changeBanner,
+                  {
                     backgroundColor: colors.primarySoft,
-                    opacity: printStatus.kind === 'PRINTING' ? 0.6 : 1,
+                    borderColor: colors.primaryBorder,
                   },
                 ]}>
-                {printStatus.kind === 'PRINTING' ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Printer size={17} color={colors.primary} />
-                )}
-                <Text style={[styles.printSecondaryText, { color: colors.primary }]}>
-                  {printStatus.kind === 'PRINTING'
-                    ? 'Imprimiendo...'
-                    : printStatus.kind === 'SUCCESS'
-                      ? 'Reimprimir ticket'
-                      : 'Imprimir ticket'}
+                <Text style={[styles.changeBannerLabel, { color: colors.primary }]}>
+                  Cambio al cliente
                 </Text>
-              </Pressable>
-            ) : null}
-
-            {onOpenTicketPreview ? (
-              <Pressable
-                onPress={() => {
-                  const snap = receiptFeedback;
-                  onClose();
-                  onOpenTicketPreview(snap.paidOrder, snap.paymentInfo);
-                }}
-                style={[
-                  styles.printSecondaryBtn,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}>
-                {hasReceiptPrinter ? (
-                  <Eye size={16} color={colors.inkSecondary} />
-                ) : (
-                  <Printer size={17} color={colors.primary} />
-                )}
-                <Text
-                  style={[
-                    styles.printSecondaryText,
-                    { color: hasReceiptPrinter ? colors.inkSecondary : colors.primary },
-                  ]}>
-                  {hasReceiptPrinter ? 'Ver vista previa' : 'Imprimir ticket'}
+                <Text style={[styles.changeBig, { color: colors.primary }]}>
+                  {formatCurrencyCents(receiptFeedback.changeCents)}
                 </Text>
-              </Pressable>
-            ) : null}
-
-            <Pressable
-              onPress={onClose}
-              style={[
-                receiptFeedback.closed ? styles.doneBtn : styles.printSecondaryBtn,
-                receiptFeedback.closed
-                  ? { backgroundColor: colors.primary }
-                  : {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surface,
-                    },
-              ]}>
-              <Text
-                style={
-                  receiptFeedback.closed
-                    ? styles.doneBtnText
-                    : [styles.printSecondaryText, { color: colors.inkSecondary }]
-                }>
-                {receiptFeedback.closed ? 'Nueva venta' : 'Cerrar'}
+              </View>
+            ) : (
+              <Text style={[styles.successSubtitle, { color: colors.inkMuted }]}>
+                Pago exacto · sin cambio pendiente
               </Text>
-            </Pressable>
+            )}
+
+            {printStatus.kind === 'PRINTING' ? (
+              <View
+                style={[
+                  styles.printBanner,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[styles.printBannerText, { color: colors.primary }]}>
+                  Imprimiendo en {printStatus.printerName}...
+                </Text>
+              </View>
+            ) : printStatus.kind === 'SUCCESS' ? (
+              <View
+                style={[
+                  styles.printBanner,
+                  {
+                    backgroundColor: colors.successSoft,
+                    borderColor: colors.successBorder,
+                  },
+                ]}>
+                <CheckCircle2 size={16} color={colors.success} />
+                <Text style={[styles.printBannerText, { color: colors.success }]}>
+                  Ticket impreso en {printStatus.printerName}
+                </Text>
+              </View>
+            ) : printStatus.kind === 'ERROR' ? (
+              <Pressable
+                onPress={() => setErrorSheetOpen(true)}
+                style={({ pressed }) => [
+                  styles.printBanner,
+                  {
+                    backgroundColor: colors.warningSoft,
+                    borderColor: colors.warningBorder,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}>
+                <AlertTriangle size={15} color={colors.warning} />
+                <Text style={[styles.printBannerText, { color: colors.warning }]}>
+                  Ticket sin imprimir · Tocar para revisar
+                </Text>
+                <ChevronRight size={15} color={colors.warning} />
+              </Pressable>
+            ) : null}
+
+            <PrintFailureSheet
+              visible={errorSheetOpen && printStatus.kind === 'ERROR'}
+              printerName={
+                printStatus.kind === 'ERROR' ? printStatus.printerName : null
+              }
+              rawError={printStatus.kind === 'ERROR' ? printStatus.message : null}
+              paymentSaved
+              retrying={printStatus.kind === 'PRINTING'}
+              onRetry={() => {
+                setErrorSheetOpen(false);
+                void triggerDirectReceiptPrint(
+                  receiptFeedback.paidOrder,
+                  receiptFeedback.paymentInfo,
+                  true
+                );
+              }}
+              onOpenPrinters={() => {
+                setErrorSheetOpen(false);
+                onClose();
+                router.push('/admin?tab=PRINTERS' as Href);
+              }}
+              onClose={() => setErrorSheetOpen(false)}
+            />
+
+            <View style={styles.successActions}>
+              {!receiptFeedback.closed ? (
+                <Pressable
+                  onPress={handleContinueNextPart}
+                  style={[styles.doneBtn, { backgroundColor: colors.primary }]}>
+                  <Text style={styles.doneBtnText}>Cobrar siguiente parte</Text>
+                </Pressable>
+              ) : null}
+
+              <View
+                style={
+                  isTabletWide && hasReceiptPrinter && onOpenTicketPreview
+                    ? styles.successSecondaryRowTablet
+                    : styles.successSecondaryStack
+                }>
+                {hasReceiptPrinter ? (
+                  <Pressable
+                    disabled={printStatus.kind === 'PRINTING'}
+                    onPress={() =>
+                      void triggerDirectReceiptPrint(
+                        receiptFeedback.paidOrder,
+                        receiptFeedback.paymentInfo,
+                        printStatus.kind === 'SUCCESS'
+                      )
+                    }
+                    style={[
+                      styles.printSecondaryBtn,
+                      isTabletWide && styles.successActionFlex,
+                      {
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: colors.primarySoft,
+                        opacity: printStatus.kind === 'PRINTING' ? 0.6 : 1,
+                      },
+                    ]}>
+                    {printStatus.kind === 'PRINTING' ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Printer size={17} color={colors.primary} />
+                    )}
+                    <Text style={[styles.printSecondaryText, { color: colors.primary }]}>
+                      {printStatus.kind === 'PRINTING'
+                        ? 'Imprimiendo...'
+                        : printStatus.kind === 'SUCCESS'
+                          ? 'Reimprimir ticket'
+                          : 'Imprimir ticket'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {onOpenTicketPreview ? (
+                  <Pressable
+                    onPress={() => {
+                      const snap = receiptFeedback;
+                      onClose();
+                      onOpenTicketPreview(snap.paidOrder, snap.paymentInfo);
+                    }}
+                    style={[
+                      styles.printSecondaryBtn,
+                      isTabletWide && styles.successActionFlex,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    {hasReceiptPrinter ? (
+                      <Eye size={16} color={colors.inkSecondary} />
+                    ) : (
+                      <Printer size={17} color={colors.primary} />
+                    )}
+                    <Text
+                      style={[
+                        styles.printSecondaryText,
+                        { color: hasReceiptPrinter ? colors.inkSecondary : colors.primary },
+                      ]}>
+                      {hasReceiptPrinter ? 'Ver vista previa' : 'Imprimir ticket'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <Pressable
+                onPress={onClose}
+                style={[
+                  receiptFeedback.closed ? styles.doneBtn : styles.printSecondaryBtn,
+                  receiptFeedback.closed
+                    ? { backgroundColor: colors.primary }
+                    : {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                      },
+                ]}>
+                <Text
+                  style={
+                    receiptFeedback.closed
+                      ? styles.doneBtnText
+                      : [styles.printSecondaryText, { color: colors.inkSecondary }]
+                  }>
+                  {receiptFeedback.closed ? 'Nueva venta' : 'Cerrar'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
-        </View>
+        </ScrollView>
       ) : splitMode ? (
         <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
           {/* Loyverse-style - N Pagos + stepper */}
@@ -998,137 +1519,145 @@ function CheckoutModalContent({
             ) : null}
           </View>
 
-          {splitRows.map((row, idx) => {
-            const isCharging = chargingRowId === row.id;
-            const unpaidCount = splitRows.filter((r) => !r.paid).length;
-            return (
-              <View
-                key={row.id}
-                style={[
-                  styles.splitRowCard,
-                  {
-                    backgroundColor: row.paid
-                      ? colors.successSoft
-                      : colors.surface,
-                    borderColor: row.paid ? colors.successBorder : colors.border,
-                  },
-                ]}>
-                <View style={styles.splitRowTop}>
-                  <Text style={[styles.splitRowTitle, { color: colors.ink }]}>
-                    {row.label ? row.label : `Pago ${idx + 1}`}
-                  </Text>
-                  {row.paid ? (
-                    <View style={styles.splitPaidBadge}>
-                      <Check size={13} color={colors.success} />
-                      <Text
-                        style={[styles.splitPaidText, { color: colors.success }]}>
-                        Pagado
-                      </Text>
-                    </View>
-                  ) : unpaidCount > 1 ? (
-                    <Pressable
-                      onPress={() => handleRemoveSplitRow(row.id)}
-                      hitSlop={8}
-                      style={styles.splitTrashBtn}>
-                      <Trash2 size={16} color={colors.inkMuted} />
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                <View style={styles.rowWrap}>
-                  {visiblePaymentMethods.map((pm) => {
-                    const active = row.methodId === pm.id;
-                    const MethodIcon = getPaymentMethodIcon(pm.methodType);
-                    return (
-                      <Pressable
-                        key={pm.id}
-                        disabled={row.paid}
-                        onPress={() =>
-                          setSplitRows((prev) =>
-                            prev.map((item) =>
-                              item.id === row.id
-                                ? { ...item, methodId: pm.id }
-                                : item
-                            )
-                          )
-                        }
-                        style={[
-                          styles.splitMethodChip,
-                          {
-                            borderColor: active
-                              ? colors.primary
-                              : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                          },
-                          row.paid && { opacity: 0.7 },
-                        ]}>
-                        <MethodIcon
-                          size={14}
-                          color={active ? colors.primary : colors.inkSecondary}
-                        />
-                        <Text
-                          style={[
-                            styles.splitMethodText,
-                            { color: active ? colors.primary : colors.ink },
-                          ]}>
-                          {pm.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.splitAmountActionRow}>
-                  <TextInput
-                    editable={!row.paid}
-                    value={row.amountInput}
-                    onChangeText={(txt) =>
-                      setSplitRows((prev) =>
-                        prev.map((item) =>
-                          item.id === row.id
-                            ? { ...item, amountInput: txt }
-                            : item
-                        )
-                      )
-                    }
-                    keyboardType="decimal-pad"
-                    style={[
-                      styles.splitAmountInput,
-                      {
-                        borderBottomColor: row.paid
-                          ? colors.successBorder
-                          : colors.borderStrong,
-                        color: colors.ink,
-                      },
-                    ]}
-                  />
-
-                  <Pressable
-                    disabled={row.paid || Boolean(chargingRowId)}
-                    onPress={() => void handlePaySplitRow(row)}
-                    style={[
-                      styles.splitChargeBtn,
-                      {
-                        backgroundColor: row.paid
-                          ? colors.success
-                          : colors.primary,
-                      },
-                      isCharging && { opacity: 0.6 },
-                    ]}>
-                    <Text style={styles.splitChargeBtnText}>
-                      {row.paid
-                        ? 'COBRADO'
-                        : isCharging
-                          ? '...'
-                          : 'COBRAR'}
+          <View
+            style={
+              isTabletWide ? styles.splitRowsGridTablet : styles.splitRowsStack
+            }>
+            {splitRows.map((row, idx) => {
+              const isCharging = chargingRowId === row.id;
+              const unpaidCount = splitRows.filter((r) => !r.paid).length;
+              return (
+                <View
+                  key={row.id}
+                  style={[
+                    styles.splitRowCard,
+                    isTabletWide &&
+                      splitRows.length > 1 &&
+                      styles.splitRowCardTablet,
+                    {
+                      backgroundColor: row.paid
+                        ? colors.successSoft
+                        : colors.surface,
+                      borderColor: row.paid ? colors.successBorder : colors.border,
+                    },
+                  ]}>
+                  <View style={styles.splitRowTop}>
+                    <Text style={[styles.splitRowTitle, { color: colors.ink }]}>
+                      {row.label ? row.label : `Pago ${idx + 1}`}
                     </Text>
-                  </Pressable>
+                    {row.paid ? (
+                      <View style={styles.splitPaidBadge}>
+                        <Check size={13} color={colors.success} />
+                        <Text
+                          style={[styles.splitPaidText, { color: colors.success }]}>
+                          Pagado
+                        </Text>
+                      </View>
+                    ) : unpaidCount > 1 ? (
+                      <Pressable
+                        onPress={() => handleRemoveSplitRow(row.id)}
+                        hitSlop={8}
+                        style={styles.splitTrashBtn}>
+                        <Trash2 size={16} color={colors.inkMuted} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.rowWrap}>
+                    {visiblePaymentMethods.map((pm) => {
+                      const active = row.methodId === pm.id;
+                      const MethodIcon = getPaymentMethodIcon(pm.methodType);
+                      return (
+                        <Pressable
+                          key={pm.id}
+                          disabled={row.paid}
+                          onPress={() =>
+                            setSplitRows((prev) =>
+                              prev.map((item) =>
+                                item.id === row.id
+                                  ? { ...item, methodId: pm.id }
+                                  : item
+                              )
+                            )
+                          }
+                          style={[
+                            styles.splitMethodChip,
+                            {
+                              borderColor: active
+                                ? colors.primary
+                                : colors.borderStrong,
+                              backgroundColor: active
+                                ? colors.primarySoft
+                                : colors.surfaceSubtle,
+                            },
+                            row.paid && { opacity: 0.7 },
+                          ]}>
+                          <MethodIcon
+                            size={14}
+                            color={active ? colors.primary : colors.inkSecondary}
+                          />
+                          <Text
+                            style={[
+                              styles.splitMethodText,
+                              { color: active ? colors.primary : colors.ink },
+                            ]}>
+                            {pm.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.splitAmountActionRow}>
+                    <TextInput
+                      editable={!row.paid}
+                      value={row.amountInput}
+                      onChangeText={(txt) =>
+                        setSplitRows((prev) =>
+                          prev.map((item) =>
+                            item.id === row.id
+                              ? { ...item, amountInput: txt }
+                              : item
+                          )
+                        )
+                      }
+                      keyboardType="decimal-pad"
+                      style={[
+                        styles.splitAmountInput,
+                        {
+                          borderBottomColor: row.paid
+                            ? colors.successBorder
+                            : colors.borderStrong,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+
+                    <Pressable
+                      disabled={row.paid || Boolean(chargingRowId)}
+                      onPress={() => void handlePaySplitRow(row)}
+                      style={[
+                        styles.splitChargeBtn,
+                        {
+                          backgroundColor: row.paid
+                            ? colors.success
+                            : colors.primary,
+                        },
+                        isCharging && { opacity: 0.6 },
+                      ]}>
+                      <Text style={styles.splitChargeBtnText}>
+                        {row.paid
+                          ? 'COBRADO'
+                          : isCharging
+                            ? '...'
+                            : 'COBRAR'}
+                      </Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
 
           {errorMsg ? (
             <Text style={[styles.errorText, { color: colors.danger }]}>
@@ -1136,459 +1665,53 @@ function CheckoutModalContent({
             </Text>
           ) : null}
         </ScrollView>
+      ) : isTabletWide ? (
+        <View style={styles.tabletSplitBody}>
+          {/* Left Column: Payment methods, seats, amount & cash bills */}
+          <ScrollView
+            style={[styles.tabletLeftCol, { borderRightColor: colors.border }]}
+            contentContainerStyle={styles.tabletColScrollContent}>
+            {paymentMethodsSectionEl}
+            {seatSelectorSectionEl}
+            {amountInputSectionEl}
+          </ScrollView>
+
+          {/* Right Column: Hero total, charges, tips, live change/remaining & fixed CTA */}
+          <View style={styles.tabletRightCol}>
+            <ScrollView
+              style={styles.scrollFlex}
+              contentContainerStyle={styles.tabletRightScrollContent}>
+              {heroBalanceCardEl}
+              {chargeToggleEl}
+              {tipSectionEl}
+              {liveChangeOrRemainingEl}
+              {errorMsg ? (
+                <Text style={[styles.errorText, { color: colors.danger }]}>
+                  {errorMsg}
+                </Text>
+              ) : null}
+            </ScrollView>
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              {payButtonEl}
+            </View>
+          </View>
+        </View>
       ) : (
         <>
           <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
-            <View
-              style={[
-                styles.heroBalanceCard,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.border,
-                },
-              ]}>
-              <Text style={[styles.heroBalanceLabel, { color: colors.inkSecondary }]}>
-                POR COBRAR
-              </Text>
-              <Text style={[styles.heroBalanceValue, { color: colors.primary }]}>
-                {formatCurrencyCents(payableBalanceCents)}
-              </Text>
-              {currentOrder.paidCents > 0 || activeAddedChargeLines.length > 0 ? (
-                <View style={styles.heroMetaRow}>
-                  <Text style={[styles.heroMetaText, { color: colors.inkMuted }]}>
-                    Cuenta {formatCurrencyCents(balanceDueCents)}
-                  </Text>
-                  {activeAddedChargeLines.map((line) => (
-                    <Text
-                      key={line.ruleId}
-                      style={[styles.heroMetaText, { color: colors.warning }]}>
-                      • {line.name} ({formatBpsPercent(line.rateBps)}): +
-                      {formatCurrencyCents(line.amountCents)}
-                    </Text>
-                  ))}
-                  {currentOrder.paidCents > 0 ? (
-                    <Text style={[styles.heroMetaText, { color: colors.success }]}>
-                      • Pagado {formatCurrencyCents(currentOrder.paidCents)}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-
-            {/* Seat quick-split chips (shown ONLY when 2+ seats/plates exist) */}
-            {seatBreakdown.length >= 2 && balanceDueCents > 0 ? (
-              <View style={styles.section}>
-                <View style={styles.sectionTitleRow}>
-                  <Users size={14} color={colors.primary} />
-                  <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                    Cobrar por plato o cuenta completa
-                  </Text>
-                </View>
-                <View style={styles.rowWrap}>
-                  <Pressable
-                    onPress={() => handleSelectSeat('FULL', balanceDueCents)}
-                    style={[
-                      styles.seatChip,
-                      {
-                        borderColor:
-                          selectedSeat === 'FULL'
-                            ? colors.primary
-                            : colors.borderStrong,
-                        backgroundColor:
-                          selectedSeat === 'FULL'
-                            ? colors.primary
-                            : colors.surfaceSubtle,
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.seatChipText,
-                        { color: selectedSeat === 'FULL' ? '#FFFFFF' : colors.ink },
-                      ]}>
-                      Restante completo · {formatCurrencyCents(balanceDueCents)}
-                    </Text>
-                  </Pressable>
-
-                  {seatBreakdown.map((seat) => {
-                    const seatAmount = Math.min(seat.subtotalCents, balanceDueCents);
-                    const active = selectedSeat === seat.seatNumber;
-                    return (
-                      <Pressable
-                        key={seat.seatNumber}
-                        onPress={() => handleSelectSeat(seat.seatNumber, seatAmount)}
-                        style={[
-                          styles.seatChip,
-                          {
-                            borderColor: active
-                              ? colors.primary
-                              : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.seatChipText,
-                            { color: active ? '#FFFFFF' : colors.ink },
-                          ]}>
-                          {seat.label} · {formatCurrencyCents(seatAmount)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-
-            <View style={styles.section}>
-              <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                Método de pago
-              </Text>
-              <View style={styles.methodGrid}>
-                {visiblePaymentMethods.map((pm) => {
-                  const active = pm.id === selectedMethodId;
-                  const MethodIcon = getPaymentMethodIcon(pm.methodType);
-                  const methodCharges = evaluatePaymentTriggeredRules({
-                    items: currentOrder.items,
-                    rules: effectiveTaxChargeRules,
-                    productCategoryById,
-                    diningOptionId: currentOrder.diningOptionId,
-                    paymentMethodId: pm.id,
-                  });
-                  const methodRateBpsSum = methodCharges.lines
-                    .filter((l) => l.taxType === 'ADDED')
-                    .reduce((sum, l) => sum + l.rateBps, 0);
-                  return (
-                    <Pressable
-                      key={pm.id}
-                      onPress={() => {
-                        setSelectedMethodId(pm.id);
-                        if (selectedSeat === 'FULL') {
-                          setAmountInput(
-                            (
-                              (balanceDueCents + methodCharges.totalAddedCents) /
-                              100
-                            ).toFixed(2)
-                          );
-                        }
-                        if (pm.methodType === 'CASH') {
-                          setTipMode('NONE');
-                          setCustomTipInput('');
-                        }
-                      }}
-                      style={({ pressed }) => [
-                        styles.methodCard,
-                        {
-                          flexBasis: visiblePaymentMethods.length <= 3 ? '30%' : '46%',
-                          borderColor: active ? colors.primary : colors.borderStrong,
-                          backgroundColor: active ? colors.primary : colors.surfaceSubtle,
-                        },
-                        pressed && { opacity: 0.88 },
-                      ]}>
-                      <MethodIcon
-                        size={22}
-                        color={active ? '#FFFFFF' : colors.primary}
-                      />
-                      <Text
-                        numberOfLines={2}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.76}
-                        style={[
-                          styles.methodCardText,
-                          { color: active ? '#FFFFFF' : colors.ink },
-                        ]}>
-                        {pm.name}
-                      </Text>
-                      {methodCharges.totalAddedCents > 0 ? (
-                        <Text
-                          style={[
-                            styles.methodFeeTag,
-                            {
-                              color: active
-                                ? 'rgba(255,255,255,0.86)'
-                                : colors.warning,
-                            },
-                          ]}>
-                          +{formatBpsPercent(methodRateBpsSum)}
-                        </Text>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {rawActiveAddedChargeLines.length > 0 ? (
-                <View style={styles.chargeToggleWrap}>
-                  <Text style={[styles.chargeToggleHint, { color: colors.inkSecondary }]}>
-                    Cargos aplicados (toca para omitir):
-                  </Text>
-                  <View style={styles.chargeToggleRow}>
-                    {rawActiveAddedChargeLines.map((line) => {
-                      const isOmitted = omittedRuleIds.includes(line.ruleId);
-                      return (
-                        <Pressable
-                          key={line.ruleId}
-                          onPress={() => handleToggleOmittedRule(line.ruleId)}
-                          style={({ pressed }) => [
-                            styles.chargeToggleChip,
-                            {
-                              borderColor: isOmitted
-                                ? colors.borderStrong
-                                : colors.warning,
-                              backgroundColor: isOmitted
-                                ? colors.surfaceSubtle
-                                : colors.warningSoft,
-                            },
-                            pressed && { opacity: 0.8 },
-                          ]}>
-                          {isOmitted ? (
-                            <X size={12} color={colors.inkMuted} />
-                          ) : (
-                            <Check size={12} color={colors.warning} strokeWidth={3} />
-                          )}
-                          <Text
-                            style={[
-                              styles.chargeToggleText,
-                              {
-                                color: isOmitted ? colors.inkMuted : colors.warning,
-                                textDecorationLine: isOmitted ? 'line-through' : 'none',
-                              },
-                            ]}>
-                            {line.name} ({formatBpsPercent(line.rateBps)}) · +
-                            {formatCurrencyCents(line.amountCents)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.section}>
-              <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                {isCash ? 'Efectivo recibido' : 'Monto a aplicar'}
-              </Text>
-              <View
-                style={[
-                  styles.amountInputWrap,
-                  {
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surfaceSubtle,
-                  },
-                ]}>
-                <Text style={[styles.amountPrefix, { color: colors.inkMuted }]}>$</Text>
-                <TextInput
-                  value={amountInput}
-                  onChangeText={(txt) => {
-                    setSelectedSeat('FULL');
-                    setAmountInput(txt);
-                  }}
-                  keyboardType="decimal-pad"
-                  style={[styles.amountInputField, { color: colors.ink }]}
-                />
-              </View>
-
-              {isCash ? (
-                <View style={styles.quickBillsGrid}>
-                  {(() => {
-                    const exactActive = baseTenderedCents === payableBalanceCents;
-                    return (
-                      <Pressable
-                        onPress={() =>
-                          setAmountInput((payableBalanceCents / 100).toFixed(2))
-                        }
-                        style={[
-                          styles.quickBillBtn,
-                          {
-                            borderColor: exactActive
-                              ? colors.primary
-                              : colors.primaryBorder,
-                            backgroundColor: exactActive
-                              ? colors.primary
-                              : colors.primarySoft,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.quickBillText,
-                            { color: exactActive ? '#FFFFFF' : colors.primary },
-                          ]}>
-                          Exacto
-                        </Text>
-                      </Pressable>
-                    );
-                  })()}
-                  {smartCashBills.map((bill) => {
-                    const billActive = baseTenderedCents === bill;
-                    return (
-                      <Pressable
-                        key={bill}
-                        onPress={() => setAmountInput((bill / 100).toFixed(2))}
-                        style={[
-                          styles.quickBillBtn,
-                          {
-                            borderColor: billActive
-                              ? colors.primary
-                              : colors.borderStrong,
-                            backgroundColor: billActive
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.quickBillText,
-                            { color: billActive ? colors.primary : colors.ink },
-                          ]}>
-                          {formatCurrencyCents(bill)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-            </View>
-
-            {/* Optional quick tip ONLY for non-cash (Card / Transfer), pre-selected to NONE */}
-            {showTipControls ? (
-              <View style={styles.section}>
-                <Text style={[styles.sectionLabel, { color: colors.ink }]}>
-                  Propina opcional (solo {activeMethod?.name})
-                </Text>
-                <View style={styles.tipOptionsGrid}>
-                  {(
-                    [
-                      { id: 'NONE', label: 'Sin propina' },
-                      { id: 'PCT_10', label: '+10%' },
-                      { id: 'PCT_15', label: '+15%' },
-                      { id: 'CUSTOM', label: 'Monto' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = tipMode === opt.id;
-                    return (
-                      <Pressable
-                        key={opt.id}
-                        onPress={() => setTipMode(opt.id)}
-                        style={[
-                          styles.tipOptionBtn,
-                          opt.id === 'NONE' && styles.tipOptionBtnWide,
-                          {
-                            borderColor: active ? colors.primary : colors.borderStrong,
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Text
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.75}
-                          style={[
-                            styles.tipOptionText,
-                            { color: active ? colors.primary : colors.ink },
-                          ]}>
-                          {opt.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                {tipMode === 'CUSTOM' ? (
-                  <TextInput
-                    value={customTipInput}
-                    onChangeText={setCustomTipInput}
-                    placeholder="Propina ($ MXN)"
-                    placeholderTextColor={colors.inkMuted}
-                    keyboardType="decimal-pad"
-                    style={[
-                      styles.customTipInput,
-                      {
-                        borderColor: colors.borderStrong,
-                        backgroundColor: colors.surfaceSubtle,
-                        color: colors.ink,
-                      },
-                    ]}
-                  />
-                ) : null}
-
-                {effectiveTipCents > 0 ? (
-                  <Text style={[styles.tipSummaryHint, { color: colors.success }]}>
-                    Incluye propina de {formatCurrencyCents(effectiveTipCents)}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
-
-            {isCash ? (
-              <View
-                style={[
-                  styles.changePreview,
-                  {
-                    backgroundColor:
-                      previewChange.changeCents > 0
-                        ? colors.successSoft
-                        : colors.primarySoft,
-                    borderColor:
-                      previewChange.changeCents > 0
-                        ? colors.successBorder
-                        : colors.primaryBorder,
-                  },
-                ]}>
-                <View>
-                  <Text
-                    style={[
-                      styles.changeLabel,
-                      {
-                        color:
-                          previewChange.changeCents > 0
-                            ? colors.success
-                            : colors.primary,
-                      },
-                    ]}>
-                    Cambio al cliente
-                  </Text>
-                  <Text style={[styles.changeSubLabel, { color: colors.inkSecondary }]}>
-                    {previewChange.changeCents > 0
-                      ? 'Entrega este cambio al finalizar'
-                      : 'Pago exacto sin cambio'}
-                  </Text>
-                </View>
-                <Text
-                  style={[
-                    styles.changeValue,
-                    {
-                      color:
-                        previewChange.changeCents > 0
-                          ? colors.success
-                          : colors.primary,
-                    },
-                  ]}>
-                  {formatCurrencyCents(previewChange.changeCents)}
-                </Text>
-              </View>
-            ) : null}
-
+            {heroBalanceCardEl}
+            {seatSelectorSectionEl}
+            {paymentMethodsSectionEl}
+            {amountInputSectionEl}
+            {tipSectionEl}
+            {liveChangeOrRemainingEl}
             {errorMsg ? (
               <Text style={[styles.errorText, { color: colors.danger }]}>{errorMsg}</Text>
             ) : null}
           </ScrollView>
 
           <View style={[styles.footer, { borderTopColor: colors.border }]}>
-            <Pressable
-              disabled={submitting}
-              onPress={handleConfirmPayment}
-              style={({ pressed }) => [
-                styles.payBtn,
-                { backgroundColor: colors.primary },
-                pressed && { backgroundColor: colors.primaryPressed },
-                submitting && styles.disabled,
-              ]}>
-              <Text style={styles.payBtnText}>
-                Cobrar {formatCurrencyCents(previewChange.appliedAmountCents)}
-              </Text>
-            </Pressable>
+            {payButtonEl}
           </View>
         </>
       )}
@@ -1649,10 +1772,50 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
   },
+  sheetTabletWide: {
+    width: '92%',
+    maxWidth: 920,
+    maxHeight: '88%',
+  },
   sheetFullScreen: {
+    width: '100%',
     maxWidth: '100%',
+    maxHeight: '100%',
     height: '100%',
     borderRadius: 0,
+  },
+  tabletSplitBody: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  tabletLeftCol: {
+    flex: 1.15,
+    borderRightWidth: 1,
+  },
+  tabletRightCol: {
+    flex: 0.85,
+    justifyContent: 'space-between',
+  },
+  tabletColScrollContent: {
+    padding: 20,
+    gap: 18,
+  },
+  tabletRightScrollContent: {
+    padding: 20,
+    gap: 14,
+  },
+  splitRowsStack: {
+    gap: 14,
+  },
+  splitRowsGridTablet: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  splitRowCardTablet: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    maxWidth: '49.2%',
   },
   header: {
     flexDirection: 'row',
@@ -1980,6 +2143,9 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     gap: 12,
   },
+  changeTextCol: {
+    flex: 1,
+  },
   changeLabel: {
     fontSize: 14,
     fontWeight: '800',
@@ -2017,11 +2183,35 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   successBox: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+  },
+  successBoxTablet: {
+    paddingVertical: 28,
+    paddingHorizontal: 32,
+  },
+  successInner: {
+    width: '100%',
+    alignItems: 'center',
     gap: 12,
+  },
+  successInnerTablet: {
+    maxWidth: 480,
+    alignSelf: 'center',
+  },
+  successSecondaryStack: {
+    width: '100%',
+    gap: 10,
+  },
+  successSecondaryRowTablet: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  successActionFlex: {
+    flex: 1,
   },
   checkCircleWrap: {
     width: 92,

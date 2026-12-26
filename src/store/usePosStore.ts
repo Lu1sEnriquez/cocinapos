@@ -321,6 +321,9 @@ interface PosStoreState {
     options?: { hubUrl?: string; port?: number }
   ) => Promise<{ ok: boolean; error?: string }>;
   refreshLocalDeviceIp: () => Promise<string | null>;
+  waitForLanConnection: (
+    timeoutMs?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
   setKdsStationAssignment: (deviceCode: string, stationIds: string[]) => void;
   reconnectLanHub: () => void;
   setAutoPrintKitchenOnSend: (enabled: boolean) => void;
@@ -1053,6 +1056,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         role: envelope.deviceRole ?? 'POS',
         stationIds: envelope.stationIds ?? [],
         lastSeenAt: envelope.sentAt || new Date().toISOString(),
+        ipAddress: envelope.deviceIp ?? null,
       });
       set({ connectedDevices: nextDevices });
     }
@@ -1590,6 +1594,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             getOrders: () => get().orders,
             getCatalogOverlay: () => buildCatalogOverlaySnapshot(get()),
             getDeviceRole: () => get().lockedDeviceMode ?? 'POS',
+            getDeviceIp: () => get().nativeHostIp ?? null,
             getAssignedStations: () => {
               const code = sanitizeDeviceCode(get().lanConfig.deviceCode);
               return get().kdsStationAssignments[code] ?? [];
@@ -1709,6 +1714,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     refreshLocalDeviceIp: async () => {
+      const prevIp = get().nativeHostIp;
       try {
         if (isNativeLanModuleAvailable()) {
           const status = await getNativeHostStatus();
@@ -1721,12 +1727,20 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             nativeHostClientsCount: status.clientsCount,
             nativeHostIp: detected ?? get().nativeHostIp,
           });
-          if (detected) return detected;
+          if (detected) {
+            if (detected !== prevIp && get().lanConnectionState === 'CONNECTED') {
+              lanSyncClient.announcePresence();
+            }
+            return detected;
+          }
         }
         if (Platform.OS !== 'web') {
           const ip = await Network.getIpAddressAsync();
           if (ip && ip !== '0.0.0.0' && ip !== '127.0.0.1') {
             set({ nativeHostIp: ip });
+            if (ip !== prevIp && get().lanConnectionState === 'CONNECTED') {
+              lanSyncClient.announcePresence();
+            }
             return ip;
           }
         }
@@ -1735,6 +1749,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
       return get().nativeHostIp;
     },
+
+    waitForLanConnection: (timeoutMs) => lanSyncClient.waitForConnection(timeoutMs),
 
     setNetworkRole: async (role, options) => {
       const prev = get().lanConfig;
@@ -1821,6 +1837,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       // CLIENT role
       await stopNativeHostServer();
+      void get().refreshLocalDeviceIp();
       const targetUrl = options?.hubUrl
         ? normalizeHubWsUrl(options.hubUrl)
         : prev.hubUrl;

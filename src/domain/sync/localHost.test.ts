@@ -73,4 +73,52 @@ describe('connected devices registry', () => {
     );
     expect(activeOnly.map((d) => d.deviceCode)).toEqual(['K1']);
   });
+
+  it('preserves previous ipAddress when subsequent updates omit it and overwrites on new ipAddress', () => {
+    const first = upsertConnectedDevice([], {
+      senderId: 's-1',
+      deviceCode: 'M1',
+      deviceName: 'Cel Mesero 1',
+      role: 'WAITER',
+      stationIds: [],
+      lastSeenAt: '2026-12-17T15:00:00.000Z',
+      ipAddress: '192.168.1.42',
+    });
+    expect(first[0]?.ipAddress).toBe('192.168.1.42');
+
+    // Update without ipAddress preserves previous known IP
+    const preservedMissing = upsertConnectedDevice(first, {
+      senderId: 's-1',
+      deviceCode: 'M1',
+      deviceName: 'Cel Mesero 1',
+      role: 'WAITER',
+      stationIds: [],
+      lastSeenAt: '2026-12-17T15:01:00.000Z',
+    });
+    expect(preservedMissing[0]?.ipAddress).toBe('192.168.1.42');
+
+    // Update with null/blank ipAddress still preserves previous known IP
+    const preservedBlank = upsertConnectedDevice(preservedMissing, {
+      senderId: 's-1',
+      deviceCode: 'M1',
+      deviceName: 'Cel Mesero 1',
+      role: 'WAITER',
+      stationIds: [],
+      lastSeenAt: '2026-12-17T15:02:00.000Z',
+      ipAddress: '   ',
+    });
+    expect(preservedBlank[0]?.ipAddress).toBe('192.168.1.42');
+
+    // Update with a new valid ipAddress replaces the old IP
+    const replaced = upsertConnectedDevice(preservedBlank, {
+      senderId: 's-1',
+      deviceCode: 'M1',
+      deviceName: 'Cel Mesero 1',
+      role: 'WAITER',
+      stationIds: [],
+      lastSeenAt: '2026-12-17T15:03:00.000Z',
+      ipAddress: '192.168.1.99',
+    });
+    expect(replaced[0]?.ipAddress).toBe('192.168.1.99');
+  });
 });

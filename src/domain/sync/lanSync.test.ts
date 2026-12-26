@@ -6,6 +6,7 @@ import {
   createEmptyLanOutbox,
   enqueueOfflineCatalog,
   enqueueOfflineOrder,
+  formatHubDisplayAddress,
   hubWsUrlToHttpUrl,
   mergeOrderLists,
   mergeOrderRecord,
@@ -61,6 +62,19 @@ describe('lanSync domain helpers', () => {
     expect(normalizeHubWsUrl('https://hub.local/ws')).toBe('wss://hub.local:8787');
     expect(hubWsUrlToHttpUrl('ws://192.168.1.25:8787')).toBe('http://192.168.1.25:8787');
     expect(hubWsUrlToHttpUrl('wss://hub.local:8787')).toBe('https://hub.local:8787');
+  });
+
+  it('formats hub display addresses by stripping schemes, paths, and default port only', () => {
+    expect(formatHubDisplayAddress('')).toBe('');
+    expect(formatHubDisplayAddress('   ')).toBe('');
+    expect(formatHubDisplayAddress('ws://192.168.1.50:8787')).toBe('192.168.1.50');
+    expect(formatHubDisplayAddress('wss://192.168.1.50:8787/ws')).toBe('192.168.1.50');
+    expect(formatHubDisplayAddress('http://192.168.1.50:8787/')).toBe('192.168.1.50');
+    expect(formatHubDisplayAddress('https://hub.local:8787/sync')).toBe('hub.local');
+    expect(formatHubDisplayAddress('ws://192.168.1.50:9000')).toBe('192.168.1.50:9000');
+    expect(formatHubDisplayAddress('192.168.1.50:8787')).toBe('192.168.1.50');
+    expect(formatHubDisplayAddress('192.168.1.50')).toBe('192.168.1.50');
+    expect(formatHubDisplayAddress('ws://192.168.1.50:9000', 9000)).toBe('192.168.1.50');
   });
 
   it('sanitizes terminal device codes to uppercase alphanumeric max 6 chars', () => {

@@ -30,6 +30,7 @@ interface SnapshotProvider {
   getCatalogOverlay: () => SharedCatalogOverlay | null;
   getDeviceRole?: () => DeviceMode;
   getAssignedStations?: () => string[];
+  getDeviceIp?: () => string | null;
 }
 
 interface OutboxPersistence {
@@ -66,6 +67,9 @@ class LanSyncClient {
   private lastErrorMessage: string | null = null;
   private envelopeListener: EnvelopeListener | null = null;
   private statusListener: StatusListener | null = null;
+  private statusWaiters = new Set<
+    (state: LanSyncConnectionState, errorMessage: string | null) => void
+  >();
   private snapshotProvider: SnapshotProvider | null = null;
 
   configure(params: {
@@ -134,6 +138,70 @@ class LanSyncClient {
     this.state = next;
     this.lastErrorMessage = errorMessage;
     this.emitCurrentStatus();
+    for (const waiter of [...this.statusWaiters]) {
+      waiter(next, errorMessage);
+    }
+  }
+
+  /**
+   * Resolves once the active LAN WebSocket connection confirms CONNECTED, fails, or times out.
+   */
+  waitForConnection(
+    timeoutMs = 5500
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.state === 'CONNECTED') {
+      return Promise.resolve({ ok: true });
+    }
+    if (!this.config.enabled || this.state === 'OFF') {
+      return Promise.resolve({
+        ok: false,
+        error: 'La sincronización LAN está desactivada.',
+      });
+    }
+    if (this.state === 'ERROR' || this.state === 'DISCONNECTED') {
+      return Promise.resolve({
+        ok: false,
+        error: this.lastErrorMessage ?? 'Sin conexión al Hub LAN.',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result: { ok: boolean; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.statusWaiters.delete(onStatusChange);
+        resolve(result);
+      };
+
+      const onStatusChange = (
+        next: LanSyncConnectionState,
+        errorMessage: string | null
+      ) => {
+        if (next === 'CONNECTED') {
+          finish({ ok: true });
+        } else if (
+          next === 'ERROR' ||
+          next === 'DISCONNECTED' ||
+          next === 'OFF'
+        ) {
+          finish({
+            ok: false,
+            error: errorMessage ?? 'Sin conexión al Hub LAN.',
+          });
+        }
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          error: 'Tiempo de espera agotado al conectar con el Anfitrión.',
+        });
+      }, timeoutMs);
+
+      this.statusWaiters.add(onStatusChange);
+    });
   }
 
   private persistOutbox(): void {
@@ -214,6 +282,7 @@ class LanSyncClient {
       deviceCode: this.config.deviceCode,
       deviceName: this.config.deviceName,
       deviceRole: this.snapshotProvider?.getDeviceRole?.() ?? 'POS',
+      deviceIp: this.snapshotProvider?.getDeviceIp?.() ?? null,
       stationIds: this.snapshotProvider?.getAssignedStations?.() ?? [],
       sentAt: new Date().toISOString(),
     };
