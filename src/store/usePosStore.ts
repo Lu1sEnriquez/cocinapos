@@ -41,7 +41,10 @@ import {
   buildDefaultOnlineMenuConfig,
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
+  isLegacyPlaceholderMenuUrl,
   mergeOnlineMenuConfig,
+  resolveDefaultOnlineMenuApiUrl,
+  resolveDefaultOnlineMenuBaseUrl,
   resolveReceiptQrPayload,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
@@ -254,6 +257,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   enableSeatSelection: true,
   enableCourses: false,
   enableWaiterMode: true,
+  allowWaiterCheckout: false,
   enableDeliveryBoard: false,
   enableCardTips: true,
   enableSounds: true,
@@ -1961,8 +1965,19 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
+      const effectivePublishEndpoint = isLegacyPlaceholderMenuUrl(
+        onlineMenuConfig.publishEndpointUrl
+      )
+        ? resolveDefaultOnlineMenuApiUrl()
+        : onlineMenuConfig.publishEndpointUrl;
+      const effectivePublicBase = isLegacyPlaceholderMenuUrl(
+        onlineMenuConfig.publicBaseUrl
+      )
+        ? resolveDefaultOnlineMenuBaseUrl()
+        : onlineMenuConfig.publicBaseUrl;
+
       const res = await publishOnlineMenuSnapshot({
-        endpointBaseUrl: onlineMenuConfig.publishEndpointUrl,
+        endpointBaseUrl: effectivePublishEndpoint,
         licenseKey: onlineMenuConfig.licenseKey,
         slug: built.snapshot.slug,
         snapshot: built.snapshot,
@@ -1977,8 +1992,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const resolvedPublicUrl =
-        res.publicUrl ||
-        buildPublicMenuUrl(onlineMenuConfig.publicBaseUrl, res.slug);
+        res.publicUrl || buildPublicMenuUrl(effectivePublicBase, res.slug);
 
       const updatedConfig: OnlineMenuConfig = {
         ...onlineMenuConfig,

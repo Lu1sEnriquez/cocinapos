@@ -3,8 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2026-01-01"
 
 [vars]
-# Cloudflare Pages URL for public menus (replace with your custom domain when ready).
-PUBLIC_MENU_BASE_URL = "https://cocinapos-menu.pages.dev"
+# Single-origin Cloudflare Worker URL (replace with your custom domain when ready).
+PUBLIC_MENU_BASE_URL = "https://cocinapos-menu-worker.luis-lavz-2300.workers.dev"
 
 [[r2_buckets]]
 binding = "MENU_BUCKET"

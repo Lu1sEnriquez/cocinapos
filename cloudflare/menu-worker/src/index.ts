@@ -136,7 +136,7 @@ interface AdminLicenseBody {
 
 const PROTOCOL_VERSION = 'COCINA_WEB_MENU_V1';
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,47}$/;
-const DEFAULT_PUBLIC_BASE_URL = 'https://tumenu.app';
+const DEFAULT_PUBLIC_BASE_URL = 'https://cocinapos-menu-worker.luis-lavz-2300.workers.dev';
 const DEFAULT_MAX_PRODUCTS = 120;
 const DEFAULT_MAX_DAILY_PUBLISHES = 10;
 const DEFAULT_MAX_BYTES = 500_000;
@@ -145,6 +145,14 @@ const ENVELOPE_OVERHEAD_ALLOWANCE_BYTES = 16_384;
 const MAX_ADMIN_BODY_BYTES = 16_384;
 const MAX_MEDIA_BYTES = 1_200_000;
 const MEDIA_FILENAME_REGEX = /^(banner|logo|promo)\.(jpg|png|webp)$/;
+const STATIC_ASSET_MIME: Record<string, string> = {
+  'index.html': 'text/html; charset=utf-8',
+  'admin.html': 'text/html; charset=utf-8',
+  'styles.css': 'text/css; charset=utf-8',
+  'app.js': 'application/javascript; charset=utf-8',
+  'config.js': 'application/javascript; charset=utf-8',
+};
+const DEMO_PHOTO_REGEX = /^[a-z0-9-]+\.(jpg|jpeg|png|webp)$/;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -799,6 +807,69 @@ async function handleGetMedia(env: Env, rawSlug: string, rawFilename: string): P
   });
 }
 
+async function handleAdminUploadStatic(
+  request: Request,
+  env: Env,
+  rawName: string,
+  prefix: 'web' | 'demo'
+): Promise<Response> {
+  const authError = await authorizeAdmin(request, env);
+  if (authError) return authError;
+
+  const name = rawName.trim().toLowerCase();
+  let contentType = 'application/octet-stream';
+  if (prefix === 'web') {
+    if (!(name in STATIC_ASSET_MIME)) {
+      return errorResponse(400, 'INVALID_ASSET_NAME', 'Archivo web no permitido.');
+    }
+    contentType = STATIC_ASSET_MIME[name];
+  } else {
+    if (!DEMO_PHOTO_REGEX.test(name)) {
+      return errorResponse(400, 'INVALID_DEMO_NAME', 'Nombre de imagen demo inválido.');
+    }
+    contentType = name.endsWith('.png')
+      ? 'image/png'
+      : name.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
+  }
+
+  const body = await request.arrayBuffer();
+  if (body.byteLength === 0 || body.byteLength > 2_000_000) {
+    return errorResponse(400, 'INVALID_ASSET_SIZE', 'Tamaño de archivo inválido.');
+  }
+
+  await env.MENU_BUCKET.put(`${prefix}/${name}`, body, {
+    httpMetadata: {
+      contentType,
+      cacheControl:
+        prefix === 'demo'
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=60',
+    },
+  });
+
+  return jsonResponse({ ok: true, key: `${prefix}/${name}`, bytes: body.byteLength });
+}
+
+async function handleServeStatic(
+  env: Env,
+  key: string,
+  contentTypeFallback: string,
+  cacheControl: string
+): Promise<Response | null> {
+  const object = await env.MENU_BUCKET.get(key);
+  if (!object) return null;
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      'Content-Type': object.httpMetadata?.contentType || contentTypeFallback,
+      'Cache-Control': cacheControl,
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -839,6 +910,52 @@ export default {
     const adminLicenseMatch = pathname.match(/^\/api\/v1\/admin\/licenses\/([^/]+)$/);
     if (request.method === 'GET' && adminLicenseMatch) {
       return handleGetLicense(request, env, adminLicenseMatch[1]);
+    }
+
+    const adminWebMatch = pathname.match(/^\/api\/v1\/admin\/web\/([^/]+)$/);
+    if (request.method === 'PUT' && adminWebMatch) {
+      return handleAdminUploadStatic(request, env, adminWebMatch[1], 'web');
+    }
+
+    const adminDemoMatch = pathname.match(/^\/api\/v1\/admin\/demo\/([^/]+)$/);
+    if (request.method === 'PUT' && adminDemoMatch) {
+      return handleAdminUploadStatic(request, env, adminDemoMatch[1], 'demo');
+    }
+
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const demoMatch = pathname.match(/^\/assets\/demo\/([^/]+)$/);
+      if (demoMatch) {
+        const res = await handleServeStatic(
+          env,
+          `demo/${demoMatch[1].toLowerCase()}`,
+          'image/jpeg',
+          'public, max-age=31536000, immutable'
+        );
+        if (res) return res;
+        return errorResponse(404, 'NOT_FOUND', 'Imagen no encontrada.');
+      }
+
+      const trimmedName = pathname.slice(1).toLowerCase();
+      if (trimmedName in STATIC_ASSET_MIME) {
+        const res = await handleServeStatic(
+          env,
+          `web/${trimmedName}`,
+          STATIC_ASSET_MIME[trimmedName],
+          'public, max-age=60'
+        );
+        if (res) return res;
+      }
+
+      // SPA fallback for `/` and `/:slug` menu pages
+      if (!pathname.startsWith('/api/')) {
+        const indexRes = await handleServeStatic(
+          env,
+          'web/index.html',
+          'text/html; charset=utf-8',
+          'public, max-age=60'
+        );
+        if (indexRes) return indexRes;
+      }
     }
 
     return errorResponse(404, 'NOT_FOUND', 'Ruta no encontrada.');

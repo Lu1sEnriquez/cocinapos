@@ -233,17 +233,17 @@ export function OnlineMenuPanel({
   const effectivePublicBaseUrl = useMemo(
     () =>
       isLegacyPlaceholderMenuUrl(config.publicBaseUrl)
-        ? resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
+        ? resolveDefaultOnlineMenuBaseUrl()
         : config.publicBaseUrl.trim().replace(/\/+$/, ''),
-    [config.publicBaseUrl, detectedLocalHost]
+    [config.publicBaseUrl]
   );
 
   const effectivePublishEndpointUrl = useMemo(
     () =>
       isLegacyPlaceholderMenuUrl(config.publishEndpointUrl)
-        ? resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
+        ? resolveDefaultOnlineMenuApiUrl()
         : config.publishEndpointUrl.trim().replace(/\/+$/, ''),
-    [config.publishEndpointUrl, detectedLocalHost]
+    [config.publishEndpointUrl]
   );
 
   const savedQrStyle = useMemo(
@@ -530,11 +530,9 @@ export function OnlineMenuPanel({
     onSaveConfig({
       licenseKey: licenseKeyInput.trim().toUpperCase(),
       publicBaseUrl:
-        publicBaseUrlInput.trim() ||
-        resolveDefaultOnlineMenuBaseUrl(detectedLocalHost),
+        publicBaseUrlInput.trim() || resolveDefaultOnlineMenuBaseUrl(),
       publishEndpointUrl:
-        publishEndpointInput.trim() ||
-        resolveDefaultOnlineMenuApiUrl(detectedLocalHost),
+        publishEndpointInput.trim() || resolveDefaultOnlineMenuApiUrl(),
     });
     setActiveModal('NONE');
     onToast(
@@ -2512,7 +2510,7 @@ export function OnlineMenuPanel({
             <TextInput
               value={licenseKeyInput}
               onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
-              placeholder="Ej. COCINA-A7K9-M2P4"
+              placeholder="Ej. COCINA-TAQUERIA-2026"
               placeholderTextColor={colors.inkMuted}
               autoCapitalize="characters"
               autoCorrect={false}
@@ -2562,7 +2560,7 @@ export function OnlineMenuPanel({
                 <TextInput
                   value={publicBaseUrlInput}
                   onChangeText={setPublicBaseUrlInput}
-                  placeholder={resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)}
+                  placeholder={resolveDefaultOnlineMenuBaseUrl()}
                   placeholderTextColor={colors.inkMuted}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -2585,7 +2583,7 @@ export function OnlineMenuPanel({
                 <TextInput
                   value={publishEndpointInput}
                   onChangeText={setPublishEndpointInput}
-                  placeholder={resolveDefaultOnlineMenuApiUrl(detectedLocalHost)}
+                  placeholder={resolveDefaultOnlineMenuApiUrl()}
                   placeholderTextColor={colors.inkMuted}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -2604,12 +2602,8 @@ export function OnlineMenuPanel({
               <View style={styles.optionRow}>
                 <Pressable
                   onPress={() => {
-                    setPublicBaseUrlInput(
-                      resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
-                    );
-                    setPublishEndpointInput(
-                      resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
-                    );
+                    setPublicBaseUrlInput(resolveDefaultOnlineMenuBaseUrl());
+                    setPublishEndpointInput(resolveDefaultOnlineMenuApiUrl());
                     onToast('Servidor predeterminado restaurado');
                   }}
                   style={[

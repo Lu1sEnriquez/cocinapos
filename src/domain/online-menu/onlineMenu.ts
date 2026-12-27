@@ -17,28 +17,30 @@ const LEGACY_PLACEHOLDER_API_URLS = new Set([
   'http://api.tumenu.app',
 ]);
 
-function readRuntimeHostname(fallbackHost?: string | null): string {
-  const cleanFallback = (fallbackHost ?? '').trim();
-  if (
-    cleanFallback &&
-    cleanFallback !== '0.0.0.0' &&
-    cleanFallback !== '127.0.0.1' &&
-    cleanFallback.toLowerCase() !== 'localhost'
-  ) {
-    return cleanFallback;
-  }
+const DEFAULT_CLOUD_MENU_URL =
+  'https://cocinapos-menu-worker.luis-lavz-2300.workers.dev';
+
+function isBrowserDevOrigin(): string | null {
   const maybeLocation = (
     globalThis as { location?: { hostname?: string; protocol?: string } }
   ).location;
   if (
     maybeLocation &&
     typeof maybeLocation.hostname === 'string' &&
-    maybeLocation.hostname.trim().length > 0 &&
     maybeLocation.protocol !== 'file:'
   ) {
-    return maybeLocation.hostname.trim();
+    const host = maybeLocation.hostname.trim();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      /^192\.168\.\d+\.\d+$/.test(host) ||
+      /^10\.\d+\.\d+\.\d+$/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(host)
+    ) {
+      return host;
+    }
   }
-  return cleanFallback || 'localhost';
+  return null;
 }
 
 function readEnvUrl(raw: string | undefined): string {
@@ -47,40 +49,44 @@ function readEnvUrl(raw: string | undefined): string {
   return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : '';
 }
 
-export function resolveDefaultOnlineMenuBaseUrl(
-  fallbackHost?: string | null
-): string {
+export function resolveDefaultOnlineMenuBaseUrl(): string {
   const fromEnv = readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_BASE_URL);
   if (fromEnv) return fromEnv;
-  const host = readRuntimeHostname(fallbackHost);
-  return `http://${host}:4173`;
+  const devHost = isBrowserDevOrigin();
+  if (devHost) return `http://${devHost}:4173`;
+  return DEFAULT_CLOUD_MENU_URL;
 }
 
-export function resolveDefaultOnlineMenuApiUrl(
-  fallbackHost?: string | null
-): string {
+export function resolveDefaultOnlineMenuApiUrl(): string {
   const fromEnv = readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_API_URL);
   if (fromEnv) return fromEnv;
-  const host = readRuntimeHostname(fallbackHost);
-  return `http://${host}:8788`;
+  const devHost = isBrowserDevOrigin();
+  if (devHost) return `http://${devHost}:8788`;
+  return DEFAULT_CLOUD_MENU_URL;
 }
 
 export function isLegacyPlaceholderMenuUrl(raw: string | undefined | null): boolean {
   if (!raw) return true;
   const normalized = raw.trim().replace(/\/+$/, '').toLowerCase();
-  return (
-    normalized.length === 0 ||
+  if (normalized.length === 0) return true;
+  if (
     LEGACY_PLACEHOLDER_BASE_URLS.has(normalized) ||
     LEGACY_PLACEHOLDER_API_URLS.has(normalized)
-  );
+  ) {
+    return true;
+  }
+  // Never keep a stale LAN dev IP saved on native devices or pointing at non-deployed Pages placeholder.
+  if (
+    normalized === 'https://cocinapos-menu.pages.dev' ||
+    normalized === 'http://cocinapos-menu.pages.dev'
+  ) {
+    return true;
+  }
+  return false;
 }
 
-export const DEFAULT_ONLINE_MENU_BASE_URL =
-  readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_BASE_URL) ||
-  resolveDefaultOnlineMenuBaseUrl();
-export const DEFAULT_ONLINE_MENU_API_URL =
-  readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_API_URL) ||
-  resolveDefaultOnlineMenuApiUrl();
+export const DEFAULT_ONLINE_MENU_BASE_URL = resolveDefaultOnlineMenuBaseUrl();
+export const DEFAULT_ONLINE_MENU_API_URL = resolveDefaultOnlineMenuApiUrl();
 export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por WhatsApp';
 
 export type QrDotStyle = 'SQUARE' | 'ROUNDED' | 'DOTS';
