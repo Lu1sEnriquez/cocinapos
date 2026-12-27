@@ -207,3 +207,79 @@ export async function publishOnlineMenuSnapshot(
     clearTimeout(timeoutHandle);
   }
 }
+
+export interface UploadOnlineMenuMediaParams {
+  endpointBaseUrl: string;
+  licenseKey: string;
+  slug: string;
+  kind: 'banner' | 'logo';
+  dataUri: string;
+  timeoutMs?: number;
+}
+
+export type UploadOnlineMenuMediaResult =
+  | { ok: true; url: string; bytes: number }
+  | { ok: false; error: string; code?: string };
+
+export async function uploadOnlineMenuMedia(
+  params: UploadOnlineMenuMediaParams
+): Promise<UploadOnlineMenuMediaResult> {
+  const trimmedLicense = params.licenseKey.trim();
+  const cleanSlug = sanitizeMenuSlug(params.slug);
+  const cleanBase = params.endpointBaseUrl.trim().replace(/\/+$/, '');
+  if (!trimmedLicense || !cleanSlug || !isValidHttpUrl(cleanBase)) {
+    return {
+      ok: false,
+      error: 'Configura tu licencia, slug y servidor antes de subir imágenes a la nube.',
+      code: 'MISSING_CONFIG',
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(
+    () => controller.abort(),
+    params.timeoutMs ?? DEFAULT_PUBLISH_TIMEOUT_MS
+  );
+  try {
+    const response = await fetch(`${cleanBase}/api/v1/media`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${trimmedLicense}`,
+      },
+      body: JSON.stringify({
+        slug: cleanSlug,
+        kind: params.kind,
+        dataUri: params.dataUri,
+      }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      url?: string;
+      bytes?: number;
+      error?: string;
+      code?: string;
+    };
+    if (!response.ok || !body.ok || !body.url) {
+      return {
+        ok: false,
+        error: body.error?.trim() || `No se pudo subir la imagen (HTTP ${response.status}).`,
+        code: body.code,
+      };
+    }
+    return {
+      ok: true,
+      url: body.url,
+      bytes: typeof body.bytes === 'number' ? body.bytes : 0,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'No se pudo subir la imagen al servidor. Verifica tu conexión.',
+      code: 'NETWORK_ERROR',
+    };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}

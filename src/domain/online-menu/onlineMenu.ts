@@ -7,6 +7,7 @@ export const ONLINE_MENU_PROTOCOL = 'COCINA_WEB_MENU_V1' as const;
 export const MAX_ONLINE_MENU_PRODUCTS = 120;
 export const MAX_ONLINE_MENU_BYTES = 500_000;
 export const MAX_INLINE_DATA_URI_BYTES = 45_000;
+export const MAX_INLINE_BANNER_DATA_URI_BYTES = 120_000;
 export const DEFAULT_ONLINE_MENU_BASE_URL = 'https://tumenu.app';
 export const DEFAULT_ONLINE_MENU_API_URL = 'https://api.tumenu.app';
 export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por WhatsApp';
@@ -137,11 +138,16 @@ export interface OnlineMenuConfig {
   whatsappPhone: string;
   businessHours: string;
   googleReviewsUrl: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  tiktokUrl?: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders?: boolean;
   themePreset?: OnlineMenuThemePreset;
   layoutMode?: OnlineMenuLayoutMode;
+  customPrimaryColor?: string | null;
+  heroBannerUrl?: string | null;
   promoBannerText?: string;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
@@ -152,16 +158,21 @@ export interface OnlineMenuStoreInfo {
   name: string;
   branchName: string;
   logoUrl: string | null;
+  heroBannerUrl: string | null;
   address: string;
   phone: string;
   whatsappPhone: string;
   businessHours: string;
   googleReviewsUrl: string;
+  instagramUrl: string;
+  facebookUrl: string;
+  tiktokUrl: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders: boolean;
   themePreset: OnlineMenuThemePreset;
   layoutMode: OnlineMenuLayoutMode;
+  customPrimaryColor: string | null;
   promoBannerText: string;
 }
 
@@ -199,6 +210,7 @@ export interface OnlineMenuModifierOption {
   priceDeltaCents: number;
   triggersGroupId: string | null;
   iconName?: string | null;
+  imageUrl?: string | null;
   isAllergy?: boolean;
   isDefault?: boolean;
 }
@@ -279,7 +291,10 @@ function utf8ByteLength(text: string): number {
   return text.length;
 }
 
-function sanitizeImageForPublicWeb(rawUrl: string | null | undefined): {
+function sanitizeImageForPublicWeb(
+  rawUrl: string | null | undefined,
+  maxInlineBytes: number = MAX_INLINE_DATA_URI_BYTES
+): {
   url: string | null;
   skipped: boolean;
 } {
@@ -297,7 +312,7 @@ function sanitizeImageForPublicWeb(rawUrl: string | null | undefined): {
   }
 
   if (lower.startsWith('data:')) {
-    if (utf8ByteLength(trimmed) > MAX_INLINE_DATA_URI_BYTES) {
+    if (utf8ByteLength(trimmed) > maxInlineBytes) {
       return { url: null, skipped: true };
     }
     return { url: trimmed, skipped: false };
@@ -336,6 +351,29 @@ export function sanitizeMenuSlug(raw: string): string {
 
 export function sanitizeWhatsappPhone(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 15);
+}
+
+export function normalizeSocialUrl(
+  raw: string | undefined | null,
+  platform: 'instagram' | 'facebook' | 'tiktok'
+): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const handle = trimmed.replace(/^@+/, '').replace(/^\/+/, '');
+  if (!handle) return '';
+  if (platform === 'instagram') return `https://instagram.com/${handle}`;
+  if (platform === 'tiktok') return `https://tiktok.com/@${handle}`;
+  return `https://facebook.com/${handle}`;
+}
+
+export function sanitizeOptionalHexColor(raw?: string | null): string | null {
+  if (typeof raw === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim())) {
+    return raw.trim().toUpperCase();
+  }
+  return null;
 }
 
 function sanitizeHexColor(raw: string | undefined, fallback: string): string {
@@ -391,11 +429,16 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     whatsappPhone: '',
     businessHours: '',
     googleReviewsUrl: '',
+    instagramUrl: '',
+    facebookUrl: '',
+    tiktokUrl: '',
     enableWhatsappCart: true,
     allowDeliveryOrders: true,
     allowTableWhatsappOrders: false,
     themePreset: 'BISTRO_LIGHT',
     layoutMode: 'LIST',
+    customPrimaryColor: null,
+    heroBannerUrl: null,
     promoBannerText: '',
     lastPublishedAt: null,
     lastPublishedUrl: null,
@@ -443,6 +486,18 @@ export function mergeOnlineMenuConfig(
       typeof partial.googleReviewsUrl === 'string'
         ? partial.googleReviewsUrl
         : defaults.googleReviewsUrl,
+    instagramUrl:
+      typeof partial.instagramUrl === 'string'
+        ? partial.instagramUrl
+        : defaults.instagramUrl ?? '',
+    facebookUrl:
+      typeof partial.facebookUrl === 'string'
+        ? partial.facebookUrl
+        : defaults.facebookUrl ?? '',
+    tiktokUrl:
+      typeof partial.tiktokUrl === 'string'
+        ? partial.tiktokUrl
+        : defaults.tiktokUrl ?? '',
     enableWhatsappCart:
       partial.enableWhatsappCart ?? defaults.enableWhatsappCart,
     allowDeliveryOrders:
@@ -451,6 +506,11 @@ export function mergeOnlineMenuConfig(
       partial.allowTableWhatsappOrders ?? false,
     themePreset: normalizeOnlineMenuThemePreset(partial.themePreset),
     layoutMode: normalizeOnlineMenuLayoutMode(partial.layoutMode),
+    customPrimaryColor: sanitizeOptionalHexColor(partial.customPrimaryColor),
+    heroBannerUrl:
+      typeof partial.heroBannerUrl === 'string' && partial.heroBannerUrl.trim().length > 0
+        ? partial.heroBannerUrl.trim()
+        : null,
     promoBannerText:
       typeof partial.promoBannerText === 'string'
         ? partial.promoBannerText.slice(0, 160)
@@ -645,6 +705,14 @@ export function buildOnlineMenuSnapshot(params: {
     skippedLocalImages += 1;
   }
 
+  const heroBannerResult = sanitizeImageForPublicWeb(
+    config.heroBannerUrl,
+    MAX_INLINE_BANNER_DATA_URI_BYTES
+  );
+  if (heroBannerResult.skipped) {
+    skippedLocalImages += 1;
+  }
+
   const categories: OnlineMenuCategory[] = [...catalog.categories]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((cat) => {
@@ -773,15 +841,19 @@ export function buildOnlineMenuSnapshot(params: {
         ...(modifiersByGroupId.get(grp.id) ?? []),
       ]
         .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((mod) => ({
-          id: mod.id,
-          name: mod.name,
-          priceDeltaCents: mod.priceDeltaCents,
-          triggersGroupId: mod.triggersGroupId ?? null,
-          iconName: mod.iconName ?? null,
-          isAllergy: Boolean(mod.isAllergy),
-          isDefault: Boolean(mod.isDefault),
-        }));
+        .map((mod) => {
+          const modImg = sanitizeImageForPublicWeb(mod.imageUrl);
+          return {
+            id: mod.id,
+            name: mod.name,
+            priceDeltaCents: mod.priceDeltaCents,
+            triggersGroupId: mod.triggersGroupId ?? null,
+            iconName: mod.iconName ?? null,
+            imageUrl: modImg.url,
+            isAllergy: Boolean(mod.isAllergy),
+            isDefault: Boolean(mod.isDefault),
+          };
+        });
 
       return {
         id: grp.id,
@@ -814,16 +886,21 @@ export function buildOnlineMenuSnapshot(params: {
       name: storeProfile.organizationName.trim() || catalog.organizationName,
       branchName: storeProfile.storeName.trim() || catalog.storeName,
       logoUrl: storeLogoResult.url,
+      heroBannerUrl: heroBannerResult.url,
       address: storeProfile.address.trim(),
       phone: storeProfile.phone.trim(),
       whatsappPhone: sanitizeWhatsappPhone(config.whatsappPhone),
       businessHours: config.businessHours.trim(),
       googleReviewsUrl: config.googleReviewsUrl.trim(),
+      instagramUrl: normalizeSocialUrl(config.instagramUrl, 'instagram'),
+      facebookUrl: normalizeSocialUrl(config.facebookUrl, 'facebook'),
+      tiktokUrl: normalizeSocialUrl(config.tiktokUrl, 'tiktok'),
       enableWhatsappCart: Boolean(config.enableWhatsappCart),
       allowDeliveryOrders: Boolean(config.allowDeliveryOrders),
       allowTableWhatsappOrders: Boolean(config.allowTableWhatsappOrders),
       themePreset: normalizeOnlineMenuThemePreset(config.themePreset),
       layoutMode: normalizeOnlineMenuLayoutMode(config.layoutMode),
+      customPrimaryColor: sanitizeOptionalHexColor(config.customPrimaryColor),
       promoBannerText: (config.promoBannerText ?? '').trim().slice(0, 160),
     },
     categories,

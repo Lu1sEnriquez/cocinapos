@@ -11,7 +11,158 @@
     window.COCINA_MENU_CONFIG || {},
   );
 
-  // Authentic Taquería demo snapshot with real product photos & nested modifiers.
+  // =========================================================================
+  // Lucide-Synced Crisp Vector Icon Library (Zero Windows Emojis!)
+  // Matches ModifierSelectorPanel.tsx icon keys: beef, flame, wheat, leaf,
+  // cup, snowflake, droplets, sparkles, default + social/contact icons.
+  // =========================================================================
+
+  function svgIcon(paths, size, strokeWidth) {
+    var s = size || 16;
+    var sw = strokeWidth || 2;
+    return (
+      '<svg viewBox="0 0 24 24" width="' +
+      s +
+      '" height="' +
+      s +
+      '" fill="none" stroke="currentColor" stroke-width="' +
+      sw +
+      '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      paths +
+      '</svg>'
+    );
+  }
+
+  var ICONS = {
+    beef: function (s) {
+      return svgIcon(
+        '<circle cx="12.5" cy="8.5" r="2.5"></circle><path d="M12.5 2a6.5 6.5 0 0 0-6.22 4.6c-1.1 3.13-.78 3.9-3.18 6.08A3 3 0 0 0 5 18c4 0 8.4-1.8 11.4-4.3A6.5 6.5 0 0 0 12.5 2Z"></path><path d="m18.5 6 2.19 4.5a6.48 6.48 0 0 1 .31 2 6.49 6.49 0 0 1-2.6 5.2C15.4 20.2 11 22 7 22a3 3 0 0 1-2.68-1.66L2.4 16.5"></path>',
+        s,
+      );
+    },
+    flame: function (s) {
+      return svgIcon(
+        '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"></path>',
+        s,
+      );
+    },
+    wheat: function (s) {
+      return svgIcon(
+        '<path d="M2 22 16 8"></path><path d="M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"></path><path d="M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"></path><path d="M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z"></path><path d="M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z"></path><path d="M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"></path><path d="M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"></path><path d="M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z"></path>',
+        s,
+      );
+    },
+    leaf: function (s) {
+      return svgIcon(
+        '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>',
+        s,
+      );
+    },
+    cup: function (s) {
+      return svgIcon(
+        '<path d="m6 8 1.75 12.28a2 2 0 0 0 2 1.72h4.54a2 2 0 0 0 2-1.72L18 8"></path><path d="M5 8h14"></path><path d="M7 15a6.47 6.47 0 0 1 5 0 6.47 6.47 0 0 0 5 0"></path><path d="m12 8 1-6h2"></path>',
+        s,
+      );
+    },
+    snowflake: function (s) {
+      return svgIcon(
+        '<line x1="2" x2="22" y1="12" y2="12"></line><line x1="12" x2="12" y1="2" y2="22"></line><path d="m20 16-4-4 4-4"></path><path d="m4 8 4 4-4 4"></path><path d="m16 4-4 4-4-4"></path><path d="m8 20 4-4 4 4"></path>',
+        s,
+      );
+    },
+    droplets: function (s) {
+      return svgIcon(
+        '<path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z"></path><path d="M12.56 6.6A10.97 10.97 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"></path>',
+        s,
+      );
+    },
+    sparkles: function (s) {
+      return svgIcon(
+        '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>',
+        s,
+      );
+    },
+    alert: function (s) {
+      return svgIcon(
+        '<circle cx="12" cy="12" r="10"></circle><path d="m4.9 4.9 14.2 14.2"></path>',
+        s,
+      );
+    },
+    utensils: function (s) {
+      return svgIcon(
+        '<path d="m16 2-2.3 2.3a3 3 0 0 0 0 4.2l1.8 1.8a3 3 0 0 0 4.2 0L22 8"></path><path d="M15 15 3.3 3.3a4.2 4.2 0 0 0 0 6l7.3 7.3c.7.7 2 .7 2.8 0L15 15Zm0 0 7 7"></path><path d="m2.1 21.8 6.4-6.3"></path><path d="m19 5-7 7"></path>',
+        s,
+      );
+    },
+    ruler: function (s) {
+      return svgIcon(
+        '<path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"></path><path d="m14.5 12.5 2-2"></path><path d="m11.5 9.5 2-2"></path><path d="m8.5 6.5 2-2"></path><path d="m17.5 15.5 2-2"></path>',
+        s,
+      );
+    },
+    mapPin: function (s) {
+      return svgIcon(
+        '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle>',
+        s,
+      );
+    },
+    phone: function (s) {
+      return svgIcon(
+        '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>',
+        s,
+      );
+    },
+    bag: function (s) {
+      return svgIcon(
+        '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path>',
+        s,
+      );
+    },
+    bike: function (s) {
+      return svgIcon(
+        '<circle cx="18.5" cy="17.5" r="3.5"></circle><circle cx="5.5" cy="17.5" r="3.5"></circle><circle cx="15" cy="5" r="1"></circle><path d="M12 17.5V14l-3-3 4-3 2 3h2"></path>',
+        s,
+      );
+    },
+    star: function (s) {
+      return (
+        '<svg viewBox="0 0 24 24" width="' +
+        (s || 16) +
+        '" height="' +
+        (s || 16) +
+        '" fill="currentColor" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>'
+      );
+    },
+    whatsapp: function (s) {
+      return (
+        '<svg viewBox="0 0 24 24" width="' +
+        (s || 16) +
+        '" height="' +
+        (s || 16) +
+        '" fill="currentColor" aria-hidden="true"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.49 0 .14 5.35.14 11.92c0 2.1.55 4.15 1.59 5.96L0 24l6.29-1.65a11.86 11.86 0 0 0 5.77 1.47h.01c6.57 0 11.92-5.35 11.92-11.92 0-3.18-1.24-6.17-3.47-8.42zM12.07 21.8h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.73.98 1-3.64-.24-.37a9.87 9.87 0 0 1-1.52-5.26c0-5.45 4.44-9.89 9.9-9.89 2.64 0 5.12 1.03 6.99 2.9a9.83 9.83 0 0 1 2.9 7c0 5.45-4.44 9.87-9.9 9.87zm5.42-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35z"/></svg>'
+      );
+    },
+    instagram: function (s) {
+      return svgIcon(
+        '<rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"></line>',
+        s,
+      );
+    },
+    facebook: function (s) {
+      return svgIcon(
+        '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path>',
+        s,
+      );
+    },
+    tiktok: function (s) {
+      return svgIcon(
+        '<path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"></path>',
+        s,
+      );
+    },
+  };
+
+  // Authentic Taquería demo snapshot with real photos, socials & Lucide modifier icons.
   var DEMO_SNAPSHOT = {
     protocol: 'COCINA_WEB_MENU_V1',
     slug: 'taqueria-el-buen-sabor',
@@ -19,18 +170,23 @@
     store: {
       name: 'Taquería El Buen Sabor',
       branchName: 'Sucursal Centro',
+      heroBannerUrl: 'asset://combo-3-tacos',
       address: 'Av. Reforma #214, Col. Centro',
       phone: '+52 642 136 2078',
       whatsappPhone: '526421362078',
       businessHours: 'Jue a Lun · 12:00 PM – 12:00 AM',
       googleReviewsUrl: 'https://maps.google.com/',
+      instagramUrl: 'https://instagram.com/taqueriaelbuensabor',
+      facebookUrl: 'https://facebook.com/taqueriaelbuensabor',
+      tiktokUrl: '',
       enableWhatsappCart: true,
       allowDeliveryOrders: true,
       allowTableWhatsappOrders: false,
       themePreset: 'TAQUERIA_WARM',
       layoutMode: 'LIST',
+      customPrimaryColor: null,
       promoBannerText:
-        'Combo 3 Tacos + Agua Fresca por $120 · Pide por WhatsApp y recoge sin fila',
+        'Combo 3 Tacos + Agua Fresca por $120 · Arma tu pedido y envíalo por WhatsApp sin hacer fila',
     },
     categories: [
       { id: 'cat-combos', name: 'Combos', color: '#16A34A', sortOrder: 1 },
@@ -48,9 +204,9 @@
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-maiz', name: 'Maíz', priceDeltaCents: 0, isDefault: true },
-          { id: 'opt-maiz-dorado', name: 'Maíz dorado', priceDeltaCents: 0 },
-          { id: 'opt-harina', name: 'Harina', priceDeltaCents: 0 },
+          { id: 'opt-maiz', name: 'Maíz', priceDeltaCents: 0, iconName: 'wheat', isDefault: true },
+          { id: 'opt-maiz-dorado', name: 'Maíz dorado', priceDeltaCents: 0, iconName: 'wheat' },
+          { id: 'opt-harina', name: 'Harina', priceDeltaCents: 0, iconName: 'wheat' },
         ],
       },
       {
@@ -60,16 +216,17 @@
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-asada', name: 'Asada', priceDeltaCents: 0, isDefault: true },
-          { id: 'opt-adobada', name: 'Adobada', priceDeltaCents: 0 },
+          { id: 'opt-asada', name: 'Asada', priceDeltaCents: 0, iconName: 'beef', isDefault: true },
+          { id: 'opt-adobada', name: 'Adobada', priceDeltaCents: 0, iconName: 'flame' },
           {
             id: 'opt-mixta',
             name: 'Mixta (elige 2)',
             priceDeltaCents: 500,
+            iconName: 'sparkles',
             triggersGroupId: 'mg-carnes-mixtas',
           },
-          { id: 'opt-tripa', name: 'Tripa doradita', priceDeltaCents: 1500 },
-          { id: 'opt-cabeza', name: 'Cabeza', priceDeltaCents: 0 },
+          { id: 'opt-tripa', name: 'Tripa doradita', priceDeltaCents: 1500, iconName: 'beef' },
+          { id: 'opt-cabeza', name: 'Cabeza', priceDeltaCents: 0, iconName: 'beef' },
         ],
       },
       {
@@ -79,10 +236,10 @@
         maxSelect: 2,
         isRequired: true,
         options: [
-          { id: 'opt-mix-asada', name: 'Asada', priceDeltaCents: 0 },
-          { id: 'opt-mix-adobada', name: 'Adobada', priceDeltaCents: 0 },
-          { id: 'opt-mix-cabeza', name: 'Cabeza', priceDeltaCents: 0 },
-          { id: 'opt-mix-tripa', name: 'Tripa', priceDeltaCents: 1000 },
+          { id: 'opt-mix-asada', name: 'Asada', priceDeltaCents: 0, iconName: 'beef' },
+          { id: 'opt-mix-adobada', name: 'Adobada', priceDeltaCents: 0, iconName: 'flame' },
+          { id: 'opt-mix-cabeza', name: 'Cabeza', priceDeltaCents: 0, iconName: 'beef' },
+          { id: 'opt-mix-tripa', name: 'Tripa', priceDeltaCents: 1000, iconName: 'beef' },
         ],
       },
       {
@@ -92,9 +249,9 @@
         maxSelect: 3,
         isRequired: false,
         options: [
-          { id: 'opt-queso', name: 'Extra queso fundido', priceDeltaCents: 1500 },
-          { id: 'opt-guac', name: 'Guacamole fresco', priceDeltaCents: 2000 },
-          { id: 'opt-tocino', name: 'Tocino crujiente', priceDeltaCents: 1500 },
+          { id: 'opt-queso', name: 'Extra queso fundido', priceDeltaCents: 1500, iconName: 'droplets' },
+          { id: 'opt-guac', name: 'Guacamole fresco', priceDeltaCents: 2000, iconName: 'leaf' },
+          { id: 'opt-tocino', name: 'Tocino crujiente', priceDeltaCents: 1500, iconName: 'beef' },
         ],
       },
       {
@@ -104,9 +261,9 @@
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-papas-fr', name: 'Papas a la francesa', priceDeltaCents: 0, isDefault: true },
-          { id: 'opt-papas-sz', name: 'Papas sazonadas', priceDeltaCents: 1500 },
-          { id: 'opt-sin-papas', name: 'Sin papas', priceDeltaCents: -1500 },
+          { id: 'opt-papas-fr', name: 'Papas a la francesa', priceDeltaCents: 0, iconName: 'sparkles', isDefault: true },
+          { id: 'opt-papas-sz', name: 'Papas sazonadas', priceDeltaCents: 1500, iconName: 'flame' },
+          { id: 'opt-sin-papas', name: 'Sin papas', priceDeltaCents: -1500, isAllergy: false },
         ],
       },
       {
@@ -116,10 +273,10 @@
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-horchata', name: 'Horchata artesanal', priceDeltaCents: 0, isDefault: true },
-          { id: 'opt-jamaica', name: 'Jamaica natural', priceDeltaCents: 0 },
-          { id: 'opt-cebada', name: 'Cebada fresca', priceDeltaCents: 0 },
-          { id: 'opt-limon', name: 'Limón con chía', priceDeltaCents: 0 },
+          { id: 'opt-horchata', name: 'Horchata artesanal', priceDeltaCents: 0, iconName: 'cup', isDefault: true },
+          { id: 'opt-jamaica', name: 'Jamaica natural', priceDeltaCents: 0, iconName: 'cup' },
+          { id: 'opt-cebada', name: 'Cebada fresca', priceDeltaCents: 0, iconName: 'cup' },
+          { id: 'opt-limon', name: 'Limón con chía', priceDeltaCents: 0, iconName: 'leaf' },
         ],
       },
       {
@@ -129,7 +286,7 @@
         maxSelect: 1,
         isRequired: false,
         options: [
-          { id: 'opt-con-hielo', name: 'Con hielo', priceDeltaCents: 0, isDefault: true },
+          { id: 'opt-con-hielo', name: 'Con hielo', priceDeltaCents: 0, iconName: 'snowflake', isDefault: true },
           { id: 'opt-sin-hielo', name: 'Sin hielo', priceDeltaCents: 0 },
         ],
       },
@@ -358,9 +515,7 @@
     promoBanner: document.getElementById('promo-banner'),
     promoBannerText: document.getElementById('promo-banner-text'),
     tableReadonlyHint: document.getElementById('table-readonly-hint'),
-    heroActions: document.getElementById('hero-actions'),
-    whatsappCta: document.getElementById('whatsapp-cta'),
-    reviewsCta: document.getElementById('reviews-cta'),
+    heroSocialBar: document.getElementById('hero-social-bar'),
     searchInput: document.getElementById('search-input'),
     searchClear: document.getElementById('search-clear'),
     layoutListBtn: document.getElementById('layout-list-btn'),
@@ -374,8 +529,6 @@
     cartBarCount: document.getElementById('cart-bar-count'),
     cartBarTotal: document.getElementById('cart-bar-total'),
     productModal: document.getElementById('product-modal'),
-    productModalTitle: document.getElementById('product-modal-title'),
-    productModalSubtitle: document.getElementById('product-modal-subtitle'),
     productModalBody: document.getElementById('product-modal-body'),
     productModalFooter: document.getElementById('product-modal-footer'),
     cartModal: document.getElementById('cart-modal'),
@@ -385,7 +538,7 @@
   };
 
   // =========================================================================
-  // Utilities & Smart Modifier Icon/Color Resolver
+  // Utilities & Synced Lucide Modifier Icon/Color Resolver
   // =========================================================================
 
   function escapeHtml(value) {
@@ -401,7 +554,6 @@
     if (typeof rawUrl !== 'string') return '';
     var trimmed = rawUrl.trim();
     if (!trimmed) return '';
-    // Map CocinaPOS bundled catalog asset keys (asset://taco-asada) to local/Pages demo photos.
     if (/^asset:\/\/[a-z0-9-]+$/i.test(trimmed)) {
       var slug = trimmed.slice('asset://'.length).toLowerCase();
       return './assets/demo/' + slug + '.jpg';
@@ -470,97 +622,60 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
-  /**
-   * Returns a culinary emoji icon + soft color theme for modifier groups and options
-   * so options look appetizing and scannable at a glance.
-   */
-  function getModifierVisual(name, isAllergy) {
-    var text = String(name || '').toLowerCase();
-    if (isAllergy || /\b(sin |no |alerg)/i.test(text)) {
-      return {
-        icon: '🚫',
-        bg: 'rgba(220, 38, 38, 0.11)',
-        border: 'rgba(220, 38, 38, 0.25)',
-        ink: '#B91C1C',
-      };
+  function resolveModifierIconKey(name, explicitIconName, isAllergy) {
+    if (isAllergy) return 'alert';
+    if (
+      explicitIconName &&
+      explicitIconName !== 'auto' &&
+      typeof ICONS[explicitIconName] === 'function'
+    ) {
+      return explicitIconName;
     }
-    if (/(salsa|picante|habanero|chipotle|chile|jalape)/.test(text)) {
-      return {
-        icon: '🌶️',
-        bg: 'rgba(239, 68, 68, 0.11)',
-        border: 'rgba(239, 68, 68, 0.25)',
-        ink: '#DC2626',
-      };
+    var lower = String(name || '').toLowerCase();
+    if (/\b(sin |no |alerg)/i.test(lower)) return 'alert';
+    if (/(ma[ií]z|harina|tortilla|pan|bolillo)/.test(lower)) return 'wheat';
+    if (/(asada|pastor|tripa|cabeza|suadero|birria|carne|pollo|res|cerdo|tocino|mixta)/.test(lower)) {
+      return 'beef';
     }
-    if (/(queso|cheddar|chihuahua|gratin)/.test(text)) {
-      return {
-        icon: '🧀',
-        bg: 'rgba(234, 179, 8, 0.15)',
-        border: 'rgba(234, 179, 8, 0.34)',
-        ink: '#A16207',
-      };
+    if (/(salsa|chile|picante|habanero|jalape|chipotle|adobada|fuego|sazonada)/.test(lower)) {
+      return 'flame';
     }
-    if (/(guacamole|aguacate|verdura|ensalada|cilantro|cebolla|lim[oó]n)/.test(text)) {
-      return {
-        icon: '🥑',
-        bg: 'rgba(22, 163, 74, 0.12)',
-        border: 'rgba(22, 163, 74, 0.26)',
-        ink: '#15803D',
-      };
+    if (/(cebolla|cilantro|lechuga|aguacate|guacamole|lim[oó]n|verdura|nopales|ensalada)/.test(lower)) {
+      return 'leaf';
     }
-    if (/(tortilla|ma[ií]z|harina|pan)/.test(text)) {
-      return {
-        icon: '🫓',
-        bg: 'rgba(217, 119, 6, 0.13)',
-        border: 'rgba(217, 119, 6, 0.28)',
-        ink: '#B45309',
-      };
+    if (/(hielo|fr[ií]o|helado)/.test(lower)) return 'snowflake';
+    if (/(horchata|jamaica|cebada|pi[nñ]a|agua|refresco|jugo|caf[eé]|sabor|bebida)/.test(lower)) {
+      return 'cup';
     }
-    if (/(tocino|bacon)/.test(text)) {
-      return {
-        icon: '🥓',
-        bg: 'rgba(190, 18, 60, 0.11)',
-        border: 'rgba(190, 18, 60, 0.24)',
-        ink: '#BE123C',
-      };
+    if (/(az[uú]car|miel|crema|queso|endulzante|extra|cheddar|chihuahua)/.test(lower)) {
+      return 'droplets';
     }
-    if (/(carne|asada|adobada|tripa|cabeza|mixta|res|pollo|pastor|arrachera|t[eé]rmino)/.test(text)) {
-      return {
-        icon: '🔥',
-        bg: 'rgba(234, 88, 12, 0.12)',
-        border: 'rgba(234, 88, 12, 0.28)',
-        ink: '#C2410C',
-      };
-    }
-    if (/(papa|francesa|sazonada|guarnici)/.test(text)) {
-      return {
-        icon: '🍟',
-        bg: 'rgba(245, 158, 11, 0.14)',
-        border: 'rgba(245, 158, 11, 0.3)',
-        ink: '#B45309',
-      };
-    }
-    if (/(hielo|fr[ií]o)/.test(text)) {
-      return {
-        icon: '🧊',
-        bg: 'rgba(14, 165, 233, 0.12)',
-        border: 'rgba(14, 165, 233, 0.26)',
-        ink: '#0369A1',
-      };
-    }
-    if (/(agua|horchata|jamaica|cebada|pi[nñ]a|sabor|bebida|refresco|az[uú]car|endulz)/.test(text)) {
-      return {
-        icon: '🥤',
-        bg: 'rgba(37, 99, 235, 0.11)',
-        border: 'rgba(37, 99, 235, 0.24)',
-        ink: '#1D4ED8',
-      };
-    }
+    return 'utensils';
+  }
+
+  var MODIFIER_PALETTE = {
+    beef: { bg: 'rgba(194, 65, 12, 0.12)', border: 'rgba(194, 65, 12, 0.28)', ink: '#C2410C' },
+    flame: { bg: 'rgba(220, 38, 38, 0.12)', border: 'rgba(220, 38, 38, 0.28)', ink: '#DC2626' },
+    wheat: { bg: 'rgba(180, 83, 9, 0.13)', border: 'rgba(180, 83, 9, 0.28)', ink: '#B45309' },
+    leaf: { bg: 'rgba(21, 128, 61, 0.12)', border: 'rgba(21, 128, 61, 0.26)', ink: '#15803D' },
+    cup: { bg: 'rgba(29, 78, 216, 0.11)', border: 'rgba(29, 78, 216, 0.24)', ink: '#1D4ED8' },
+    snowflake: { bg: 'rgba(3, 105, 161, 0.12)', border: 'rgba(3, 105, 161, 0.26)', ink: '#0369A1' },
+    droplets: { bg: 'rgba(202, 138, 4, 0.14)', border: 'rgba(202, 138, 4, 0.32)', ink: '#A16207' },
+    sparkles: { bg: 'rgba(15, 76, 92, 0.11)', border: 'rgba(15, 76, 92, 0.24)', ink: '#0F4C5C' },
+    alert: { bg: 'rgba(220, 38, 38, 0.12)', border: 'rgba(220, 38, 38, 0.28)', ink: '#B91C1C' },
+    utensils: { bg: 'rgba(15, 76, 92, 0.10)', border: 'rgba(15, 76, 92, 0.22)', ink: '#0F4C5C' },
+  };
+
+  function getModifierVisual(name, explicitIconName, isAllergy, iconSize) {
+    var key = resolveModifierIconKey(name, explicitIconName, isAllergy);
+    var colors = MODIFIER_PALETTE[key] || MODIFIER_PALETTE.utensils;
+    var renderFn = ICONS[key] || ICONS.utensils;
     return {
-      icon: '✨',
-      bg: 'rgba(15, 76, 92, 0.1)',
-      border: 'rgba(15, 76, 92, 0.22)',
-      ink: '#0F4C5C',
+      key: key,
+      svg: renderFn(iconSize || 15),
+      bg: colors.bg,
+      border: colors.border,
+      ink: colors.ink,
     };
   }
 
@@ -668,14 +783,13 @@
     try {
       sessionStorage.setItem(getCartStorageKey(), JSON.stringify(state.cart));
     } catch (_err) {
-      // Ignore private browsing quota errors.
+      // Ignore storage failures.
     }
   }
 
   function isCartEnabled() {
     var store = state.snapshot && state.snapshot.store;
     if (!store || !store.enableWhatsappCart) return false;
-    // Table QR scans (?mesa=X) stay read-only unless store enables table WhatsApp orders.
     if (state.mesa && store.allowTableWhatsappOrders !== true) {
       return false;
     }
@@ -683,7 +797,7 @@
   }
 
   // =========================================================================
-  // Snapshot Loading & Preset Application
+  // Snapshot Loading & Theme Application
   // =========================================================================
 
   function getProductVariants(product) {
@@ -723,7 +837,26 @@
     var preset = store && store.themePreset ? store.themePreset : 'BISTRO_LIGHT';
     document.documentElement.setAttribute('data-preset', preset);
 
-    // Respect explicit user override if saved; otherwise match store preset (dark only for NOCTURNE_DARK).
+    var customPrimary =
+      store &&
+      typeof store.customPrimaryColor === 'string' &&
+      /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(store.customPrimaryColor.trim())
+        ? store.customPrimaryColor.trim()
+        : '';
+
+    if (customPrimary) {
+      document.documentElement.style.setProperty('--primary', customPrimary);
+      document.documentElement.style.setProperty('--primary-hover', customPrimary);
+      document.documentElement.style.setProperty(
+        '--primary-soft',
+        'color-mix(in srgb, ' + customPrimary + ' 13%, transparent)',
+      );
+    } else {
+      document.documentElement.style.removeProperty('--primary');
+      document.documentElement.style.removeProperty('--primary-hover');
+      document.documentElement.style.removeProperty('--primary-soft');
+    }
+
     var saved = null;
     try {
       saved = localStorage.getItem('cocina_menu_theme');
@@ -857,10 +990,14 @@
   }
 
   // =========================================================================
-  // Rendering: Hero, Combos Spotlight, Categories, Catalog
+  // Rendering: Hero, Social Bar, Combos Spotlight, Categories, Catalog
   // =========================================================================
 
   function pickHeroCoverImage() {
+    var store = state.snapshot.store;
+    var explicitBanner = sanitizeImageUrl(store && store.heroBannerUrl);
+    if (explicitBanner) return explicitBanner;
+
     var products = state.snapshot.products || [];
     for (var i = 0; i < products.length; i += 1) {
       if (products[i].productType === 'COMBO') {
@@ -936,13 +1073,19 @@
     }
     if (store.address) {
       metaItems.push(
-        '<span class="store-meta-item">📍 ' + escapeHtml(store.address) + '</span>',
+        '<span class="store-meta-item">' +
+          ICONS.mapPin(14) +
+          '<span>' +
+          escapeHtml(store.address) +
+          '</span></span>',
       );
     }
     if (store.phone) {
       var telHref = 'tel:' + store.phone.replace(/[^+\d]/g, '');
       metaItems.push(
-        '<span class="store-meta-item">📞 <a href="' +
+        '<span class="store-meta-item">' +
+          ICONS.phone(14) +
+          '<a href="' +
           escapeHtml(telHref) +
           '">' +
           escapeHtml(store.phone) +
@@ -961,37 +1104,78 @@
       }
     }
 
-    var safeReviewsUrl = sanitizeHttpUrl(store.googleReviewsUrl);
-    var waDigits = String(store.whatsappPhone || '').replace(/\D/g, '');
     var isReadonlyTable = Boolean(state.mesa && !isCartEnabled());
-
     if (els.tableReadonlyHint) {
       els.tableReadonlyHint.classList.toggle('hidden', !isReadonlyTable);
     }
 
-    var hasAnyHeroAction = false;
-    if (els.whatsappCta) {
-      if (waDigits && !isReadonlyTable) {
-        var waMsg = encodeURIComponent(
-          'Hola ' + (store.name || '') + ', vi su menú digital y me gustaría hacer un pedido.',
-        );
-        els.whatsappCta.href = 'https://wa.me/' + waDigits + '?text=' + waMsg;
-        els.whatsappCta.classList.remove('hidden');
-        hasAnyHeroAction = true;
+    // Compact Social & Quick Contact Bar (replaces redundant large WhatsApp CTA without items)
+    var socialLinks = [];
+    var waDigits = String(store.whatsappPhone || '').replace(/\D/g, '');
+    if (waDigits && !isReadonlyTable) {
+      var waMsg = encodeURIComponent(
+        'Hola ' + (store.name || '') + ', tengo una consulta sobre su menú.',
+      );
+      socialLinks.push(
+        '<a class="social-chip social-chip-wa" href="https://wa.me/' +
+          escapeHtml(waDigits) +
+          '?text=' +
+          waMsg +
+          '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" title="Escribir por WhatsApp">' +
+          ICONS.whatsapp(16) +
+          '<span>WhatsApp</span></a>',
+      );
+    }
+    var igUrl = sanitizeHttpUrl(store.instagramUrl);
+    if (igUrl) {
+      socialLinks.push(
+        '<a class="social-chip social-chip-ig social-chip-icon-only" href="' +
+          escapeHtml(igUrl) +
+          '" target="_blank" rel="noopener noreferrer" aria-label="Instagram" title="Instagram">' +
+          ICONS.instagram(17) +
+          '</a>',
+      );
+    }
+    var fbUrl = sanitizeHttpUrl(store.facebookUrl);
+    if (fbUrl) {
+      socialLinks.push(
+        '<a class="social-chip social-chip-fb social-chip-icon-only" href="' +
+          escapeHtml(fbUrl) +
+          '" target="_blank" rel="noopener noreferrer" aria-label="Facebook" title="Facebook">' +
+          ICONS.facebook(17) +
+          '</a>',
+      );
+    }
+    var ttUrl = sanitizeHttpUrl(store.tiktokUrl);
+    if (ttUrl) {
+      socialLinks.push(
+        '<a class="social-chip social-chip-tt social-chip-icon-only" href="' +
+          escapeHtml(ttUrl) +
+          '" target="_blank" rel="noopener noreferrer" aria-label="TikTok" title="TikTok">' +
+          ICONS.tiktok(17) +
+          '</a>',
+      );
+    }
+    var safeReviewsUrl = sanitizeHttpUrl(store.googleReviewsUrl);
+    if (safeReviewsUrl) {
+      socialLinks.push(
+        '<a class="social-chip social-chip-review" href="' +
+          escapeHtml(safeReviewsUrl) +
+          '" target="_blank" rel="noopener noreferrer">' +
+          ICONS.star(15) +
+          '<span>Reseñas</span></a>',
+      );
+    }
+
+    if (els.heroSocialBar) {
+      if (socialLinks.length > 0) {
+        els.heroSocialBar.innerHTML = socialLinks.join('');
+        els.heroSocialBar.classList.remove('hidden');
       } else {
-        els.whatsappCta.classList.add('hidden');
+        els.heroSocialBar.innerHTML = '';
+        els.heroSocialBar.classList.add('hidden');
       }
     }
-
-    if (safeReviewsUrl) {
-      els.reviewsCta.href = safeReviewsUrl;
-      els.reviewsCta.classList.remove('hidden');
-      hasAnyHeroAction = true;
-    } else {
-      els.reviewsCta.classList.add('hidden');
-    }
-
-    els.heroActions.classList.toggle('hidden', !hasAnyHeroAction);
 
     if (state.snapshot.publishedAt) {
       var date = new Date(state.snapshot.publishedAt);
@@ -1126,7 +1310,9 @@
 
     els.combosSpotlight.innerHTML =
       '<div class="spotlight-header">' +
-      '<h2 class="spotlight-title"><span>🔥 Combos y Promociones</span><span class="spotlight-badge">Destacados</span></h2>' +
+      '<h2 class="spotlight-title"><span style="display:inline-flex;color:var(--accent)">' +
+      ICONS.flame(19) +
+      '</span><span>Combos y Promociones</span><span class="spotlight-badge">Destacados</span></h2>' +
       '</div>' +
       '<div class="combos-track">' +
       cardsHtml +
@@ -1141,7 +1327,11 @@
     for (var i = 0; i < groupIds.length && chips.length < 3; i += 1) {
       var group = state.modifierGroupMap.get(groupIds[i]);
       if (!group) continue;
-      var visual = getModifierVisual(group.name, false);
+      var firstIcon =
+        group.options && group.options[0] && group.options[0].iconName
+          ? group.options[0].iconName
+          : null;
+      var visual = getModifierVisual(group.name, firstIcon, false, 12);
       chips.push(
         '<span class="mod-preview-chip" style="--chip-bg:' +
           visual.bg +
@@ -1150,10 +1340,10 @@
           ';--chip-ink:' +
           visual.ink +
           '">' +
-          visual.icon +
-          ' ' +
+          visual.svg +
+          '<span>' +
           escapeHtml(group.name) +
-          '</span>',
+          '</span></span>',
       );
     }
     if (chips.length === 0) return '';
@@ -1201,7 +1391,7 @@
         (qtyInCart > 0 ? qtyInCart + ' en pedido' : '+ Agregar') +
         '</span>';
     } else if (!cartEnabled && available) {
-      inlineActionHtml = '<span class="product-cta-text">Ver opciones →</span>';
+      inlineActionHtml = '<span class="product-cta-text">Ver opciones</span>';
     }
 
     return (
@@ -1402,7 +1592,7 @@
   }
 
   // =========================================================================
-  // Product Detail & Colored Modifier Modal
+  // Responsive Product Detail & Lucide Modifier Bottom Sheet
   // =========================================================================
 
   function buildInitialSelections(product) {
@@ -1444,6 +1634,7 @@
     renderProductModal();
     els.productModal.classList.remove('hidden');
     document.body.classList.add('modal-open');
+    els.productModalBody.scrollTop = 0;
   }
 
   function closeModals() {
@@ -1559,37 +1750,47 @@
     if (!product || !draft) return;
 
     var cartEnabled = isCartEnabled();
-    els.productModalTitle.textContent = product.name;
-    if (els.productModalSubtitle) {
-      if (product.productType === 'COMBO') {
-        els.productModalSubtitle.textContent = '🔥 Combo promocional';
-        els.productModalSubtitle.classList.remove('hidden');
-      } else {
-        els.productModalSubtitle.classList.add('hidden');
-      }
-    }
-
-    var bodyParts = [];
     var safeImg = sanitizeImageUrl(product.imageUrl);
+    var bodyParts = [];
+
     if (safeImg) {
       bodyParts.push(
-        '<img class="modal-hero-img" src="' +
+        '<div class="modal-product-hero-wrap">' +
+          '<img src="' +
           escapeHtml(safeImg) +
           '" alt="' +
           escapeHtml(product.name) +
-          '" />',
+          '" />' +
+          '<div class="modal-product-hero-scrim"></div>' +
+          '</div>',
       );
     }
-    if (product.description) {
-      bodyParts.push('<p class="modal-desc">' + escapeHtml(product.description) + '</p>');
-    }
+
+    var contentParts = [];
+    contentParts.push(
+      '<div class="modal-product-header-block">' +
+        '<div class="modal-product-title-row">' +
+        '<h2 id="product-modal-title" class="modal-title">' +
+        escapeHtml(product.name) +
+        '</h2>' +
+        (product.productType === 'COMBO'
+          ? '<span class="product-combo-tag">Combo</span>'
+          : '') +
+        '</div>' +
+        (product.description
+          ? '<p class="modal-desc">' + escapeHtml(product.description) + '</p>'
+          : '') +
+        '</div>',
+    );
 
     var variants = getProductVariants(product);
     if (variants.length > 1) {
-      bodyParts.push(
+      contentParts.push(
         '<div class="option-group">' +
           '<div class="option-group-header">' +
-          '<h3 class="option-group-title">📏 Tamaño o presentación</h3>' +
+          '<h3 class="option-group-title"><span style="display:inline-flex;color:var(--primary)">' +
+          ICONS.ruler(16) +
+          '</span><span>Tamaño o presentación</span></h3>' +
           '<span class="badge-required">Obligatorio</span>' +
           '</div>' +
           '<div class="option-list">' +
@@ -1625,21 +1826,27 @@
     var activeTree = getActiveModifierTree(product, draft.selections);
     activeTree.forEach(function (entry) {
       var group = entry.group;
-      var groupVisual = getModifierVisual(group.name, false);
+      var firstOptIcon =
+        group.options && group.options[0] && group.options[0].iconName
+          ? group.options[0].iconName
+          : null;
+      var groupVisual = getModifierVisual(group.name, firstOptIcon, false, 16);
       var isSingle = Number(group.maxSelect) === 1;
       var isReq = group.isRequired || (Number(group.minSelect) || 0) > 0;
       var nestedClass = entry.depth > 0 ? ' option-group-nested' : '';
 
-      bodyParts.push(
+      contentParts.push(
         '<div class="option-group' +
           nestedClass +
           '">' +
           '<div class="option-group-header">' +
-          '<h3 class="option-group-title">' +
-          groupVisual.icon +
-          ' ' +
+          '<h3 class="option-group-title"><span style="display:inline-flex;color:' +
+          groupVisual.ink +
+          '">' +
+          groupVisual.svg +
+          '</span><span>' +
           escapeHtml(group.name) +
-          '</h3>' +
+          '</span></h3>' +
           '<span class="' +
           (isReq ? 'badge-required' : 'badge-optional') +
           '">' +
@@ -1654,7 +1861,13 @@
             .map(function (opt) {
               var selected = entry.selectedIds.indexOf(opt.id) !== -1;
               var deltaText = formatDeltaCents(opt.priceDeltaCents);
-              var optVisual = getModifierVisual(opt.name + ' ' + group.name, Boolean(opt.isAllergy));
+              var optVisual = getModifierVisual(
+                opt.name + ' ' + group.name,
+                opt.iconName || null,
+                Boolean(opt.isAllergy),
+                15,
+              );
+              var optImg = sanitizeImageUrl(opt.imageUrl);
               return (
                 '<label class="option-row' +
                 (selected ? ' selected' : '') +
@@ -1675,8 +1888,12 @@
                 optVisual.bg +
                 ';--mod-border:' +
                 optVisual.border +
+                ';--mod-ink:' +
+                optVisual.ink +
                 '">' +
-                optVisual.icon +
+                (optImg
+                  ? '<img src="' + escapeHtml(optImg) + '" alt="" />'
+                  : optVisual.svg) +
                 '</span>' +
                 '<span class="option-row-copy">' +
                 '<span class="option-row-name">' +
@@ -1700,7 +1917,7 @@
     });
 
     if (cartEnabled) {
-      bodyParts.push(
+      contentParts.push(
         '<div class="field">' +
           '<label for="item-note-input">Instrucciones especiales (opcional)</label>' +
           '<textarea id="item-note-input" maxlength="200" placeholder="Ej. Sin cebolla, salsa aparte...">' +
@@ -1711,8 +1928,16 @@
     }
 
     if (draft.error) {
-      bodyParts.push('<div class="form-error">' + escapeHtml(draft.error) + '</div>');
+      contentParts.push('<div class="form-error">' + escapeHtml(draft.error) + '</div>');
     }
+
+    bodyParts.push(
+      '<div class="modal-product-content' +
+        (safeImg ? '' : ' no-image') +
+        '">' +
+        contentParts.join('') +
+        '</div>',
+    );
 
     els.productModalBody.innerHTML = bodyParts.join('');
 
@@ -1857,6 +2082,7 @@
     renderCartModal();
     els.cartModal.classList.remove('hidden');
     document.body.classList.add('modal-open');
+    els.cartModalBody.scrollTop = 0;
   }
 
   function renderCartModal() {
@@ -1921,12 +2147,16 @@
       })
       .join('');
 
-    var orderTypes = [{ id: 'takeout', label: '🛍️ Para llevar' }];
+    var orderTypes = [{ id: 'takeout', label: 'Para llevar', icon: ICONS.bag(15) }];
     if (store.allowDeliveryOrders) {
-      orderTypes.push({ id: 'delivery', label: '🛵 Domicilio' });
+      orderTypes.push({ id: 'delivery', label: 'Domicilio', icon: ICONS.bike(15) });
     }
     if (state.mesa && store.allowTableWhatsappOrders) {
-      orderTypes.unshift({ id: 'table', label: '🍽️ Mesa ' + state.mesa });
+      orderTypes.unshift({
+        id: 'table',
+        label: 'Mesa ' + state.mesa,
+        icon: ICONS.utensils(15),
+      });
     }
 
     var segmentsHtml =
@@ -1939,8 +2169,10 @@
             '" data-order-type="' +
             opt.id +
             '">' +
+            opt.icon +
+            '<span>' +
             escapeHtml(opt.label) +
-            '</button>'
+            '</span></button>'
           );
         })
         .join('') +
@@ -1992,7 +2224,9 @@
       '<div class="summary-row"><span>Total estimado</span><span>' +
       escapeHtml(formatCents(totals.totalCents)) +
       '</span></div>' +
-      '<button type="button" class="btn btn-whatsapp" id="send-whatsapp-btn">Enviar pedido por WhatsApp</button>';
+      '<button type="button" class="btn btn-whatsapp" id="send-whatsapp-btn">' +
+      ICONS.whatsapp(18) +
+      '<span>Enviar pedido por WhatsApp</span></button>';
   }
 
   function handleSendWhatsapp() {
@@ -2156,7 +2390,6 @@
 
     els.cartBarBtn.addEventListener('click', openCartModal);
 
-    // Close modals via close buttons or backdrop click
     document.addEventListener('click', function (evt) {
       var closeTrigger = evt.target.closest('[data-close-modal]');
       if (closeTrigger) {
@@ -2174,7 +2407,6 @@
       }
     });
 
-    // Product modal interactions
     els.productModalBody.addEventListener('change', function (evt) {
       var target = evt.target;
       if (!state.modalDraft) return;
@@ -2238,7 +2470,6 @@
       }
     });
 
-    // Cart modal interactions
     els.cartModalBody.addEventListener('click', function (evt) {
       var removeId = evt.target.getAttribute('data-remove-line');
       if (removeId) {

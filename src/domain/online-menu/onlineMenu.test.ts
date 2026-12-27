@@ -395,6 +395,10 @@ describe('onlineMenu domain helpers', () => {
         themePreset: 'TAQUERIA_WARM' as const,
         layoutMode: 'LIST' as const,
         promoBannerText: '  2x1 en Tacos los martes  ',
+        instagramUrl: '@taqueriaelbuensabor',
+        tiktokUrl: 'taqueria_sonora',
+        customPrimaryColor: '#c2410c',
+        heroBannerUrl: 'asset://combo-3-tacos',
       };
 
       const result = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
@@ -404,6 +408,14 @@ describe('onlineMenu domain helpers', () => {
       expect(result.snapshot.store.themePreset).toBe('TAQUERIA_WARM');
       expect(result.snapshot.store.layoutMode).toBe('LIST');
       expect(result.snapshot.store.promoBannerText).toBe('2x1 en Tacos los martes');
+      expect(result.snapshot.store.instagramUrl).toBe(
+        'https://instagram.com/taqueriaelbuensabor'
+      );
+      expect(result.snapshot.store.tiktokUrl).toBe(
+        'https://tiktok.com/@taqueria_sonora'
+      );
+      expect(result.snapshot.store.customPrimaryColor).toBe('#C2410C');
+      expect(result.snapshot.store.heroBannerUrl).toBe('asset://combo-3-tacos');
       expect(result.snapshot.products[0]?.imageUrl).toBe('asset://taco-asada');
       const tortillaGroup = result.snapshot.modifierGroups.find(
         (g) => g.id === TAQUERIA_IDS.grpTortilla

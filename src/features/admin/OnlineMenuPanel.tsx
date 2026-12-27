@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  ImagePlus,
   KeyRound,
   LayoutGrid,
   List,
@@ -18,6 +19,7 @@ import {
   Save,
   Share2,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -35,6 +37,7 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
+import { uploadOnlineMenuMedia } from '@/data/online-menu/onlineMenuClient';
 import type { StoreProfile } from '@/data/repository';
 import type {
   SeedDiningTable,
@@ -63,6 +66,7 @@ import {
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
+import { pickImageWithDimensionsAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
 import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
 import { StyledQrCode } from './StyledQrCode';
@@ -170,12 +174,22 @@ export function OnlineMenuPanel({
   const [promoBannerDraft, setPromoBannerDraft] = useState(
     config.promoBannerText ?? ''
   );
+  const [heroBannerDraft, setHeroBannerDraft] = useState<string | null>(
+    config.heroBannerUrl ?? null
+  );
+  const [customPrimaryColorDraft, setCustomPrimaryColorDraft] = useState<string | null>(
+    config.customPrimaryColor ?? null
+  );
+  const [uploadingBanner, setUploadingBanner] = useState(false);
 
-  // Sub-modal 1: Public data & WhatsApp channels draft
+  // Sub-modal 1: Public data, social networks & WhatsApp channels draft
   const [slugInput, setSlugInput] = useState(config.slug);
   const [whatsappInput, setWhatsappInput] = useState(config.whatsappPhone);
   const [businessHoursInput, setBusinessHoursInput] = useState(config.businessHours);
   const [googleReviewsInput, setGoogleReviewsInput] = useState(config.googleReviewsUrl);
+  const [instagramInput, setInstagramInput] = useState(config.instagramUrl ?? '');
+  const [facebookInput, setFacebookInput] = useState(config.facebookUrl ?? '');
+  const [tiktokInput, setTiktokInput] = useState(config.tiktokUrl ?? '');
   const [enableWhatsappCart, setEnableWhatsappCart] = useState(
     config.enableWhatsappCart
   );
@@ -276,11 +290,62 @@ export function OnlineMenuPanel({
     return snapshotPreview.snapshot.categories.slice(0, 4);
   }, [snapshotPreview]);
 
+  const effectivePreviewPrimary =
+    customPrimaryColorDraft ?? previewThemeMeta.primaryColor;
+
+  const previewBannerSource = useMemo(() => {
+    const chosen = heroBannerDraft ?? previewSampleProducts[0]?.imageUrl ?? null;
+    return resolveProductImageSource(chosen);
+  }, [heroBannerDraft, previewSampleProducts]);
+
   const openAppearanceModal = () => {
     setThemePresetDraft(savedThemePreset);
     setLayoutModeDraft(savedLayoutMode);
     setPromoBannerDraft(config.promoBannerText ?? '');
+    setHeroBannerDraft(config.heroBannerUrl ?? null);
+    setCustomPrimaryColorDraft(config.customPrimaryColor ?? null);
     setActiveModal('APPEARANCE');
+  };
+
+  const handlePickHeroBanner = async () => {
+    try {
+      const picked = await pickImageWithDimensionsAsDataUri([16, 6], {
+        allowsEditing: true,
+        quality: 0.55,
+        dialogTitle: 'Foto de portada del menú',
+      });
+      if (!picked) return;
+
+      const cleanSlug = sanitizeMenuSlug(config.slug || storeProfile.organizationName);
+      if (config.licenseKey.trim() && cleanSlug && config.publishEndpointUrl.trim()) {
+        setUploadingBanner(true);
+        try {
+          const uploaded = await uploadOnlineMenuMedia({
+            endpointBaseUrl: config.publishEndpointUrl,
+            licenseKey: config.licenseKey,
+            slug: cleanSlug,
+            kind: 'banner',
+            dataUri: picked.dataUri,
+          });
+          if (uploaded.ok) {
+            setHeroBannerDraft(uploaded.url);
+            onToast('Portada subida a la nube lista para publicar');
+            return;
+          }
+          setHeroBannerDraft(picked.dataUri);
+          onToast(`Portada guardada en vista previa (${uploaded.error})`);
+        } finally {
+          setUploadingBanner(false);
+        }
+      } else {
+        setHeroBannerDraft(picked.dataUri);
+        onToast('Portada cargada en vista previa');
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'No se pudo cargar la foto de portada.'
+      );
+    }
   };
 
   const handleSaveAppearanceModal = () => {
@@ -288,9 +353,11 @@ export function OnlineMenuPanel({
       themePreset: themePresetDraft,
       layoutMode: layoutModeDraft,
       promoBannerText: promoBannerDraft.trim().slice(0, 160),
+      heroBannerUrl: heroBannerDraft,
+      customPrimaryColor: customPrimaryColorDraft,
     });
     setActiveModal('NONE');
-    onToast('Estilo y promoción guardados (recuerda publicar cambios)');
+    onToast('Estilo, portada y promos guardados (recuerda publicar cambios)');
   };
 
   const openDataModal = () => {
@@ -298,6 +365,9 @@ export function OnlineMenuPanel({
     setWhatsappInput(config.whatsappPhone);
     setBusinessHoursInput(config.businessHours);
     setGoogleReviewsInput(config.googleReviewsUrl);
+    setInstagramInput(config.instagramUrl ?? '');
+    setFacebookInput(config.facebookUrl ?? '');
+    setTiktokInput(config.tiktokUrl ?? '');
     setEnableWhatsappCart(config.enableWhatsappCart);
     setAllowDeliveryOrders(config.allowDeliveryOrders);
     setAllowTableWhatsappOrders(Boolean(config.allowTableWhatsappOrders));
@@ -328,6 +398,9 @@ export function OnlineMenuPanel({
       whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
       businessHours: businessHoursInput.trim(),
       googleReviewsUrl: googleReviewsInput.trim(),
+      instagramUrl: instagramInput.trim(),
+      facebookUrl: facebookInput.trim(),
+      tiktokUrl: tiktokInput.trim(),
       enableWhatsappCart,
       allowDeliveryOrders,
       allowTableWhatsappOrders,
@@ -760,14 +833,14 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Datos públicos y WhatsApp
+              Datos públicos, redes y WhatsApp
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
               /{config.slug || 'mi-negocio'} ·{' '}
               {config.whatsappPhone ? `WA ${config.whatsappPhone}` : 'Sin WhatsApp'} ·{' '}
-              {config.allowTableWhatsappOrders
-                ? 'Mesas con WhatsApp'
-                : 'Mesas solo lectura'}
+              {[config.instagramUrl && 'IG', config.facebookUrl && 'FB', config.tiktokUrl && 'TikTok']
+                .filter(Boolean)
+                .join(' · ') || 'Sin redes'}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -838,11 +911,11 @@ export function OnlineMenuPanel({
             <View
               style={[
                 styles.phoneCover,
-                { backgroundColor: previewThemeMeta.primaryColor },
+                { backgroundColor: effectivePreviewPrimary },
               ]}>
-              {previewSampleProducts[0]?.imageUrl ? (
+              {previewBannerSource ? (
                 <Image
-                  source={resolveProductImageSource(previewSampleProducts[0].imageUrl)}
+                  source={previewBannerSource}
                   style={styles.phoneCoverImg}
                   contentFit="cover"
                 />
@@ -866,7 +939,7 @@ export function OnlineMenuPanel({
                 {storeProfile.organizationName}
               </Text>
               <Text
-                style={[styles.phoneStoreSub, { color: previewThemeMeta.primaryColor }]}
+                style={[styles.phoneStoreSub, { color: effectivePreviewPrimary }]}
                 numberOfLines={1}>
                 {storeProfile.storeName} ·{' '}
                 {config.businessHours || 'Abierto hoy'}
@@ -897,15 +970,15 @@ export function OnlineMenuPanel({
               ) : null}
 
               <View style={styles.phoneCtaRow}>
-                {config.enableWhatsappCart ? (
+                {config.whatsappPhone ? (
                   <View style={styles.phoneWaPill}>
-                    <Text style={styles.phoneWaPillText}>Pedir por WhatsApp</Text>
+                    <Text style={styles.phoneWaPillText}>WhatsApp</Text>
                   </View>
                 ) : null}
                 <View
                   style={[
                     styles.phoneCatPillActive,
-                    { backgroundColor: previewThemeMeta.primaryColor },
+                    { backgroundColor: effectivePreviewPrimary },
                   ]}>
                   <Text
                     style={[
@@ -1057,11 +1130,98 @@ export function OnlineMenuPanel({
             </View>
           </View>
 
-          {/* Theme Presets */}
+          {/* Hero Cover Banner Upload */}
           <View style={styles.field}>
             <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Paleta y estilo del menú
+              Foto de portada (banner superior)
             </Text>
+            <View style={styles.optionRow}>
+              <Pressable
+                onPress={() => void handlePickHeroBanner()}
+                disabled={uploadingBanner}
+                style={[
+                  styles.layoutChoiceBtn,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                {uploadingBanner ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <ImagePlus size={15} color={colors.primary} />
+                )}
+                <Text style={[styles.layoutChoiceText, { color: colors.primary }]}>
+                  {uploadingBanner ? 'Subiendo...' : 'Subir foto de portada'}
+                </Text>
+              </Pressable>
+
+              {heroBannerDraft ? (
+                <Pressable
+                  onPress={() => setHeroBannerDraft(null)}
+                  style={[
+                    styles.outlineBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                    },
+                  ]}>
+                  <Trash2 size={14} color={colors.inkSecondary} />
+                  <Text style={[styles.outlineBtnText, { color: colors.inkSecondary }]}>
+                    Usar automática
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
+              Si no subes una portada propia, el menú usa automáticamente la foto
+              de tu primer combo o platillo.
+            </Text>
+          </View>
+
+          {/* Theme Presets & Optional TPV Accent Sync */}
+          <View style={styles.field}>
+            <View style={styles.urlHeaderRow}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Paleta y estilo del menú
+              </Text>
+              <Pressable
+                onPress={() =>
+                  setCustomPrimaryColorDraft(
+                    customPrimaryColorDraft ? null : colors.primary
+                  )
+                }
+                style={[
+                  styles.tpvSyncChip,
+                  {
+                    backgroundColor: customPrimaryColorDraft
+                      ? colors.primary
+                      : colors.surfaceSubtle,
+                    borderColor: customPrimaryColorDraft
+                      ? colors.primary
+                      : colors.borderStrong,
+                  },
+                ]}>
+                <Palette
+                  size={12}
+                  color={customPrimaryColorDraft ? '#FFFFFF' : colors.inkSecondary}
+                />
+                <Text
+                  style={[
+                    styles.tpvSyncChipText,
+                    {
+                      color: customPrimaryColorDraft
+                        ? '#FFFFFF'
+                        : colors.inkSecondary,
+                    },
+                  ]}>
+                  {customPrimaryColorDraft ? 'Usando color TPV' : 'Usar color del TPV'}
+                </Text>
+              </Pressable>
+            </View>
             <View style={styles.themeGrid}>
               {ONLINE_MENU_THEME_PRESETS.map((preset) => {
                 const active = themePresetDraft === preset.id;
@@ -1308,6 +1468,60 @@ export function OnlineMenuPanel({
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Redes sociales (opcional — escribe @usuario o enlace)
+            </Text>
+            <TextInput
+              value={instagramInput}
+              onChangeText={setInstagramInput}
+              placeholder="Instagram: @tunegocio o https://instagram.com/..."
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <TextInput
+              value={facebookInput}
+              onChangeText={setFacebookInput}
+              placeholder="Facebook: tunegocio o https://facebook.com/..."
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <TextInput
+              value={tiktokInput}
+              onChangeText={setTiktokInput}
+              placeholder="TikTok: @tunegocio o https://tiktok.com/@..."
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
               style={[
                 styles.input,
                 {
@@ -2604,5 +2818,18 @@ const styles = StyleSheet.create({
   layoutChoiceText: {
     fontSize: 12.5,
     fontWeight: '800',
+  },
+  tpvSyncChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  tpvSyncChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });

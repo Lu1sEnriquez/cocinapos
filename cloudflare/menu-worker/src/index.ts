@@ -17,16 +17,21 @@ export interface OnlineMenuStore {
   name: string;
   branchName: string;
   logoUrl?: string;
+  heroBannerUrl?: string;
   address?: string;
   phone?: string;
   whatsappPhone?: string;
   businessHours?: string;
   googleReviewsUrl?: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  tiktokUrl?: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders?: boolean;
   themePreset?: 'BISTRO_LIGHT' | 'TAQUERIA_WARM' | 'FRESH_BOTANICAL' | 'NOCTURNE_DARK';
   layoutMode?: 'LIST' | 'GRID';
+  customPrimaryColor?: string | null;
   promoBannerText?: string;
 }
 
@@ -64,6 +69,7 @@ export interface OnlineMenuModifierOption {
   priceDeltaCents: number;
   triggersGroupId?: string;
   iconName?: string | null;
+  imageUrl?: string | null;
   isAllergy?: boolean;
   isDefault?: boolean;
 }
@@ -130,6 +136,8 @@ const DEFAULT_MAX_BYTES = 500_000;
 const USAGE_TTL_SECONDS = 172_800; // 48 hours
 const ENVELOPE_OVERHEAD_ALLOWANCE_BYTES = 16_384;
 const MAX_ADMIN_BODY_BYTES = 16_384;
+const MAX_MEDIA_BYTES = 1_200_000;
+const MEDIA_FILENAME_REGEX = /^(banner|logo)\.(jpg|png|webp)$/;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -669,6 +677,118 @@ async function handleGetLicense(request: Request, env: Env, rawKey: string): Pro
   );
 }
 
+async function handleUploadMedia(request: Request, env: Env): Promise<Response> {
+  const licenseKey = extractLicenseKey(request);
+  if (!licenseKey) {
+    return errorResponse(401, 'MISSING_LICENSE', 'Falta la clave de licencia en la solicitud.');
+  }
+
+  const license = await env.LICENSES_KV.get<LicenseRecord>(`license:${licenseKey}`, 'json');
+  if (!license || license.active !== true) {
+    return errorResponse(403, 'LICENSE_INACTIVE', 'Tu licencia no es válida o está inactiva.');
+  }
+
+  const rawBuffer = await request.arrayBuffer();
+  if (rawBuffer.byteLength > MAX_MEDIA_BYTES * 1.5) {
+    return errorResponse(413, 'MEDIA_TOO_LARGE', 'La imagen supera el límite de 1.2 MB.');
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(rawBuffer));
+  } catch {
+    return errorResponse(400, 'INVALID_JSON', 'Cuerpo JSON inválido.');
+  }
+
+  if (!isRecord(body)) {
+    return errorResponse(400, 'INVALID_BODY', 'Se esperaba un objeto JSON.');
+  }
+
+  const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
+  const kind = body.kind === 'banner' || body.kind === 'logo' ? body.kind : null;
+  const dataUri = typeof body.dataUri === 'string' ? body.dataUri.trim() : '';
+
+  if (!SLUG_REGEX.test(slug) || license.slug !== slug) {
+    return errorResponse(403, 'SLUG_MISMATCH', 'Esta licencia no corresponde al negocio indicado.');
+  }
+  if (!kind) {
+    return errorResponse(400, 'INVALID_KIND', 'Tipo de imagen inválido (usa banner o logo).');
+  }
+
+  const match = dataUri.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) {
+    return errorResponse(
+      400,
+      'INVALID_DATA_URI',
+      'Solo se aceptan imágenes JPG, PNG o WebP en base64.',
+    );
+  }
+
+  const rawSubtype = match[1].toLowerCase();
+  const ext = rawSubtype === 'png' ? 'png' : rawSubtype === 'webp' ? 'webp' : 'jpg';
+  const contentType =
+    ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  let binary: Uint8Array;
+  try {
+    const decoded = atob(match[2]);
+    binary = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i += 1) {
+      binary[i] = decoded.charCodeAt(i);
+    }
+  } catch {
+    return errorResponse(400, 'INVALID_BASE64', 'No se pudo decodificar la imagen.');
+  }
+
+  if (binary.byteLength > MAX_MEDIA_BYTES) {
+    return errorResponse(413, 'MEDIA_TOO_LARGE', 'La imagen supera el límite máximo de 1.2 MB.');
+  }
+
+  const filename = `${kind}.${ext}`;
+  const objectKey = `media/${slug}/${filename}`;
+  await env.MENU_BUCKET.put(objectKey, binary, {
+    httpMetadata: {
+      contentType,
+      cacheControl: 'public, max-age=31536000, immutable',
+    },
+  });
+
+  const origin = new URL(request.url).origin;
+  const publicMediaUrl = `${origin}/api/v1/media/${slug}/${filename}?v=${Date.now()}`;
+
+  return jsonResponse(
+    {
+      ok: true,
+      url: publicMediaUrl,
+      bytes: binary.byteLength,
+    },
+    200,
+    { 'Cache-Control': 'no-store' },
+  );
+}
+
+async function handleGetMedia(env: Env, rawSlug: string, rawFilename: string): Promise<Response> {
+  const slug = rawSlug.trim().toLowerCase();
+  const filename = rawFilename.trim().toLowerCase();
+  if (!SLUG_REGEX.test(slug) || !MEDIA_FILENAME_REGEX.test(filename)) {
+    return errorResponse(400, 'INVALID_MEDIA_PATH', 'Ruta de imagen inválida.');
+  }
+
+  const object = await env.MENU_BUCKET.get(`media/${slug}/${filename}`);
+  if (!object) {
+    return errorResponse(404, 'MEDIA_NOT_FOUND', 'Imagen no encontrada.');
+  }
+
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      'Content-Type': object.httpMetadata?.contentType || 'image/jpeg',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -686,6 +806,15 @@ export default {
 
     if (request.method === 'POST' && pathname === '/api/v1/publish') {
       return handlePublish(request, env);
+    }
+
+    if (request.method === 'POST' && pathname === '/api/v1/media') {
+      return handleUploadMedia(request, env);
+    }
+
+    const mediaMatch = pathname.match(/^\/api\/v1\/media\/([^/]+)\/([^/]+)$/);
+    if (request.method === 'GET' && mediaMatch) {
+      return handleGetMedia(env, mediaMatch[1], mediaMatch[2]);
     }
 
     const menuMatch = pathname.match(/^\/api\/v1\/menu\/([^/]+)$/);
