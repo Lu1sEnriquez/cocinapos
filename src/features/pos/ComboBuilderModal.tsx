@@ -25,6 +25,7 @@ import type {
   ComboSlotSelection,
   ComboSlotSelectionMode,
 } from '@/domain/combos/builder';
+import type { OrderItemDraft } from '@/domain/types';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import type { ModifierControlStyle } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -58,6 +59,8 @@ interface ComboBuilderModalProps {
   modifierControlStyle?: ModifierControlStyle;
   enableSeatSelection?: boolean;
   defaultSeatNumber?: number;
+  initialItem?: OrderItemDraft | null;
+  initialChildren?: readonly OrderItemDraft[];
   onChangeActiveSeat?: (seatNumber: number) => void;
   onClose: () => void;
   onConfirm: (params: {
@@ -77,6 +80,8 @@ interface ComboBuilderContentProps {
   modifierControlStyle: ModifierControlStyle;
   enableSeatSelection: boolean;
   defaultSeatNumber: number;
+  initialItem?: OrderItemDraft | null;
+  initialChildren?: readonly OrderItemDraft[];
   onChangeActiveSeat?: (seatNumber: number) => void;
   onClose: () => void;
   onConfirm: ComboBuilderModalProps['onConfirm'];
@@ -94,9 +99,27 @@ function getAttachedGroupIdsForVariant(
     .map((l) => l.modifierGroupId);
 }
 
+function buildSelectedModifiersFromOrderItem(
+  item: OrderItemDraft,
+  catalog: TaqueriaCatalogSnapshot
+): SelectedModifiersMap {
+  const modsById = new Map(catalog.modifiers.map((m) => [m.id, m]));
+  const result: SelectedModifiersMap = {};
+  for (const existing of item.modifiers) {
+    const mod = modsById.get(existing.modifierId);
+    if (!mod) continue;
+    const list = result[mod.groupId] ?? [];
+    if (!list.includes(mod.id)) {
+      result[mod.groupId] = [...list, mod.id];
+    }
+  }
+  return result;
+}
+
 function buildInitialSlotDrafts(
   catalog: TaqueriaCatalogSnapshot,
-  comboProductId: string
+  comboProductId: string,
+  initialChildren?: readonly OrderItemDraft[]
 ): Record<string, SlotDraftState> {
   const slots = catalog.comboSlots
     .filter((s) => s.comboProductId === comboProductId)
@@ -115,6 +138,41 @@ function buildInitialSlotDrafts(
       catalog.modifierGroups,
       catalog.modifiers
     );
+
+    const existingForSlot = (initialChildren ?? []).filter(
+      (child) => child.comboSlotId === slot.id
+    );
+    if (existingForSlot.length > 0) {
+      const expanded: PieceState[] = [];
+      for (const child of existingForSlot) {
+        const sel = buildSelectedModifiersFromOrderItem(child, catalog);
+        const count = Math.max(1, child.quantity);
+        for (let i = 0; i < count; i += 1) {
+          expanded.push({ variantId: child.variantId, selections: { ...sel } });
+        }
+      }
+      while (expanded.length < slot.requiredQty) {
+        expanded.push({ variantId, selections: { ...defaultSelection } });
+      }
+      const pieces = expanded.slice(0, slot.requiredQty);
+      const allSame =
+        pieces.length <= 1 ||
+        pieces.every(
+          (p) =>
+            p.variantId === pieces[0].variantId &&
+            JSON.stringify(p.selections) === JSON.stringify(pieces[0].selections)
+        );
+      initial[slot.id] = {
+        mode: slot.allowGroupIdentical && allSame ? 'GROUPED_IDENTICAL' : 'INDIVIDUAL',
+        activePieceIndex: 0,
+        groupedPiece: {
+          variantId: pieces[0].variantId,
+          selections: { ...pieces[0].selections },
+        },
+        individualPieces: pieces,
+      };
+      continue;
+    }
 
     initial[slot.id] = {
       mode: slot.allowGroupIdentical ? 'GROUPED_IDENTICAL' : 'INDIVIDUAL',
@@ -164,6 +222,8 @@ function ComboBuilderContent({
   modifierControlStyle,
   enableSeatSelection,
   defaultSeatNumber,
+  initialItem = null,
+  initialChildren,
   onChangeActiveSeat,
   onClose,
   onConfirm,
@@ -171,6 +231,7 @@ function ComboBuilderContent({
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   const isFullScreen = width < 780;
+  const isEditingExisting = Boolean(initialItem);
 
   const comboMeta = catalog.products.find((p) => p.product.id === comboProductId);
   const comboVariant = catalog.variants.find((v) => v.productId === comboProductId);
@@ -183,10 +244,10 @@ function ComboBuilderContent({
   );
 
   const [slotDrafts, setSlotDrafts] = useState<Record<string, SlotDraftState>>(() =>
-    buildInitialSlotDrafts(catalog, comboProductId)
+    buildInitialSlotDrafts(catalog, comboProductId, initialChildren)
   );
   const [quantity, setQuantity] = useState(1);
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(initialItem?.notes ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -767,7 +828,8 @@ function ComboBuilderContent({
             ]}>
             <Check size={17} color="#FFFFFF" strokeWidth={2.5} />
             <Text style={styles.confirmBtnText}>
-              Agregar{quantity > 1 ? ` (${quantity})` : ''} ·{' '}
+              {isEditingExisting ? 'Guardar combo' : 'Agregar'}
+              {quantity > 1 ? ` (${quantity})` : ''} ·{' '}
               {formatCurrencyCents(totalComboCents)}
             </Text>
           </Pressable>
@@ -785,6 +847,8 @@ export function ComboBuilderModal({
   modifierControlStyle = 'CARDS_WITH_INDICATORS',
   enableSeatSelection = true,
   defaultSeatNumber = 1,
+  initialItem = null,
+  initialChildren,
   onChangeActiveSeat,
   onClose,
   onConfirm,
@@ -800,13 +864,15 @@ export function ComboBuilderModal({
         isFullScreen={isFullScreen}
         style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <ComboBuilderContent
-          key={`${comboProductId}:${defaultSeatNumber}`}
+          key={`${comboProductId}:${initialItem?.id ?? 'new'}:${defaultSeatNumber}`}
           comboProductId={comboProductId}
           diningOptionId={diningOptionId}
           catalog={catalog}
           modifierControlStyle={modifierControlStyle}
           enableSeatSelection={enableSeatSelection}
           defaultSeatNumber={defaultSeatNumber}
+          initialItem={initialItem}
+          initialChildren={initialChildren}
           onChangeActiveSeat={onChangeActiveSeat}
           onClose={onClose}
           onConfirm={onConfirm}

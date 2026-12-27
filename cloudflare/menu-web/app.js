@@ -1688,27 +1688,60 @@
     return {};
   }
 
-  function openProductModal(productId) {
+  function openProductModal(productId, cartLineToEdit) {
     var product = (state.snapshot.products || []).find(function (p) {
       return p.id === productId;
     });
     if (!product || product.isAvailable === false) return;
 
     var defaultVariant = getDefaultVariant(product);
+    var initialSelections = buildInitialSelections(product);
+    var initialVariantId = defaultVariant.id;
+    var initialQty = 1;
+    var initialNote = '';
+    var editingCartLineId = null;
+
+    if (cartLineToEdit) {
+      editingCartLineId = cartLineToEdit.id;
+      initialVariantId = cartLineToEdit.variantId || defaultVariant.id;
+      initialQty = Math.max(1, Number(cartLineToEdit.quantity) || 1);
+      initialNote = cartLineToEdit.note || '';
+      initialSelections = {};
+      (cartLineToEdit.modifiers || []).forEach(function (mod) {
+        if (!mod || !mod.groupId || !mod.optionId) return;
+        if (!Array.isArray(initialSelections[mod.groupId])) {
+          initialSelections[mod.groupId] = [];
+        }
+        if (initialSelections[mod.groupId].indexOf(mod.optionId) === -1) {
+          initialSelections[mod.groupId].push(mod.optionId);
+        }
+      });
+    }
+
     state.activeProduct = product;
     state.modalDraft = {
-      variantId: defaultVariant.id,
-      selections: buildInitialSelections(product),
-      quantity: 1,
-      note: '',
+      variantId: initialVariantId,
+      selections: initialSelections,
+      quantity: initialQty,
+      note: initialNote,
       error: '',
       errorGroupId: null,
+      editingCartLineId: editingCartLineId,
     };
 
+    els.cartModal.classList.add('hidden');
     renderProductModal();
     els.productModal.classList.remove('hidden');
     document.body.classList.add('modal-open');
     els.productModalBody.scrollTop = 0;
+  }
+
+  function openCartLineEditor(lineId) {
+    var line = state.cart.find(function (l) {
+      return l.id === lineId;
+    });
+    if (!line) return;
+    openProductModal(line.productId, line);
   }
 
   function closeModals() {
@@ -2071,7 +2104,11 @@
         '<button type="button" class="btn btn-primary' +
         (pendingValidation ? ' btn-needs-selection' : '') +
         '" id="add-to-cart-btn" style="flex:1">' +
-        (pendingValidation ? 'Elige opciones · ' : 'Agregar · ') +
+        (pendingValidation
+          ? 'Elige opciones · '
+          : draft.editingCartLineId
+            ? 'Guardar cambios · '
+            : 'Agregar · ') +
         escapeHtml(formatCents(lineTotalCents)) +
         '</button>';
     } else {
@@ -2136,26 +2173,54 @@
       n: note,
     });
 
-    var existing = state.cart.find(function (line) {
-      return line.signature === signature;
-    });
-
-    if (existing) {
-      existing.quantity += draft.quantity;
-    } else {
-      state.cart.push({
-        id: 'line_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-        signature: signature,
-        productId: product.id,
-        productName: product.name,
-        imageUrl: product.imageUrl || '',
-        variantId: variant.id,
-        variantName: variants.length > 1 ? variant.name : '',
-        modifiers: selectedModifiers,
-        note: note,
-        unitPriceCents: unitPriceCents,
-        quantity: draft.quantity,
+    var editingLineId = draft.editingCartLineId || null;
+    if (editingLineId) {
+      var targetIdx = state.cart.findIndex(function (line) {
+        return line.id === editingLineId;
       });
+      var duplicateIdx = state.cart.findIndex(function (line) {
+        return line.signature === signature && line.id !== editingLineId;
+      });
+      if (duplicateIdx !== -1) {
+        state.cart[duplicateIdx].quantity += draft.quantity;
+        if (targetIdx !== -1) state.cart.splice(targetIdx, 1);
+      } else if (targetIdx !== -1) {
+        state.cart[targetIdx] = {
+          id: editingLineId,
+          signature: signature,
+          productId: product.id,
+          productName: product.name,
+          imageUrl: product.imageUrl || '',
+          variantId: variant.id,
+          variantName: variants.length > 1 ? variant.name : '',
+          modifiers: selectedModifiers,
+          note: note,
+          unitPriceCents: unitPriceCents,
+          quantity: draft.quantity,
+        };
+      }
+    } else {
+      var existing = state.cart.find(function (line) {
+        return line.signature === signature;
+      });
+
+      if (existing) {
+        existing.quantity += draft.quantity;
+      } else {
+        state.cart.push({
+          id: 'line_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          signature: signature,
+          productId: product.id,
+          productName: product.name,
+          imageUrl: product.imageUrl || '',
+          variantId: variant.id,
+          variantName: variants.length > 1 ? variant.name : '',
+          modifiers: selectedModifiers,
+          note: note,
+          unitPriceCents: unitPriceCents,
+          quantity: draft.quantity,
+        });
+      }
     }
 
     state.checkoutForm.lastWaUrl = '';
@@ -2166,7 +2231,12 @@
     renderFeaturedPromo();
     renderCombosSpotlight();
     renderCatalog();
-    showToast('Agregado: ' + product.name);
+    if (editingLineId) {
+      openCartModal();
+      showToast('Actualizado: ' + product.name);
+    } else {
+      showToast('Agregado: ' + product.name);
+    }
   }
 
   // =========================================================================
@@ -2268,9 +2338,14 @@
           '</span>' +
           '</div>' +
           '<div class="cart-item-bottom">' +
+          '<div class="cart-item-actions">' +
+          '<button type="button" class="cart-edit-btn" data-edit-line="' +
+          escapeHtml(line.id) +
+          '">Editar</button>' +
           '<button type="button" class="cart-remove-btn" data-remove-line="' +
           escapeHtml(line.id) +
           '">Quitar</button>' +
+          '</div>' +
           '<div class="qty-stepper">' +
           '<button type="button" class="qty-btn" data-cart-dec="' +
           escapeHtml(line.id) +
@@ -2661,6 +2736,13 @@
         } else {
           showToast('Usa el botón Abrir WhatsApp');
         }
+        return;
+      }
+
+      var editTrigger = evt.target.closest('[data-edit-line]');
+      var editId = editTrigger ? editTrigger.getAttribute('data-edit-line') : null;
+      if (editId) {
+        openCartLineEditor(editId);
         return;
       }
 

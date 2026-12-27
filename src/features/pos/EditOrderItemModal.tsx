@@ -1,5 +1,5 @@
-import { Ban, Minus, Plus, Trash2, Users, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { Ban, Minus, Pencil, Plus, Trash2, Users, X } from 'lucide-react-native';
+import { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -10,15 +10,29 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
+import type { GroupModifierInput } from '@/domain/combos/builder';
+import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
 import type { OrderItemDraft } from '@/domain/types';
+import type { ModifierControlStyle } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
+import {
+  computeSelectedModifiersDeltaCents,
+  mapSelectionsToGroupInputs,
+  ModifierSelectorPanel,
+  type SelectedModifiersMap,
+} from './ModifierSelectorPanel';
 
 interface EditOrderItemModalProps {
   visible: boolean;
   item: OrderItemDraft | null;
   childrenItems: readonly OrderItemDraft[];
+  catalog?: TaqueriaCatalogSnapshot | null;
+  diningOptionId?: string | null;
+  modifierControlStyle?: ModifierControlStyle;
   enableCourses?: boolean;
   onClose: () => void;
   onSave: (patch: {
@@ -27,19 +41,43 @@ interface EditOrderItemModalProps {
     discountCents: number;
     seatNumber: number;
     courseNumber?: number;
+    variantId?: string;
+    modifierInputs?: GroupModifierInput[];
   }) => Promise<void>;
   onRemoveDraft: () => Promise<void>;
   onVoidSent: (reason: string) => Promise<void>;
+  onEditCombo?: () => void;
+}
+
+function buildSelectedModifiersFromItem(
+  item: OrderItemDraft,
+  catalog: TaqueriaCatalogSnapshot
+): SelectedModifiersMap {
+  const modsById = new Map(catalog.modifiers.map((m) => [m.id, m]));
+  const result: SelectedModifiersMap = {};
+  for (const existing of item.modifiers) {
+    const mod = modsById.get(existing.modifierId);
+    if (!mod) continue;
+    const list = result[mod.groupId] ?? [];
+    if (!list.includes(mod.id)) {
+      result[mod.groupId] = [...list, mod.id];
+    }
+  }
+  return result;
 }
 
 function EditOrderItemContent({
   item,
   childrenItems,
+  catalog = null,
+  diningOptionId = null,
+  modifierControlStyle = 'CARDS_WITH_INDICATORS',
   enableCourses = false,
   onClose,
   onSave,
   onRemoveDraft,
   onVoidSent,
+  onEditCombo,
 }: Omit<EditOrderItemModalProps, 'visible' | 'item'> & { item: OrderItemDraft }) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
@@ -49,6 +87,31 @@ function EditOrderItemContent({
   const isVoided = item.prepStatus === 'VOIDED';
   const isServed = item.prepStatus === 'SERVED';
 
+  const productVariants = useMemo(
+    () =>
+      catalog
+        ? catalog.variants.filter((v) => v.productId === item.productId)
+        : [],
+    [catalog, item.productId]
+  );
+  const attachedGroupIds = useMemo(
+    () =>
+      catalog
+        ? catalog.productModifierGroups
+            .filter((l) => l.productId === item.productId)
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((l) => l.modifierGroupId)
+        : [],
+    [catalog, item.productId]
+  );
+  const canEditConfig = isDraft && !isCombo && Boolean(catalog);
+
+  const [selectedVariantId, setSelectedVariantId] = useState(item.variantId);
+  const [selections, setSelections] = useState<SelectedModifiersMap>(() =>
+    catalog && isDraft && !isCombo
+      ? buildSelectedModifiersFromItem(item, catalog)
+      : {}
+  );
   const [quantity, setQuantity] = useState(item.quantity);
   const [seatNumber, setSeatNumber] = useState(item.seatNumber);
   const [courseNumber, setCourseNumber] = useState(item.courseNumber ?? 1);
@@ -67,16 +130,59 @@ function EditOrderItemContent({
       ? Math.round(parsedDiscount * 100)
       : 0;
 
+  const activeVariant =
+    productVariants.find((v) => v.id === selectedVariantId) ?? null;
+  const activeDiningOption = catalog?.diningOptions.find(
+    (d) => d.id === diningOptionId
+  );
+  const previewUnitPriceCents =
+    canEditConfig && catalog && activeVariant && activeVariant.pricingType !== 'VARIABLE'
+      ? applyChannelPriceMarkupCents(
+          resolveVariantConfig(
+            activeVariant,
+            catalog.overrides,
+            catalog.storeId,
+            diningOptionId
+          ).priceCents,
+          activeDiningOption?.priceMarkupBps
+        )
+      : item.unitPriceCents;
+  const previewModsDeltaCents =
+    canEditConfig && catalog && attachedGroupIds.length > 0
+      ? computeSelectedModifiersDeltaCents(
+          attachedGroupIds,
+          selections,
+          catalog.modifiers
+        )
+      : item.modifiers.reduce((s, m) => s + m.unitPriceDeltaCents * m.quantity, 0);
+  const previewTotalCents = Math.max(
+    0,
+    (previewUnitPriceCents + previewModsDeltaCents) * quantity - discountCents
+  );
+
   const handleSave = async () => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      const modifierInputs =
+        canEditConfig && catalog && attachedGroupIds.length > 0
+          ? mapSelectionsToGroupInputs(
+              attachedGroupIds,
+              selections,
+              catalog.modifiers
+            )
+          : undefined;
       await onSave({
         quantity,
         notes: notes.trim() || null,
         discountCents,
         seatNumber,
         courseNumber,
+        variantId:
+          canEditConfig && selectedVariantId !== item.variantId
+            ? selectedVariantId
+            : undefined,
+        modifierInputs,
       });
       onClose();
     } catch (err) {
@@ -214,6 +320,54 @@ function EditOrderItemContent({
           </View>
         ) : null}
 
+        {canEditConfig && catalog && productVariants.length > 1 ? (
+          <View style={styles.section}>
+            <Text style={[styles.label, { color: colors.ink }]}>Variante / tamaño</Text>
+            <View style={styles.seatRow}>
+              {productVariants.map((variant) => {
+                const active = variant.id === selectedVariantId;
+                const variantLabel =
+                  [variant.option1Value, variant.option2Value]
+                    .filter(Boolean)
+                    .join(' / ') || 'Normal';
+                const varResolved = resolveVariantConfig(
+                  variant,
+                  catalog.overrides,
+                  catalog.storeId,
+                  diningOptionId
+                );
+                const varPrice = applyChannelPriceMarkupCents(
+                  varResolved.priceCents,
+                  activeDiningOption?.priceMarkupBps
+                );
+                return (
+                  <Pressable
+                    key={variant.id}
+                    onPress={() => setSelectedVariantId(variant.id)}
+                    style={[
+                      styles.seatChip,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.seatChipText,
+                        { color: active ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      {variantLabel}
+                      {variant.pricingType !== 'VARIABLE'
+                        ? ` · ${formatCurrencyCents(varPrice)}`
+                        : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {isCombo ? (
           <View
             style={[
@@ -223,9 +377,27 @@ function EditOrderItemContent({
                 borderColor: colors.border,
               },
             ]}>
-            <Text style={[styles.label, { color: colors.ink }]}>
-              Componentes del combo
-            </Text>
+            <View style={styles.comboHeaderRow}>
+              <Text style={[styles.label, { color: colors.ink }]}>
+                Componentes del combo
+              </Text>
+              {isDraft && onEditCombo ? (
+                <Pressable
+                  onPress={onEditCombo}
+                  style={[
+                    styles.editComboBtn,
+                    {
+                      borderColor: colors.primaryBorder,
+                      backgroundColor: colors.primarySoft,
+                    },
+                  ]}>
+                  <Pencil size={13} color={colors.primary} />
+                  <Text style={[styles.editComboText, { color: colors.primary }]}>
+                    Editar opciones
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             {childrenItems.map((child) => (
               <View key={child.id} style={styles.childRow}>
                 <Text style={[styles.childName, { color: colors.ink }]}>
@@ -239,6 +411,17 @@ function EditOrderItemContent({
                 ) : null}
               </View>
             ))}
+          </View>
+        ) : canEditConfig && catalog && attachedGroupIds.length > 0 ? (
+          <View style={styles.section}>
+            <ModifierSelectorPanel
+              attachedGroupIds={attachedGroupIds}
+              modifierGroups={catalog.modifierGroups}
+              modifiers={catalog.modifiers}
+              selections={selections}
+              controlStyle={modifierControlStyle}
+              onChange={setSelections}
+            />
           </View>
         ) : item.modifiers.length > 0 ? (
           <View style={styles.section}>
@@ -371,7 +554,11 @@ function EditOrderItemContent({
             disabled={submitting}
             onPress={() => void handleSave()}
             style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
-            <Text style={styles.saveText}>Guardar cambios</Text>
+            <Text style={styles.saveText}>
+              {canEditConfig
+                ? `Guardar · ${formatCurrencyCents(previewTotalCents)}`
+                : 'Guardar cambios'}
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -390,9 +577,12 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
         isFullScreen={isFullScreen}
         style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <EditOrderItemContent
-          key={`${props.item.id}:${props.item.quantity}:${props.item.discountCents}:${props.item.seatNumber}`}
+          key={`${props.item.id}:${props.item.variantId}:${props.item.quantity}:${props.item.discountCents}:${props.item.seatNumber}:${props.item.modifiers.map((m) => m.modifierId).join(',')}`}
           item={props.item}
           childrenItems={props.childrenItems}
+          catalog={props.catalog}
+          diningOptionId={props.diningOptionId}
+          modifierControlStyle={props.modifierControlStyle}
           enableCourses={props.enableCourses}
           onClose={props.onClose}
           onSave={props.onSave}
@@ -596,5 +786,24 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
+  },
+  comboHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  editComboBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  editComboText: {
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

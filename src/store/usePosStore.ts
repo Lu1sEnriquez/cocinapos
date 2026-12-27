@@ -179,6 +179,7 @@ import {
   buildThermalTicketLines,
   encodeEscPosPayloadBase64,
   findReceiptBoldLineIndices,
+  type KitchenRoundPrintMode,
   type ThermalTicketKind,
   type ThermalTicketPaymentInfo,
 } from '@/domain/printing/escpos';
@@ -233,6 +234,13 @@ export type {
   TileVisualStyle,
 };
 
+export interface KitchenPrintDispatchSummary {
+  attempted: boolean;
+  okCount: number;
+  printerNames: string[];
+  failed: { printerName: string; error: string }[];
+}
+
 export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   operationMode: 'RESTAURANT',
   mobileColumns: 3,
@@ -254,6 +262,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   floorMapCols: DEFAULT_FLOOR_COLS,
   floorMapRows: DEFAULT_FLOOR_ROWS,
   thermalPaperWidth: 80,
+  kitchenRoundPrintMode: 'NEW_ONLY',
 };
 
 interface AddSingleItemParams {
@@ -502,6 +511,11 @@ interface PosStoreState {
     customerId: string | null;
     clearActiveAfterSave?: boolean;
     sendDraftsToKitchen?: boolean;
+    onPrintResult?: (
+      summary: KitchenPrintDispatchSummary,
+      order: PersistedOrderRecord,
+      batchId: string
+    ) => void;
   }) => Promise<string>;
   startNewOrder: () => void;
   selectOpenOrder: (orderId: string) => void;
@@ -514,6 +528,11 @@ interface PosStoreState {
   setOrderName: (orderName: string) => Promise<void>;
   addSingleItem: (params: AddSingleItemParams) => Promise<void>;
   addComboItem: (params: AddComboItemParams) => Promise<void>;
+  replaceDraftComboItem: (
+    orderId: string,
+    parentItemId: string,
+    params: AddComboItemParams
+  ) => Promise<void>;
   updateOrderItem: (
     orderId: string,
     itemId: string,
@@ -523,6 +542,8 @@ interface PosStoreState {
       discountCents?: number;
       seatNumber?: number;
       courseNumber?: number;
+      variantId?: string;
+      modifierInputs?: readonly GroupModifierInput[];
     }
   ) => Promise<void>;
   removeDraftItem: (itemId: string) => Promise<void>;
@@ -785,9 +806,19 @@ interface PosStoreState {
   sendActiveOrderToKitchen: () => Promise<void>;
   sendWaiterRoundToKitchen: (orderId: string) => Promise<{
     batchNumber: number;
+    batchId: string;
     firedCount: number;
     heldCount: number;
+    printSummary: KitchenPrintDispatchSummary;
   }>;
+  printKitchenOrderNow: (
+    orderId: string,
+    params?: {
+      batchId?: string | null;
+      isReprint?: boolean;
+      roundPrintModeOverride?: KitchenRoundPrintMode;
+    }
+  ) => Promise<KitchenPrintDispatchSummary>;
   fireOrderCourse: (orderId: string, courseNumber: number) => Promise<number>;
   markItemServed: (orderId: string, itemId: string) => Promise<void>;
   payOrder: (params: PayOrderParams) => Promise<{
@@ -1306,17 +1337,40 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       });
   }
 
-  function dispatchAutoKitchenPrints(
+  async function dispatchAutoKitchenPrints(
     order: PersistedOrderRecord,
-    batchId: string
-  ): void {
-    const { autoPrintKitchenOnSend, printers, catalog, storeProfile, lanConfig } =
-      get();
-    if (!autoPrintKitchenOnSend || !catalog || printers.length === 0) return;
+    batchId: string | null,
+    options?: {
+      force?: boolean;
+      isReprint?: boolean;
+      roundPrintModeOverride?: KitchenRoundPrintMode;
+    }
+  ): Promise<KitchenPrintDispatchSummary> {
+    const emptySummary: KitchenPrintDispatchSummary = {
+      attempted: false,
+      okCount: 0,
+      printerNames: [],
+      failed: [],
+    };
+    const {
+      autoPrintKitchenOnSend,
+      printers,
+      catalog,
+      storeProfile,
+      lanConfig,
+      posLayoutPrefs,
+    } = get();
+    if ((!autoPrintKitchenOnSend && !options?.force) || !catalog || printers.length === 0) {
+      return emptySummary;
+    }
 
     const diningOptionName = catalog.diningOptions.find(
       (d) => d.id === order.diningOptionId
     )?.name;
+    const roundPrintMode: KitchenRoundPrintMode =
+      options?.roundPrintModeOverride ??
+      posLayoutPrefs.kitchenRoundPrintMode ??
+      'NEW_ONLY';
     const jobs = buildKitchenPrintJobs({
       printers,
       order,
@@ -1325,27 +1379,52 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       diningOptionName,
       batchId,
       currentDeviceCode: lanConfig.deviceCode,
+      roundPrintMode,
+      isReprint: options?.isReprint ?? false,
     });
+    if (jobs.length === 0) {
+      return emptySummary;
+    }
+
+    const okPrinterNames = new Set<string>();
+    const failed: { printerName: string; error: string }[] = [];
+    let okCount = 0;
+
     for (const job of jobs) {
-      if (job.printer.connectionType === 'BLUETOOTH') {
-        void printViaBluetoothOrHost({
-          address: job.printer.address,
-          payloadBase64: job.payloadBase64,
-          hubWsUrl: lanConfig.hubUrl,
-          lanEnabled: lanConfig.enabled,
-          preferHostRelay:
-            (job.printer.printerScope ?? 'SHARED') === 'SHARED' &&
-            lanConfig.networkRole === 'CLIENT',
-        });
+      const res =
+        job.printer.connectionType === 'BLUETOOTH'
+          ? await printViaBluetoothOrHost({
+              address: job.printer.address,
+              payloadBase64: job.payloadBase64,
+              hubWsUrl: lanConfig.hubUrl,
+              lanEnabled: lanConfig.enabled,
+              preferHostRelay:
+                (job.printer.printerScope ?? 'SHARED') === 'SHARED' &&
+                lanConfig.networkRole === 'CLIENT',
+            })
+          : await printViaLanHub({
+              hubWsUrl: lanConfig.hubUrl,
+              host: job.printer.address,
+              port: job.printer.port,
+              payloadBase64: job.payloadBase64,
+            });
+      if (res.ok) {
+        okCount += 1;
+        okPrinterNames.add(job.printer.name);
       } else {
-        void printViaLanHub({
-          hubWsUrl: lanConfig.hubUrl,
-          host: job.printer.address,
-          port: job.printer.port,
-          payloadBase64: job.payloadBase64,
+        failed.push({
+          printerName: job.printer.name,
+          error: res.error ?? 'No se pudo conectar con la impresora.',
         });
       }
     }
+
+    return {
+      attempted: true,
+      okCount,
+      printerNames: Array.from(okPrinterNames),
+      failed,
+    };
   }
 
   function persistUiPrefs(): void {
@@ -3446,6 +3525,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       customerId,
       clearActiveAfterSave = true,
       sendDraftsToKitchen = true,
+      onPrintResult,
     }) => {
       const { activeOrderId, catalog, kdsMode, orders, customers } = get();
       if (!catalog) {
@@ -3540,7 +3620,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       await persistUpdatedOrder(order, events);
       if (dispatchedBatchId) {
-        dispatchAutoKitchenPrints(order, dispatchedBatchId);
+        const printSummary = await dispatchAutoKitchenPrints(order, dispatchedBatchId);
+        onPrintResult?.(printSummary, order, dispatchedBatchId);
       }
 
       if (clearActiveAfterSave) {
@@ -4122,8 +4203,150 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       await persistUpdatedOrder(updatedOrder);
     },
 
+    replaceDraftComboItem: async (
+      orderId,
+      parentItemId,
+      {
+        comboProductId,
+        comboVariantId,
+        slotSelections,
+        quantity = 1,
+        notes = null,
+        seatNumber,
+        courseNumber,
+      }
+    ) => {
+      const { catalog, orders } = get();
+      if (!catalog) throw new Error('Catálogo no disponible.');
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) throw new Error('Pedido no encontrado.');
+      const existingParent = order.items.find((i) => i.id === parentItemId);
+      if (!existingParent || existingParent.prepStatus !== 'DRAFT') {
+        throw new Error('Solo se pueden modificar combos antes de enviarlos a cocina.');
+      }
+
+      const comboMeta = catalog.products.find((p) => p.product.id === comboProductId);
+      const comboVariant = catalog.variants.find((v) => v.id === comboVariantId);
+      if (!comboMeta || !comboVariant) {
+        throw new Error('Combo no encontrado.');
+      }
+
+      const activeDiningOption = catalog.diningOptions.find(
+        (d) => d.id === order.diningOptionId
+      );
+      const markupBps = activeDiningOption?.priceMarkupBps ?? 0;
+      const effectiveComboVariant =
+        markupBps > 0
+          ? {
+              ...comboVariant,
+              defaultPriceCents: applyChannelPriceMarkupCents(
+                comboVariant.defaultPriceCents,
+                markupBps
+              ),
+            }
+          : comboVariant;
+      const productsById = new Map(catalog.products.map((p) => [p.product.id, p.product]));
+      const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+      const modifierGroupIdsByProductId = new Map<string, string[]>();
+      for (const link of [...catalog.productModifierGroups].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      )) {
+        const list = modifierGroupIdsByProductId.get(link.productId) ?? [];
+        list.push(link.modifierGroupId);
+        modifierGroupIdsByProductId.set(link.productId, list);
+      }
+
+      const built = buildComboOrderItems({
+        orderId: order.id,
+        storeId: catalog.storeId,
+        diningOptionId: order.diningOptionId,
+        comboProduct: comboMeta.product,
+        comboVariant: effectiveComboVariant,
+        notes,
+        slots: catalog.comboSlots,
+        slotOptions: catalog.comboSlotOptions,
+        slotSelections,
+        productsById,
+        variantsById,
+        overrides: catalog.overrides,
+        modifierGroupIdsByProductId,
+        modifierGroups: catalog.modifierGroups,
+        modifiers: catalog.modifiers,
+        idGenerator: createUuid,
+      });
+
+      const preservedSeat = seatNumber ?? existingParent.seatNumber;
+      const preservedCourse = courseNumber ?? existingParent.courseNumber;
+      const preservedDiscount = existingParent.discountCents;
+      const repeatCount = Math.max(1, Math.min(20, Math.trunc(quantity)));
+      const rebuiltItems: OrderItemDraft[] = [];
+
+      const applyParentMeta = (items: OrderItemDraft[]) =>
+        items.map((it) => {
+          if (it.parentItemId === null) {
+            const totalCents = Math.max(0, it.totalCents - Math.min(it.totalCents, preservedDiscount));
+            return {
+              ...it,
+              seatNumber: preservedSeat,
+              courseNumber: preservedCourse,
+              discountCents: preservedDiscount,
+              totalCents,
+            };
+          }
+          return {
+            ...it,
+            seatNumber: preservedSeat,
+            courseNumber: preservedCourse,
+          };
+        });
+
+      rebuiltItems.push(...applyParentMeta(built.allItems));
+      for (let i = 1; i < repeatCount; i += 1) {
+        const extra = buildComboOrderItems({
+          orderId: order.id,
+          storeId: catalog.storeId,
+          diningOptionId: order.diningOptionId,
+          comboProduct: comboMeta.product,
+          comboVariant: effectiveComboVariant,
+          notes,
+          slots: catalog.comboSlots,
+          slotOptions: catalog.comboSlotOptions,
+          slotSelections,
+          productsById,
+          variantsById,
+          overrides: catalog.overrides,
+          modifierGroupIdsByProductId,
+          modifierGroups: catalog.modifierGroups,
+          modifiers: catalog.modifiers,
+          idGenerator: createUuid,
+        });
+        rebuiltItems.push(
+          ...extra.allItems.map((it) => ({
+            ...it,
+            seatNumber: preservedSeat,
+            courseNumber: preservedCourse,
+          }))
+        );
+      }
+
+      const firstParentIndex = order.items.findIndex((i) => i.id === parentItemId);
+      const remaining = order.items.filter(
+        (i) => i.id !== parentItemId && i.parentItemId !== parentItemId
+      );
+      const insertAt = Math.min(Math.max(0, firstParentIndex), remaining.length);
+      const nextItems = [
+        ...remaining.slice(0, insertAt),
+        ...rebuiltItems,
+        ...remaining.slice(insertAt),
+      ];
+
+      const updatedOrder = recomputeOrderRecord(order, nextItems);
+      await persistUpdatedOrder(updatedOrder);
+    },
+
     updateOrderItem: async (orderId, itemId, patch) => {
-      const order = get().orders.find((o) => o.id === orderId);
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
       if (!order) return;
 
       const target = order.items.find((i) => i.id === itemId);
@@ -4149,8 +4372,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         }
         if (item.id !== itemId) return item;
 
+        const canEditConfig = item.prepStatus === 'DRAFT' && !isComboParent;
         const nextQty =
-          patch.quantity !== undefined && item.prepStatus === 'DRAFT' && !isComboParent
+          patch.quantity !== undefined && canEditConfig
             ? Math.max(1, Math.trunc(patch.quantity))
             : item.quantity;
         const nextNotes = patch.notes !== undefined ? patch.notes : item.notes;
@@ -4167,23 +4391,87 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             ? Math.max(1, Math.min(3, Math.trunc(patch.courseNumber)))
             : item.courseNumber;
 
-        const updatedModifiers = item.modifiers.map((m) => ({
-          ...m,
-          totalPriceDeltaCents: calculateModifierLineCents(
-            m.unitPriceDeltaCents,
-            m.quantity,
-            nextQty
-          ),
-        }));
-        const modSum = updatedModifiers.reduce(
+        let nextVariantId = item.variantId;
+        let nextVariantName = item.variantNameSnapshot;
+        let nextUnitPriceCents = item.unitPriceCents;
+        let nextStationId = item.stationId;
+        let nextUnitCostCents = item.unitCostCents;
+        let nextModifiers = item.modifiers;
+
+        if (canEditConfig && catalog && patch.variantId && patch.variantId !== item.variantId) {
+          const nextVariant = catalog.variants.find(
+            (v) => v.id === patch.variantId && v.productId === item.productId
+          );
+          if (nextVariant) {
+            const resolved = resolveVariantConfig(
+              nextVariant,
+              catalog.overrides,
+              catalog.storeId,
+              order.diningOptionId
+            );
+            const activeDiningOption = catalog.diningOptions.find(
+              (d) => d.id === order.diningOptionId
+            );
+            nextVariantId = nextVariant.id;
+            nextVariantName =
+              [nextVariant.option1Value, nextVariant.option2Value]
+                .filter(Boolean)
+                .join(' / ') || null;
+            nextStationId = resolved.stationId;
+            if (nextVariant.pricingType !== 'VARIABLE') {
+              nextUnitPriceCents = applyChannelPriceMarkupCents(
+                resolved.priceCents,
+                activeDiningOption?.priceMarkupBps
+              );
+            }
+            nextUnitCostCents = nextVariant.costCents;
+          }
+        }
+
+        if (canEditConfig && catalog && patch.modifierInputs !== undefined) {
+          const attachedGroupIds = catalog.productModifierGroups
+            .filter((link) => link.productId === item.productId)
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((link) => link.modifierGroupId);
+          nextModifiers = resolveEffectiveModifiers({
+            orderItemId: item.id,
+            itemQuantity: nextQty,
+            attachedGroupIds,
+            modifierGroups: catalog.modifierGroups,
+            modifiers: catalog.modifiers,
+            groupInputs: patch.modifierInputs,
+            idGenerator: createUuid,
+          });
+          const modCostSum = nextModifiers.reduce((s, m) => s + m.costDeltaCents, 0);
+          const baseVariant = catalog.variants.find((v) => v.id === nextVariantId);
+          nextUnitCostCents =
+            (baseVariant?.costCents ?? item.unitCostCents) +
+            Math.round(modCostSum / nextQty);
+        } else {
+          nextModifiers = item.modifiers.map((m) => ({
+            ...m,
+            totalPriceDeltaCents: calculateModifierLineCents(
+              m.unitPriceDeltaCents,
+              m.quantity,
+              nextQty
+            ),
+          }));
+        }
+
+        const modSum = nextModifiers.reduce(
           (s, m) => s + m.totalPriceDeltaCents,
           0
         );
-        const gross = item.unitPriceCents * nextQty + modSum;
+        const gross = nextUnitPriceCents * nextQty + modSum;
         const totalCents = Math.max(0, gross - Math.min(gross, nextDiscount));
 
         return {
           ...item,
+          variantId: nextVariantId,
+          variantNameSnapshot: nextVariantName,
+          stationId: nextStationId,
+          unitPriceCents: nextUnitPriceCents,
+          unitCostCents: nextUnitCostCents,
           quantity: nextQty,
           seatNumber: nextSeat,
           courseNumber: nextCourse,
@@ -4191,7 +4479,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           discountCents: nextDiscount,
           totalCents,
           allocatedPriceCents: isComboParent ? item.allocatedPriceCents : totalCents,
-          modifiers: updatedModifiers,
+          modifiers: nextModifiers,
+          hasAllergy: nextModifiers.some((m) => m.isAllergy),
         };
       });
 
@@ -4305,7 +4594,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       await persistUpdatedOrder(updatedOrder, dispatched.events);
-      dispatchAutoKitchenPrints(updatedOrder, dispatched.batch.id);
+      await dispatchAutoKitchenPrints(updatedOrder, dispatched.batch.id);
     },
 
     sendWaiterRoundToKitchen: async (orderId) => {
@@ -4346,7 +4635,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       await persistUpdatedOrder(updatedOrder, dispatched.events);
-      dispatchAutoKitchenPrints(updatedOrder, dispatched.batch.id);
+      const printSummary = await dispatchAutoKitchenPrints(
+        updatedOrder,
+        dispatched.batch.id
+      );
 
       const comboParentIds = new Set(
         dispatched.updatedItems
@@ -4363,9 +4655,28 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       return {
         batchNumber: dispatched.batch.batchNumber,
+        batchId: dispatched.batch.id,
         firedCount,
         heldCount,
+        printSummary,
       };
+    },
+
+    printKitchenOrderNow: async (orderId, params) => {
+      const order = get().orders.find((o) => o.id === orderId);
+      if (!order) {
+        return {
+          attempted: true,
+          okCount: 0,
+          printerNames: [],
+          failed: [{ printerName: 'Impresora', error: 'Pedido no encontrado.' }],
+        };
+      }
+      return dispatchAutoKitchenPrints(order, params?.batchId ?? null, {
+        force: true,
+        isReprint: params?.isReprint ?? false,
+        roundPrintModeOverride: params?.roundPrintModeOverride,
+      });
     },
 
     fireOrderCourse: async (orderId, courseNumber) => {

@@ -2379,6 +2379,27 @@ html[data-theme='dark'] .wa-ready-title {
   gap: 10px;
 }
 
+.cart-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cart-edit-btn {
+  border: none;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 5px 11px;
+}
+
+.cart-edit-btn:hover {
+  opacity: 0.88;
+}
+
 .cart-remove-btn {
   border: none;
   background: transparent;
