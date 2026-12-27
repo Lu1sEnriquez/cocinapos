@@ -1216,12 +1216,8 @@
   }
 
   function generateWebOrderRef() {
-    var timePart = Date.now().toString(36).slice(-2).toUpperCase();
-    var randPart = Math.floor(Math.random() * 1296)
-      .toString(36)
-      .toUpperCase()
-      .padStart(2, '0');
-    return 'W' + timePart + randPart;
+    var num = 1000 + Math.floor(Math.random() * 9000);
+    return String(num);
   }
 
   // =========================================================================
@@ -4989,13 +4985,7 @@
     }
     if (form.orderType === 'delivery') {
       if (deliverySummary.zone) {
-        lines.push(
-          '*Colonia:* ' +
-            deliverySummary.zone.name +
-            (effectiveDeliveryFeeCents > 0
-              ? ' (+' + formatCents(effectiveDeliveryFeeCents) + ')'
-              : ' (Envío gratis)'),
-        );
+        lines.push('*Colonia:* ' + deliverySummary.zone.name);
       }
       var dirLine = form.address.trim();
       if (form.references && form.references.trim()) {
