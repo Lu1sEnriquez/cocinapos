@@ -1416,9 +1416,32 @@ export function OnlineMenuPanel({
           </View>
 
           <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              WhatsApp para pedidos
-            </Text>
+            <View style={styles.urlHeaderRow}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                WhatsApp para pedidos
+              </Text>
+              {storeProfile.phone.trim().length > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    const digits = sanitizeWhatsappPhone(storeProfile.phone);
+                    if (digits) {
+                      setWhatsappInput(digits);
+                      onToast('Teléfono de la tienda copiado a WhatsApp');
+                    }
+                  }}
+                  style={[
+                    styles.tpvSyncChip,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  <Text style={[styles.tpvSyncChipText, { color: colors.primary }]}>
+                    Usar tel. de tienda
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             <TextInput
               value={whatsappInput}
               onChangeText={(txt) => setWhatsappInput(sanitizeWhatsappPhone(txt))}
@@ -1434,6 +1457,10 @@ export function OnlineMenuPanel({
                 },
               ]}
             />
+            <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
+              A este número llegan los pedidos armados desde el menú web y el
+              botón de WhatsApp. Incluye código de país (ej. 52 en México).
+            </Text>
           </View>
 
           <View style={styles.field}>

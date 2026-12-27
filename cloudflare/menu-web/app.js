@@ -1751,10 +1751,10 @@
 
     var cartEnabled = isCartEnabled();
     var safeImg = sanitizeImageUrl(product.imageUrl);
-    var bodyParts = [];
+    var leftParts = [];
 
     if (safeImg) {
-      bodyParts.push(
+      leftParts.push(
         '<div class="modal-product-hero-wrap">' +
           '<img src="' +
           escapeHtml(safeImg) +
@@ -1766,9 +1766,11 @@
       );
     }
 
-    var contentParts = [];
-    contentParts.push(
-      '<div class="modal-product-header-block">' +
+    var priceSummary = getProductPriceSummary(product);
+    leftParts.push(
+      '<div class="modal-product-summary' +
+        (safeImg ? '' : ' no-image') +
+        '">' +
         '<div class="modal-product-title-row">' +
         '<h2 id="product-modal-title" class="modal-title">' +
         escapeHtml(product.name) +
@@ -1777,11 +1779,17 @@
           ? '<span class="product-combo-tag">Combo</span>'
           : '') +
         '</div>' +
+        '<div class="product-price" style="font-size:1.06rem;color:var(--primary)">' +
+        (priceSummary.fromPrefix ? '<span class="product-price-prefix">Desde</span>' : '') +
+        escapeHtml(formatCents(priceSummary.priceCents)) +
+        '</div>' +
         (product.description
           ? '<p class="modal-desc">' + escapeHtml(product.description) + '</p>'
           : '') +
         '</div>',
     );
+
+    var contentParts = [];
 
     var variants = getProductVariants(product);
     if (variants.length > 1) {
@@ -1931,15 +1939,17 @@
       contentParts.push('<div class="form-error">' + escapeHtml(draft.error) + '</div>');
     }
 
-    bodyParts.push(
-      '<div class="modal-product-content' +
-        (safeImg ? '' : ' no-image') +
-        '">' +
-        contentParts.join('') +
-        '</div>',
-    );
-
-    els.productModalBody.innerHTML = bodyParts.join('');
+    els.productModalBody.innerHTML =
+      '<div class="modal-product-layout' +
+      (safeImg ? '' : ' no-image-layout') +
+      '">' +
+      '<div class="modal-product-left">' +
+      leftParts.join('') +
+      '</div>' +
+      '<div class="modal-product-options-col">' +
+      contentParts.join('') +
+      '</div>' +
+      '</div>';
 
     var unitCents = computeDraftUnitPrice();
     var lineTotalCents = unitCents * draft.quantity;
@@ -2204,6 +2214,7 @@
       '<div class="field"><label>Tipo de pedido</label>' +
       segmentsHtml +
       '</div>' +
+      '<div class="cart-form-grid">' +
       '<div class="field">' +
       '<label for="checkout-name">Tu nombre *</label>' +
       '<input id="checkout-name" type="text" maxlength="80" placeholder="¿A nombre de quién?" value="' +
@@ -2211,6 +2222,7 @@
       '" />' +
       '</div>' +
       extraFieldsHtml +
+      '</div>' +
       '<div class="field">' +
       '<label for="checkout-notes">Notas para el restaurante (opcional)</label>' +
       '<textarea id="checkout-notes" maxlength="240" placeholder="Ej. Pago con billete de $500, cubiertos, salsa roja...">' +
