@@ -22,11 +22,12 @@ import {
   QrCode,
   Save,
   Share2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -52,13 +53,13 @@ import {
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
   isLegacyPlaceholderMenuUrl,
-  MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuFeaturedPromo,
   mergeOnlineMenuQrStyle,
   normalizeOnlineMenuLayoutMode,
   normalizeOnlineMenuThemePreset,
   ONLINE_MENU_THEME_PRESETS,
+  QR_ERROR_CORRECTION_LEVELS,
   resolveDefaultOnlineMenuApiUrl,
   resolveDefaultOnlineMenuBaseUrl,
   sanitizeMenuSlug,
@@ -69,6 +70,7 @@ import {
   type OnlineMenuQrStyle,
   type OnlineMenuThemePreset,
   type QrDotStyle,
+  type QrErrorCorrectionLevel,
   type QrEyeStyle,
 } from '@/domain/online-menu/onlineMenu';
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -78,7 +80,7 @@ import { pickImageWithDimensionsAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
 import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
 import { OnlineMenuTourModal } from './OnlineMenuTourModal';
-import { StyledQrCode } from './StyledQrCode';
+import { buildQrMatrixData, StyledQrCode } from './StyledQrCode';
 import { WhatsappPhoneInput } from './WhatsappPhoneInput';
 
 const QR_DOT_STYLES: { value: QrDotStyle; label: string }[] = [
@@ -231,8 +233,24 @@ export function OnlineMenuPanel({
     config.publishEndpointUrl
   );
   const [showAdvancedServer, setShowAdvancedServer] = useState(false);
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(1);
   const [tourVisible, setTourVisible] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'CARD' | 'NFC' | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  const flashCopied = (target: 'CARD' | 'NFC') => {
+    setCopiedTarget(target);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => {
+      setCopiedTarget((curr) => (curr === target ? null : curr));
+    }, 2000);
+  };
 
   const detectedLocalHost = useMemo(
     () => resolveDetectedLocalHost(localDeviceIp),
@@ -300,11 +318,57 @@ export function OnlineMenuPanel({
     [effectivePublicBaseUrl, config.slug, selectedTable]
   );
 
+  const wizardSlug = useMemo(
+    () => sanitizeMenuSlug(slugInput) || 'mi-negocio',
+    [slugInput]
+  );
+
+  const wizardQrUrl = useMemo(
+    () => buildPublicMenuUrl(effectivePublicBaseUrl, wizardSlug),
+    [effectivePublicBaseUrl, wizardSlug]
+  );
+
+  const qrMatrixSize = useMemo(() => {
+    const info = buildQrMatrixData(
+      targetQrUrl,
+      qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
+      qrStyleDraft.errorCorrectionLevel
+    );
+    return info?.count ?? null;
+  }, [
+    targetQrUrl,
+    qrStyleDraft.showLogo,
+    storeProfile.logoUrl,
+    qrStyleDraft.errorCorrectionLevel,
+  ]);
+
+  const wizardQrMatrixSize = useMemo(() => {
+    const info = buildQrMatrixData(
+      wizardQrUrl,
+      qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
+      qrStyleDraft.errorCorrectionLevel
+    );
+    return info?.count ?? null;
+  }, [
+    wizardQrUrl,
+    qrStyleDraft.showLogo,
+    storeProfile.logoUrl,
+    qrStyleDraft.errorCorrectionLevel,
+  ]);
+
   const hasLicense = config.licenseKey.trim().length > 0;
+  const maskedLicenseTail = useMemo(() => {
+    const clean = config.licenseKey.trim().toUpperCase();
+    if (!clean) return '';
+    return clean.length > 4 ? `••••${clean.slice(-4)}` : clean;
+  }, [config.licenseKey]);
   const hasValidSlug = sanitizeMenuSlug(config.slug).length > 0;
   const canPublish = hasLicense && hasValidSlug && snapshotPreview.ok && !publishing;
   const sizeKb = Math.max(1, Math.ceil(snapshotPreview.bytes / 1024));
-  const maxKb = Math.floor(MAX_ONLINE_MENU_BYTES / 1000);
+  const shortPublicPath = `/${sanitizeMenuSlug(config.slug) || 'mi-negocio'}`;
+  const shortQrPath = selectedTable
+    ? `${shortPublicPath} · ${selectedTable.name}`
+    : shortPublicPath;
 
   const savedThemePreset = normalizeOnlineMenuThemePreset(config.themePreset);
   const savedLayoutMode = normalizeOnlineMenuLayoutMode(config.layoutMode);
@@ -495,7 +559,7 @@ export function OnlineMenuPanel({
 
   const openQrModal = () => {
     setQrStyleDraft(savedQrStyle);
-    setShowStyleControls(false);
+    setShowStyleControls(true);
     setActiveModal('QR');
   };
 
@@ -505,10 +569,15 @@ export function OnlineMenuPanel({
     setWhatsappInput(config.whatsappPhone);
     setBusinessHoursInput(config.businessHours);
     setThemePresetDraft(savedThemePreset);
+    setLayoutModeDraft(savedLayoutMode);
+    setQrStyleDraft(savedQrStyle);
+    setCustomPrimaryColorDraft(config.customPrimaryColor ?? null);
+    setHeroBannerDraft(config.heroBannerUrl ?? null);
     setPublicBaseUrlInput(effectivePublicBaseUrl);
     setPublishEndpointInput(effectivePublishEndpointUrl);
     setShowAdvancedServer(false);
-    setWizardStep(config.licenseKey.trim() ? 2 : 1);
+    // Start at Step 1 so the user can always confirm their saved key right away.
+    setWizardStep(1);
     setActiveModal('CONNECTION');
   };
 
@@ -555,29 +624,72 @@ export function OnlineMenuPanel({
     }
   };
 
-  const handleCopyOrShareMenuLink = async (urlToShare?: string) => {
-    const target = urlToShare || config.lastPublishedUrl || liveMenuUrl;
+  const handleCopyMenuLink = async (urlToCopy?: string, target: 'CARD' | 'NFC' = 'CARD') => {
+    const url = urlToCopy || config.lastPublishedUrl || liveMenuUrl;
     if (
       Platform.OS === 'web' &&
       typeof navigator !== 'undefined' &&
       navigator.clipboard?.writeText
     ) {
       try {
-        await navigator.clipboard.writeText(target);
-        onToast('Enlace copiado al portapapeles');
+        await navigator.clipboard.writeText(url);
+        flashCopied(target);
+        onToast(
+          target === 'NFC'
+            ? 'URL copiada lista para grabar en etiqueta NFC'
+            : 'Enlace copiado al portapapeles'
+        );
         return;
       } catch {
-        // Fall through
+        // Fall through to share sheet
       }
     }
     try {
       await Share.share({
-        title: `Menú digital de ${storeProfile.organizationName}`,
-        message: `Mira nuestro menú digital y haz tu pedido: ${target}`,
-        url: target,
+        title:
+          target === 'NFC'
+            ? `URL NFC · ${storeProfile.organizationName}`
+            : `Menú digital de ${storeProfile.organizationName}`,
+        message: url,
+        url,
       });
+      flashCopied(target);
     } catch {
-      onToast('No se pudo compartir el enlace');
+      onToast('No se pudo copiar o compartir el enlace');
+    }
+  };
+
+  const handleShareMenuLink = async (urlToShare?: string, tableLabel?: string | null) => {
+    const target = urlToShare || config.lastPublishedUrl || liveMenuUrl;
+    const title = tableLabel
+      ? `Menú digital — ${tableLabel}`
+      : `Menú digital de ${storeProfile.organizationName}`;
+    const message = tableLabel
+      ? `Consulta el menú de ${storeProfile.organizationName} (${tableLabel}): ${target}`
+      : `Mira nuestro menú digital y haz tu pedido por WhatsApp: ${target}`;
+
+    if (Platform.OS === 'web') {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.share) {
+          await navigator.share({ title, text: message, url: target });
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(target);
+          flashCopied('CARD');
+          onToast('Enlace copiado para compartir');
+          return;
+        }
+      } catch {
+        // Fall through
+      }
+      onToast('No se pudo compartir en este navegador');
+      return;
+    }
+    try {
+      await Share.share({ title, message, url: target });
+    } catch {
+      onToast('No se pudo abrir el menú de compartir');
     }
   };
 
@@ -591,6 +703,8 @@ export function OnlineMenuPanel({
       whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
       businessHours: businessHoursInput.trim(),
       themePreset: themePresetDraft,
+      layoutMode: layoutModeDraft,
+      qrStyle: mergeOnlineMenuQrStyle(qrStyleDraft),
       publicBaseUrl:
         publicBaseUrlInput.trim() || resolveDefaultOnlineMenuBaseUrl(),
       publishEndpointUrl:
@@ -654,63 +768,402 @@ export function OnlineMenuPanel({
   };
 
   const handleShareUrl = async () => {
-    const label = selectedTable
-      ? `Menú digital — ${selectedTable.name}`
-      : `Menú digital de ${storeProfile.organizationName}`;
-    if (Platform.OS === 'web') {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.share) {
-          await navigator.share({ title: label, url: targetQrUrl });
-          return;
-        }
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(targetQrUrl);
-          onToast('Enlace copiado al portapapeles');
-          return;
-        }
-      } catch {
-        // Fallback notice below
-      }
-      onToast('Selecciona y copia el enlace debajo del QR');
-      return;
-    }
-
-    try {
-      await Share.share({
-        title: label,
-        message: `${label}\n${targetQrUrl}`,
-        url: targetQrUrl,
-      });
-    } catch {
-      onToast('No se pudo abrir el menú de compartir');
-    }
+    await handleShareMenuLink(targetQrUrl, selectedTable?.name ?? null);
   };
 
   const handleCopyForNfc = async () => {
-    if (
-      Platform.OS === 'web' &&
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard?.writeText
-    ) {
-      try {
-        await navigator.clipboard.writeText(targetQrUrl);
-        onToast('URL copiada lista para grabar en etiqueta NFC');
-        return;
-      } catch {
-        // Fall through
-      }
-    }
-
-    if (Platform.OS !== 'web') {
-      try {
-        await Share.share({ message: targetQrUrl, url: targetQrUrl });
-        return;
-      } catch {
-        // Fall through
-      }
-    }
-    onToast('Mantén presionada la URL debajo del QR para copiarla en NFC');
+    await handleCopyMenuLink(targetQrUrl, 'NFC');
   };
+
+  const renderEclSelector = (
+    currentLevel: QrErrorCorrectionLevel,
+    hasLogoEnabled: boolean,
+    matrixSize: number | null,
+    onSelect: (level: QrErrorCorrectionLevel) => void,
+    chipSurfaceBg: string
+  ) => {
+    const activeMeta =
+      QR_ERROR_CORRECTION_LEVELS.find((o) => o.level === currentLevel) ??
+      QR_ERROR_CORRECTION_LEVELS[1];
+    const warnLowWithLogo =
+      hasLogoEnabled && (currentLevel === 'L' || currentLevel === 'M');
+    return (
+      <View style={styles.field}>
+        <View style={styles.urlHeaderRow}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <ShieldCheck size={14} color={colors.primary} />
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Nivel de seguridad QR
+            </Text>
+          </View>
+          {matrixSize ? (
+            <View
+              style={[
+                styles.matrixBadge,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}>
+              <Text style={[styles.matrixBadgeText, { color: colors.primary }]}>
+                {matrixSize}×{matrixSize} cuadros
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.eclRow}>
+          {QR_ERROR_CORRECTION_LEVELS.map((opt) => {
+            const active = currentLevel === opt.level;
+            return (
+              <Pressable
+                key={opt.level}
+                onPress={() => onSelect(opt.level)}
+                style={[
+                  styles.eclChip,
+                  {
+                    backgroundColor: active ? colors.primary : chipSurfaceBg,
+                    borderColor: active ? colors.primary : colors.borderStrong,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.eclChipCode,
+                    { color: active ? '#FFFFFF' : colors.primary },
+                  ]}>
+                  {opt.level}
+                </Text>
+                <Text
+                  style={[
+                    styles.eclChipLabel,
+                    { color: active ? '#FFFFFF' : colors.ink },
+                  ]}>
+                  {opt.shortLabel}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
+          {activeMeta.hint}
+        </Text>
+
+        {warnLowWithLogo ? (
+          <View
+            style={[
+              styles.alertBox,
+              {
+                backgroundColor: colors.warningSoft,
+                borderColor: colors.warningBorder,
+                paddingVertical: 8,
+              },
+            ]}>
+            <AlertTriangle size={14} color={colors.warning} />
+            <Text
+              style={[
+                styles.alertText,
+                { color: colors.warning, fontSize: 11.5 },
+              ]}>
+              Con logo al centro recomendamos <Text style={{ fontWeight: '800' }}>Alta (Q)</Text> o <Text style={{ fontWeight: '800' }}>Máxima (H)</Text> para que cualquier cámara lo lea rápido.
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  const renderPhonePreview = (compact = false) => (
+    <View
+      style={[
+        styles.phoneFrame,
+        {
+          backgroundColor: previewThemeMeta.bgColor,
+          borderColor: colors.borderStrong,
+        },
+      ]}>
+      <View
+        style={[
+          styles.phoneCover,
+          {
+            backgroundColor: effectivePreviewPrimary,
+            height: compact ? 48 : 62,
+          },
+        ]}>
+        {previewBannerSource ? (
+          <Image
+            source={previewBannerSource}
+            style={styles.phoneCoverImg}
+            contentFit="cover"
+          />
+        ) : null}
+        <View style={styles.phoneCoverOverlay} />
+      </View>
+
+      <View
+        style={[
+          styles.phoneHeroCard,
+          {
+            backgroundColor: previewThemeMeta.surfaceColor,
+            borderColor: previewThemeMeta.isDark
+              ? 'rgba(255,255,255,0.12)'
+              : 'rgba(0,0,0,0.08)',
+          },
+        ]}>
+        <Text
+          style={[styles.phoneStoreName, { color: previewThemeMeta.inkColor }]}
+          numberOfLines={1}>
+          {storeProfile.organizationName}
+        </Text>
+        <Text
+          style={[styles.phoneStoreSub, { color: effectivePreviewPrimary }]}
+          numberOfLines={1}>
+          {storeProfile.storeName} ·{' '}
+          {businessHoursInput || config.businessHours || 'Abierto hoy'}
+        </Text>
+
+        <View style={styles.phoneCtaRow}>
+          {(whatsappInput || config.whatsappPhone) ? (
+            <View style={styles.phoneWaPill}>
+              <Text style={styles.phoneWaPillText}>WhatsApp</Text>
+            </View>
+          ) : null}
+          <View
+            style={[
+              styles.phoneCatPillActive,
+              { backgroundColor: effectivePreviewPrimary },
+            ]}>
+            <Text
+              style={[
+                styles.phoneCatPillText,
+                { color: previewThemeMeta.isDark ? '#111113' : '#FFFFFF' },
+              ]}>
+              Todos
+            </Text>
+          </View>
+          {previewCategories.slice(0, 2).map((cat) => (
+            <View
+              key={cat.id}
+              style={[
+                styles.phoneCatPill,
+                {
+                  borderColor: previewThemeMeta.isDark
+                    ? 'rgba(255,255,255,0.16)'
+                    : 'rgba(0,0,0,0.1)',
+                },
+              ]}>
+              <View
+                style={[styles.phoneCatDot, { backgroundColor: cat.color }]}
+              />
+              <Text
+                style={[
+                  styles.phoneCatPillText,
+                  { color: previewThemeMeta.mutedColor },
+                ]}
+                numberOfLines={1}>
+                {cat.name}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {!compact && previewPromoProduct ? (
+        <View
+          style={[
+            styles.phoneFeaturedPromoCard,
+            {
+              backgroundColor: previewThemeMeta.surfaceColor,
+              borderColor: `${previewThemeMeta.accentColor}66`,
+            },
+          ]}>
+          {resolveProductImageSource(
+            promoDraft.imageUrl ?? previewPromoProduct.imageUrl
+          ) ? (
+            <View style={styles.phoneFeaturedPromoMedia}>
+              <Image
+                source={resolveProductImageSource(
+                  promoDraft.imageUrl ?? previewPromoProduct.imageUrl
+                )}
+                style={styles.phoneFeaturedPromoImg}
+                contentFit="cover"
+              />
+              <View
+                style={[
+                  styles.phoneFeaturedPromoBadge,
+                  { backgroundColor: previewThemeMeta.accentColor },
+                ]}>
+                <Text style={styles.phonePromoBadgeText}>
+                  {promoDraft.badgeText.trim() || 'PROMO'}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+          <View style={styles.phoneFeaturedPromoBody}>
+            <Text
+              style={[
+                styles.phoneFeaturedPromoEyebrow,
+                { color: previewThemeMeta.accentColor },
+              ]}>
+              PROMO DESTACADA
+            </Text>
+            <Text
+              style={[
+                styles.phoneItemTitle,
+                { color: previewThemeMeta.inkColor },
+              ]}
+              numberOfLines={1}>
+              {previewPromoProduct.name}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {parsedPromoOriginalPriceCents &&
+              parsedPromoOriginalPriceCents >
+                (previewPromoProduct.variants[0]?.priceCents ?? 0) ? (
+                <Text
+                  style={[
+                    styles.phoneOldPrice,
+                    { color: previewThemeMeta.mutedColor },
+                  ]}>
+                  {formatCurrencyCents(parsedPromoOriginalPriceCents)}
+                </Text>
+              ) : null}
+              <Text
+                style={[
+                  styles.phoneNewPrice,
+                  { color: previewThemeMeta.accentColor },
+                ]}>
+                {formatCurrencyCents(
+                  previewPromoProduct.variants[0]?.priceCents ?? 0
+                )}
+              </Text>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
+      <View
+        style={
+          layoutModeDraft === 'GRID' ? styles.phoneGridWrap : styles.phoneListWrap
+        }>
+        {previewSampleProducts
+          .slice(0, compact ? 2 : layoutModeDraft === 'GRID' ? 4 : 3)
+          .map((item) => {
+            const imgSource = resolveProductImageSource(item.imageUrl);
+            const priceCents = item.variants[0]?.priceCents ?? 0;
+            const hasMods = item.modifierGroupIds.length > 0;
+            return layoutModeDraft === 'GRID' ? (
+              <View
+                key={item.id}
+                style={[
+                  styles.phoneGridCard,
+                  {
+                    backgroundColor: previewThemeMeta.surfaceColor,
+                    borderColor: previewThemeMeta.isDark
+                      ? 'rgba(255,255,255,0.12)'
+                      : 'rgba(0,0,0,0.08)',
+                  },
+                ]}>
+                {imgSource ? (
+                  <Image
+                    source={imgSource}
+                    style={styles.phoneGridImg}
+                    contentFit="cover"
+                  />
+                ) : null}
+                <View style={styles.phoneGridBody}>
+                  <Text
+                    style={[
+                      styles.phoneItemTitle,
+                      { color: previewThemeMeta.inkColor },
+                    ]}
+                    numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.phoneItemPrice,
+                      { color: previewThemeMeta.primaryColor },
+                    ]}>
+                    {formatCurrencyCents(priceCents)}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View
+                key={item.id}
+                style={[
+                  styles.phoneListRow,
+                  {
+                    backgroundColor: previewThemeMeta.surfaceColor,
+                    borderColor: previewThemeMeta.isDark
+                      ? 'rgba(255,255,255,0.12)'
+                      : 'rgba(0,0,0,0.08)',
+                  },
+                ]}>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Text
+                      style={[
+                        styles.phoneItemTitle,
+                        { color: previewThemeMeta.inkColor },
+                      ]}
+                      numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    {item.productType === 'COMBO' ? (
+                      <View
+                        style={[
+                          styles.phoneMiniCombo,
+                          {
+                            backgroundColor: `${previewThemeMeta.accentColor}22`,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.phoneMiniComboText,
+                            { color: previewThemeMeta.accentColor },
+                          ]}>
+                          COMBO
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {hasMods ? (
+                    <View style={styles.phoneModTagsRow}>
+                      <View
+                        style={[
+                          styles.phoneModTag,
+                          { backgroundColor: '#EA580C1F' },
+                        ]}>
+                        <Text
+                          style={[styles.phoneModTagText, { color: '#C2410C' }]}>
+                          Personalizable
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.phoneItemPrice,
+                      { color: previewThemeMeta.inkColor },
+                    ]}>
+                    {formatCurrencyCents(priceCents)}
+                  </Text>
+                </View>
+                {imgSource ? (
+                  <Image
+                    source={imgSource}
+                    style={styles.phoneListThumb}
+                    contentFit="cover"
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+      </View>
+    </View>
+  );
 
   const renderModalShell = (
     visible: boolean,
@@ -884,21 +1337,84 @@ export function OnlineMenuPanel({
           ]}>
           <View style={styles.urlHeaderRow}>
             <Text style={[styles.urlCaption, { color: colors.inkMuted }]}>
-              Enlace público
+              Tu menú en línea
             </Text>
             <Text style={[styles.statMini, { color: colors.inkSecondary }]}>
               {snapshotPreview.productsCount}/{MAX_ONLINE_MENU_PRODUCTS} prod ·{' '}
-              {sizeKb} KB / {maxKb} KB
+              {sizeKb} KB
             </Text>
           </View>
-          <Text style={[styles.urlValue, { color: colors.primary }]} selectable>
-            {config.lastPublishedUrl || liveMenuUrl}
-          </Text>
-          {config.lastPublishedAt ? (
-            <Text style={[styles.metaSmall, { color: colors.inkSecondary }]}>
-              Última publicación: {formatPublishedAt(config.lastPublishedAt)}
-            </Text>
-          ) : null}
+
+          <View style={styles.slugStripRow}>
+            <View
+              style={[
+                styles.slugChip,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.borderStrong,
+                },
+              ]}>
+              <Globe size={13} color={colors.primary} />
+              <Text
+                style={[styles.slugChipText, { color: colors.ink }]}
+                numberOfLines={1}>
+                {shortPublicPath}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => void handleCopyMenuLink(undefined, 'CARD')}
+              style={({ pressed }) => [
+                styles.inlineCopyChip,
+                {
+                  borderColor:
+                    copiedTarget === 'CARD'
+                      ? colors.successBorder
+                      : colors.primaryBorder,
+                  backgroundColor:
+                    copiedTarget === 'CARD'
+                      ? colors.successSoft
+                      : pressed
+                        ? colors.primarySoft
+                        : colors.surface,
+                },
+              ]}>
+              {copiedTarget === 'CARD' ? (
+                <Check size={13} color={colors.success} />
+              ) : (
+                <Copy size={13} color={colors.primary} />
+              )}
+              <Text
+                style={[
+                  styles.inlineCopyChipText,
+                  {
+                    color:
+                      copiedTarget === 'CARD' ? colors.success : colors.primary,
+                  },
+                ]}>
+                {copiedTarget === 'CARD' ? 'Copiado' : 'Copiar'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.urlMetaRow}>
+            {hasLicense ? (
+              <View style={styles.savedKeyInline}>
+                <CheckCircle2 size={12} color={colors.success} />
+                <Text style={[styles.metaSmall, { color: colors.success, marginTop: 0 }]}>
+                  Clave guardada · {maskedLicenseTail}
+                </Text>
+              </View>
+            ) : (
+              <Text style={[styles.metaSmall, { color: colors.inkMuted, marginTop: 0 }]}>
+                Falta activar tu clave
+              </Text>
+            )}
+            {config.lastPublishedAt ? (
+              <Text style={[styles.metaSmall, { color: colors.inkSecondary, marginTop: 0 }]}>
+                Pub. {formatPublishedAt(config.lastPublishedAt)}
+              </Text>
+            ) : null}
+          </View>
         </View>
 
         {!snapshotPreview.ok ? (
@@ -924,11 +1440,24 @@ export function OnlineMenuPanel({
                 borderColor: colors.warningBorder,
               },
             ]}>
-            <AlertTriangle size={16} color={colors.warning} />
-            <Text style={[styles.alertText, { color: colors.warning }]}>
-              Se omitirán {snapshotPreview.skippedLocalImages} imagen(es) locales
-              al publicar en la web.
-            </Text>
+            <AlertTriangle size={16} color={colors.warning} style={{ marginTop: 2 }} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.alertText, { color: colors.warning, fontWeight: '800' }]}>
+                {snapshotPreview.skippedLocalImageNames.length === 1
+                  ? `Foto sin subir: ${snapshotPreview.skippedLocalImageNames[0]}`
+                  : `${snapshotPreview.skippedLocalImages} foto(s) aún no están en la nube`}
+              </Text>
+              <Text
+                style={[
+                  styles.alertText,
+                  { color: colors.inkSecondary, fontWeight: '600', fontSize: 11.5 },
+                ]}>
+                {snapshotPreview.skippedLocalImageNames.length > 1
+                  ? `${snapshotPreview.skippedLocalImageNames.slice(0, 3).join(', ')}${snapshotPreview.skippedLocalImageNames.length > 3 ? '…' : ''}. `
+                  : ''}
+                Solo está guardada en este equipo. Si publicas ahora se verá sin foto en la web (vuelve a elegirla desde Productos).
+              </Text>
+            </View>
           </View>
         ) : null}
 
@@ -973,7 +1502,7 @@ export function OnlineMenuPanel({
               {publishing
                 ? 'Publicando...'
                 : !hasLicense
-                  ? 'Activar y configurar menú'
+                  ? 'Configurar y activar menú'
                   : 'Publicar cambios'}
             </Text>
           </Pressable>
@@ -994,12 +1523,12 @@ export function OnlineMenuPanel({
             ]}>
             <ExternalLink size={15} color={colors.primary} />
             <Text style={[styles.quickActionText, { color: colors.ink }]}>
-              Visitar menú
+              Visitar
             </Text>
           </Pressable>
 
           <Pressable
-            onPress={() => void handleCopyOrShareMenuLink()}
+            onPress={() => void handleShareMenuLink()}
             style={({ pressed }) => [
               styles.quickActionBtn,
               {
@@ -1009,13 +1538,9 @@ export function OnlineMenuPanel({
                   : colors.surfaceSubtle,
               },
             ]}>
-            {Platform.OS === 'web' ? (
-              <Copy size={15} color={colors.primary} />
-            ) : (
-              <Share2 size={15} color={colors.primary} />
-            )}
+            <Share2 size={15} color={colors.primary} />
             <Text style={[styles.quickActionText, { color: colors.ink }]}>
-              {Platform.OS === 'web' ? 'Copiar link' : 'Compartir link'}
+              Compartir
             </Text>
           </Pressable>
 
@@ -1024,15 +1549,15 @@ export function OnlineMenuPanel({
             style={({ pressed }) => [
               styles.quickActionBtn,
               {
-                borderColor: colors.borderStrong,
+                borderColor: colors.primaryBorder,
                 backgroundColor: pressed
                   ? colors.primarySoft
                   : colors.surfaceSubtle,
               },
             ]}>
             <QrCode size={15} color={colors.primary} />
-            <Text style={[styles.quickActionText, { color: colors.ink }]}>
-              QR / Descargar
+            <Text style={[styles.quickActionText, { color: colors.primary }]}>
+              QR / Placas
             </Text>
           </Pressable>
         </View>
@@ -1129,12 +1654,12 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Activación del menú
+              Activación y asistente inicial
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
               {hasLicense
-                ? `Activo · ${config.licenseKey.trim().toUpperCase()}`
-                : 'Ingresa tu código de activación para publicar en línea'}
+                ? `Clave guardada · ${maskedLicenseTail} · Toca para revisar los 4 pasos`
+                : 'Configura clave, WhatsApp, estilo y QR en 4 pasos'}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -1148,285 +1673,7 @@ export function OnlineMenuPanel({
         'Elige cómo verán tus clientes la carta digital antes de publicarla.',
         <View style={styles.modalStack}>
           {/* Live Interactive Phone Mockup */}
-          <View
-            style={[
-              styles.phoneFrame,
-              {
-                backgroundColor: previewThemeMeta.bgColor,
-                borderColor: colors.borderStrong,
-              },
-            ]}>
-            <View
-              style={[
-                styles.phoneCover,
-                { backgroundColor: effectivePreviewPrimary },
-              ]}>
-              {previewBannerSource ? (
-                <Image
-                  source={previewBannerSource}
-                  style={styles.phoneCoverImg}
-                  contentFit="cover"
-                />
-              ) : null}
-              <View style={styles.phoneCoverOverlay} />
-            </View>
-
-            <View
-              style={[
-                styles.phoneHeroCard,
-                {
-                  backgroundColor: previewThemeMeta.surfaceColor,
-                  borderColor: previewThemeMeta.isDark
-                    ? 'rgba(255,255,255,0.12)'
-                    : 'rgba(0,0,0,0.08)',
-                },
-              ]}>
-              <Text
-                style={[styles.phoneStoreName, { color: previewThemeMeta.inkColor }]}
-                numberOfLines={1}>
-                {storeProfile.organizationName}
-              </Text>
-              <Text
-                style={[styles.phoneStoreSub, { color: effectivePreviewPrimary }]}
-                numberOfLines={1}>
-                {storeProfile.storeName} ·{' '}
-                {config.businessHours || 'Abierto hoy'}
-              </Text>
-
-              <View style={styles.phoneCtaRow}>
-                {config.whatsappPhone ? (
-                  <View style={styles.phoneWaPill}>
-                    <Text style={styles.phoneWaPillText}>WhatsApp</Text>
-                  </View>
-                ) : null}
-                <View
-                  style={[
-                    styles.phoneCatPillActive,
-                    { backgroundColor: effectivePreviewPrimary },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.phoneCatPillText,
-                      { color: previewThemeMeta.isDark ? '#111113' : '#FFFFFF' },
-                    ]}>
-                    Todos
-                  </Text>
-                </View>
-                {previewCategories.slice(0, 2).map((cat) => (
-                  <View
-                    key={cat.id}
-                    style={[
-                      styles.phoneCatPill,
-                      {
-                        borderColor: previewThemeMeta.isDark
-                          ? 'rgba(255,255,255,0.16)'
-                          : 'rgba(0,0,0,0.1)',
-                      },
-                    ]}>
-                    <View
-                      style={[styles.phoneCatDot, { backgroundColor: cat.color }]}
-                    />
-                    <Text
-                      style={[
-                        styles.phoneCatPillText,
-                        { color: previewThemeMeta.mutedColor },
-                      ]}
-                      numberOfLines={1}>
-                      {cat.name}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* Visual Featured Product Promo Preview inside Phone Mockup */}
-            {previewPromoProduct ? (
-              <View
-                style={[
-                  styles.phoneFeaturedPromoCard,
-                  {
-                    backgroundColor: previewThemeMeta.surfaceColor,
-                    borderColor: `${previewThemeMeta.accentColor}66`,
-                  },
-                ]}>
-                {resolveProductImageSource(
-                  promoDraft.imageUrl ?? previewPromoProduct.imageUrl
-                ) ? (
-                  <View style={styles.phoneFeaturedPromoMedia}>
-                    <Image
-                      source={resolveProductImageSource(
-                        promoDraft.imageUrl ?? previewPromoProduct.imageUrl
-                      )}
-                      style={styles.phoneFeaturedPromoImg}
-                      contentFit="cover"
-                    />
-                    <View
-                      style={[
-                        styles.phoneFeaturedPromoBadge,
-                        { backgroundColor: previewThemeMeta.accentColor },
-                      ]}>
-                      <Text style={styles.phonePromoBadgeText}>
-                        {promoDraft.badgeText.trim() || 'PROMO'}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-                <View style={styles.phoneFeaturedPromoBody}>
-                  <Text
-                    style={[
-                      styles.phoneFeaturedPromoEyebrow,
-                      { color: previewThemeMeta.accentColor },
-                    ]}>
-                    PROMO DESTACADA
-                  </Text>
-                  <Text
-                    style={[
-                      styles.phoneItemTitle,
-                      { color: previewThemeMeta.inkColor },
-                    ]}
-                    numberOfLines={1}>
-                    {previewPromoProduct.name}
-                  </Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {parsedPromoOriginalPriceCents &&
-                    parsedPromoOriginalPriceCents >
-                      (previewPromoProduct.variants[0]?.priceCents ?? 0) ? (
-                      <Text
-                        style={[
-                          styles.phoneOldPrice,
-                          { color: previewThemeMeta.mutedColor },
-                        ]}>
-                        {formatCurrencyCents(parsedPromoOriginalPriceCents)}
-                      </Text>
-                    ) : null}
-                    <Text
-                      style={[
-                        styles.phoneNewPrice,
-                        { color: previewThemeMeta.accentColor },
-                      ]}>
-                      {formatCurrencyCents(
-                        previewPromoProduct.variants[0]?.priceCents ?? 0
-                      )}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            ) : null}
-
-            <View
-              style={
-                layoutModeDraft === 'GRID'
-                  ? styles.phoneGridWrap
-                  : styles.phoneListWrap
-              }>
-              {previewSampleProducts.slice(0, layoutModeDraft === 'GRID' ? 4 : 3).map((item) => {
-                const imgSource = resolveProductImageSource(item.imageUrl);
-                const priceCents = item.variants[0]?.priceCents ?? 0;
-                const hasMods = item.modifierGroupIds.length > 0;
-                return layoutModeDraft === 'GRID' ? (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.phoneGridCard,
-                      {
-                        backgroundColor: previewThemeMeta.surfaceColor,
-                        borderColor: previewThemeMeta.isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(0,0,0,0.08)',
-                      },
-                    ]}>
-                    {imgSource ? (
-                      <Image
-                        source={imgSource}
-                        style={styles.phoneGridImg}
-                        contentFit="cover"
-                      />
-                    ) : null}
-                    <View style={styles.phoneGridBody}>
-                      <Text
-                        style={[
-                          styles.phoneItemTitle,
-                          { color: previewThemeMeta.inkColor },
-                        ]}
-                        numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.phoneItemPrice,
-                          { color: previewThemeMeta.primaryColor },
-                        ]}>
-                        {formatCurrencyCents(priceCents)}
-                      </Text>
-                    </View>
-                  </View>
-                ) : (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.phoneListRow,
-                      {
-                        backgroundColor: previewThemeMeta.surfaceColor,
-                        borderColor: previewThemeMeta.isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(0,0,0,0.08)',
-                      },
-                    ]}>
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        <Text
-                          style={[
-                            styles.phoneItemTitle,
-                            { color: previewThemeMeta.inkColor },
-                          ]}
-                          numberOfLines={1}>
-                          {item.name}
-                        </Text>
-                        {item.productType === 'COMBO' ? (
-                          <View
-                            style={[
-                              styles.phoneMiniCombo,
-                              { backgroundColor: `${previewThemeMeta.accentColor}22` },
-                            ]}>
-                            <Text
-                              style={[
-                                styles.phoneMiniComboText,
-                                { color: previewThemeMeta.accentColor },
-                              ]}>
-                              COMBO
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                      {hasMods ? (
-                        <View style={styles.phoneModTagsRow}>
-                          <View style={[styles.phoneModTag, { backgroundColor: '#EA580C1F' }]}>
-                            <Text style={[styles.phoneModTagText, { color: '#C2410C' }]}>
-                              Personalizable
-                            </Text>
-                          </View>
-                        </View>
-                      ) : null}
-                      <Text
-                        style={[
-                          styles.phoneItemPrice,
-                          { color: previewThemeMeta.inkColor },
-                        ]}>
-                        {formatCurrencyCents(priceCents)}
-                      </Text>
-                    </View>
-                    {imgSource ? (
-                      <Image
-                        source={imgSource}
-                        style={styles.phoneListThumb}
-                        contentFit="cover"
-                      />
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-          </View>
+          {renderPhonePreview(false)}
 
           {/* Hero Cover Banner Upload */}
           <View style={styles.field}>
@@ -2225,6 +2472,7 @@ export function OnlineMenuPanel({
                   size={200}
                   dotStyle={qrStyleDraft.dotStyle}
                   eyeStyle={qrStyleDraft.eyeStyle}
+                  errorCorrectionLevel={qrStyleDraft.errorCorrectionLevel}
                   fgColor={qrStyleDraft.fgColor}
                   bgColor={qrStyleDraft.bgColor}
                   logoUrl={qrStyleDraft.showLogo ? storeProfile.logoUrl : null}
@@ -2238,8 +2486,8 @@ export function OnlineMenuPanel({
               ) : null}
               <Text
                 style={[styles.qrUrlText, { color: qrStyleDraft.fgColor }]}
-                selectable>
-                {targetQrUrl}
+                numberOfLines={1}>
+                {shortQrPath}
               </Text>
             </View>
           </View>
@@ -2267,6 +2515,18 @@ export function OnlineMenuPanel({
                 styles.styleCard,
                 { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
               ]}>
+              {renderEclSelector(
+                qrStyleDraft.errorCorrectionLevel,
+                qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
+                qrMatrixSize,
+                (level) =>
+                  setQrStyleDraft((p) => ({
+                    ...p,
+                    errorCorrectionLevel: level,
+                  })),
+                colors.surface
+              )}
+
               <View style={styles.field}>
                 <Text style={[styles.fieldLabel, { color: colors.ink }]}>
                   Estilo de puntos
@@ -2471,9 +2731,17 @@ export function OnlineMenuPanel({
                 if (!ok) onToast('Permite ventanas emergentes para imprimir.');
               }}
               style={[styles.actionBtn, { backgroundColor: colors.primary }]}>
-              <Printer size={15} color="#FFFFFF" />
+              {Platform.OS === 'web' ? (
+                <Printer size={15} color="#FFFFFF" />
+              ) : (
+                <Share2 size={15} color="#FFFFFF" />
+              )}
               <Text style={styles.actionBtnTextLight}>
-                {selectedTable ? `Imprimir ${selectedTable.name}` : 'Imprimir QR'}
+                {Platform.OS === 'web'
+                  ? selectedTable
+                    ? `Imprimir ${selectedTable.name}`
+                    : 'Imprimir QR'
+                  : 'Compartir enlace'}
               </Text>
             </Pressable>
 
@@ -2483,7 +2751,7 @@ export function OnlineMenuPanel({
                   const cards = sortedTables.map((tbl) => ({
                     label: tbl.name,
                     url: buildPublicMenuUrl(
-                      config.publicBaseUrl,
+                      effectivePublicBaseUrl,
                       sanitizeMenuSlug(config.slug) || 'mi-negocio',
                       tbl.name
                     ),
@@ -2537,26 +2805,44 @@ export function OnlineMenuPanel({
                 ]}>
                 <Download size={15} color={colors.ink} />
                 <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
-                  SVG
+                  Descargar SVG
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => void handleOpenLiveMenu()}
+                style={[
+                  styles.actionBtn,
+                  styles.actionBtnOutline,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <ExternalLink size={15} color={colors.ink} />
+                <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
+                  Probar QR
+                </Text>
+              </Pressable>
+            )}
+
+            {Platform.OS === 'web' ? (
+              <Pressable
+                onPress={() => void handleShareUrl()}
+                style={[
+                  styles.actionBtn,
+                  styles.actionBtnOutline,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                  },
+                ]}>
+                <Share2 size={15} color={colors.ink} />
+                <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
+                  Compartir
                 </Text>
               </Pressable>
             ) : null}
-
-            <Pressable
-              onPress={() => void handleShareUrl()}
-              style={[
-                styles.actionBtn,
-                styles.actionBtnOutline,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}>
-              <Share2 size={15} color={colors.ink} />
-              <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
-                Compartir
-              </Text>
-            </Pressable>
 
             <Pressable
               onPress={() => void handleCopyForNfc()}
@@ -2564,13 +2850,30 @@ export function OnlineMenuPanel({
                 styles.actionBtn,
                 styles.actionBtnOutline,
                 {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
+                  borderColor:
+                    copiedTarget === 'NFC'
+                      ? colors.successBorder
+                      : colors.borderStrong,
+                  backgroundColor:
+                    copiedTarget === 'NFC'
+                      ? colors.successSoft
+                      : colors.surfaceSubtle,
                 },
               ]}>
-              <Copy size={15} color={colors.ink} />
-              <Text style={[styles.actionBtnTextDark, { color: colors.ink }]}>
-                URL NFC
+              {copiedTarget === 'NFC' ? (
+                <Check size={15} color={colors.success} />
+              ) : (
+                <Copy size={15} color={colors.ink} />
+              )}
+              <Text
+                style={[
+                  styles.actionBtnTextDark,
+                  {
+                    color:
+                      copiedTarget === 'NFC' ? colors.success : colors.ink,
+                  },
+                ]}>
+                {copiedTarget === 'NFC' ? 'Copiado' : 'URL NFC'}
               </Text>
             </Pressable>
           </View>
@@ -2585,27 +2888,31 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 3: Guided 3-Step Activation & Setup Wizard */}
+      {/* SUB-MODAL 3: Guided 4-Step Activation & Setup Wizard */}
       {renderModalShell(
         activeModal === 'CONNECTION',
         wizardStep === 1
           ? 'Paso 1 · Código de activación'
           : wizardStep === 2
             ? 'Paso 2 · Tu enlace y WhatsApp'
-            : 'Paso 3 · Estilo y publicar',
-        'Configura lo esencial en un minuto para que tu menú funcione desde la primera publicación.',
+            : wizardStep === 3
+              ? 'Paso 3 · Estilo y vista previa'
+              : 'Paso 4 · QR y publicar',
+        'Recorre lo esencial en orden para dejar tu menú y tus QR listos desde el inicio.',
         <View style={styles.modalStack}>
           {/* Wizard Step Indicator */}
           <View style={styles.wizardStepsRow}>
             {(
               [
-                { step: 1 as const, label: '1. Código' },
-                { step: 2 as const, label: '2. WhatsApp' },
+                { step: 1 as const, label: '1. Clave' },
+                { step: 2 as const, label: '2. WA' },
                 { step: 3 as const, label: '3. Estilo' },
+                { step: 4 as const, label: '4. QR' },
               ] as const
             ).map((entry) => {
               const active = wizardStep === entry.step;
-              const completed = wizardStep > entry.step;
+              const completed =
+                wizardStep > entry.step || (entry.step === 1 && hasLicense);
               return (
                 <Pressable
                   key={entry.step}
@@ -2625,7 +2932,9 @@ export function OnlineMenuPanel({
                           : colors.border,
                     },
                   ]}>
-                  {completed ? <Check size={12} color={colors.success} /> : null}
+                  {!active && completed ? (
+                    <Check size={11} color={colors.success} />
+                  ) : null}
                   <Text
                     style={[
                       styles.wizardStepText,
@@ -2670,13 +2979,15 @@ export function OnlineMenuPanel({
                       styles.activationBannerTitle,
                       { color: hasLicense ? colors.success : colors.primary },
                     ]}>
-                    {hasLicense ? 'Menú activado' : 'Pega tu código de activación'}
+                    {hasLicense
+                      ? `Código guardado (${maskedLicenseTail})`
+                      : 'Pega tu código de activación'}
                   </Text>
                   <Text
                     style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
                     {hasLicense
-                      ? 'Puedes continuar para revisar tu WhatsApp, horario y estilo antes de publicar.'
-                      : 'Es el código que recibiste por WhatsApp al activar tu menú digital.'}
+                      ? 'Queda guardado permanentemente en este dispositivo. Toca Siguiente para revisar tu WhatsApp, vista previa y QR.'
+                      : 'Es el código que recibiste al activar tu menú digital. Solo se ingresa una vez y queda guardado.'}
                   </Text>
                 </View>
               </View>
@@ -2820,7 +3131,7 @@ export function OnlineMenuPanel({
             <View style={{ gap: 12 }}>
               <View style={styles.field}>
                 <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Enlace de tu negocio (slug)
+                  Nombre corto de tu enlace (slug)
                 </Text>
                 <TextInput
                   value={slugInput}
@@ -2843,10 +3154,7 @@ export function OnlineMenuPanel({
                   ]}
                 />
                 <Text style={[styles.fieldHint, { color: colors.primary }]}>
-                  {buildPublicMenuUrl(
-                    effectivePublicBaseUrl,
-                    sanitizeMenuSlug(slugInput) || 'mi-negocio'
-                  )}
+                  Enlace corto: /{wizardSlug}
                 </Text>
               </View>
 
@@ -2904,60 +3212,230 @@ export function OnlineMenuPanel({
                 />
               </View>
             </View>
-          ) : (
+          ) : wizardStep === 3 ? (
             <View style={{ gap: 12 }}>
-              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                Elige el estilo inicial de tu carta
-              </Text>
-              <View style={styles.themeGrid}>
-                {ONLINE_MENU_THEME_PRESETS.map((preset) => {
-                  const active = themePresetDraft === preset.id;
-                  return (
-                    <Pressable
-                      key={preset.id}
-                      onPress={() => setThemePresetDraft(preset.id)}
-                      style={[
-                        styles.themeOptionCard,
-                        {
-                          backgroundColor: active
-                            ? colors.primarySoft
+              {/* Live compact preview synced with chosen theme & layout */}
+              {renderPhonePreview(true)}
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Color y estilo de tu carta
+                </Text>
+                <View style={styles.themeGrid}>
+                  {ONLINE_MENU_THEME_PRESETS.map((preset) => {
+                    const active = themePresetDraft === preset.id;
+                    return (
+                      <Pressable
+                        key={preset.id}
+                        onPress={() => setThemePresetDraft(preset.id)}
+                        style={[
+                          styles.themeOptionCard,
+                          {
+                            backgroundColor: active
+                              ? colors.primarySoft
+                              : colors.surfaceSubtle,
+                            borderColor: active ? colors.primary : colors.border,
+                          },
+                        ]}>
+                        <View style={styles.themeSwatchesRow}>
+                          <View
+                            style={[
+                              styles.themeSwatchCircle,
+                              {
+                                backgroundColor: preset.bgColor,
+                                borderColor: colors.borderStrong,
+                              },
+                            ]}
+                          />
+                          <View
+                            style={[
+                              styles.themeSwatchCircle,
+                              { backgroundColor: preset.primaryColor },
+                            ]}
+                          />
+                          <View
+                            style={[
+                              styles.themeSwatchCircle,
+                              { backgroundColor: preset.accentColor },
+                            ]}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            styles.themeOptionTitle,
+                            { color: active ? colors.primary : colors.ink },
+                          ]}>
+                          {preset.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Formato del catálogo
+                </Text>
+                <View style={styles.optionRow}>
+                  <Pressable
+                    onPress={() => setLayoutModeDraft('LIST')}
+                    style={[
+                      styles.layoutChoiceBtn,
+                      {
+                        backgroundColor:
+                          layoutModeDraft === 'LIST'
+                            ? colors.primary
                             : colors.surfaceSubtle,
-                          borderColor: active ? colors.primary : colors.border,
+                        borderColor:
+                          layoutModeDraft === 'LIST'
+                            ? colors.primary
+                            : colors.borderStrong,
+                      },
+                    ]}>
+                    <List
+                      size={14}
+                      color={layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink}
+                    />
+                    <Text
+                      style={[
+                        styles.layoutChoiceText,
+                        {
+                          color:
+                            layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink,
                         },
                       ]}>
-                      <View style={styles.themeSwatchesRow}>
-                        <View
-                          style={[
-                            styles.themeSwatchCircle,
-                            {
-                              backgroundColor: preset.bgColor,
-                              borderColor: colors.borderStrong,
-                            },
-                          ]}
-                        />
-                        <View
-                          style={[
-                            styles.themeSwatchCircle,
-                            { backgroundColor: preset.primaryColor },
-                          ]}
-                        />
-                        <View
-                          style={[
-                            styles.themeSwatchCircle,
-                            { backgroundColor: preset.accentColor },
-                          ]}
-                        />
-                      </View>
-                      <Text
+                      Lista
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setLayoutModeDraft('GRID')}
+                    style={[
+                      styles.layoutChoiceBtn,
+                      {
+                        backgroundColor:
+                          layoutModeDraft === 'GRID'
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                        borderColor:
+                          layoutModeDraft === 'GRID'
+                            ? colors.primary
+                            : colors.borderStrong,
+                      },
+                    ]}>
+                    <LayoutGrid
+                      size={14}
+                      color={layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink}
+                    />
+                    <Text
+                      style={[
+                        styles.layoutChoiceText,
+                        {
+                          color:
+                            layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink,
+                        },
+                      ]}>
+                      Cuadrícula
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={{ gap: 12 }}>
+              <View
+                style={[
+                  styles.wizardQrPreviewCard,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <View
+                  style={[
+                    styles.qrFrame,
+                    { backgroundColor: qrStyleDraft.bgColor, padding: 10 },
+                  ]}>
+                  <StyledQrCode
+                    value={wizardQrUrl}
+                    size={136}
+                    dotStyle={qrStyleDraft.dotStyle}
+                    eyeStyle={qrStyleDraft.eyeStyle}
+                    errorCorrectionLevel={qrStyleDraft.errorCorrectionLevel}
+                    fgColor={qrStyleDraft.fgColor}
+                    bgColor={qrStyleDraft.bgColor}
+                    logoUrl={qrStyleDraft.showLogo ? storeProfile.logoUrl : null}
+                  />
+                </View>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Tu QR de menú
+                  </Text>
+                  <Text
+                    style={[styles.fieldHint, { color: colors.inkSecondary }]}>
+                    Prueba bajar la seguridad a <Text style={{ fontWeight: '800' }}>L</Text> o <Text style={{ fontWeight: '800' }}>M</Text> (sin logo) para obtener cuadros más grandes y fáciles de imprimir en ticket.
+                  </Text>
+                  <View style={styles.toggleRow}>
+                    <Text style={[styles.toggleTitle, { color: colors.ink, fontSize: 12.5 }]}>
+                      Logo al centro
+                    </Text>
+                    <Switch
+                      value={qrStyleDraft.showLogo}
+                      onValueChange={(v) =>
+                        setQrStyleDraft((p) => ({ ...p, showLogo: v }))
+                      }
+                      color={colors.primary}
+                    />
+                  </View>
+                </View>
+              </View>
+
+              {renderEclSelector(
+                qrStyleDraft.errorCorrectionLevel,
+                qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
+                wizardQrMatrixSize,
+                (level) =>
+                  setQrStyleDraft((p) => ({
+                    ...p,
+                    errorCorrectionLevel: level,
+                  })),
+                colors.surfaceSubtle
+              )}
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Color del QR
+                </Text>
+                <View style={styles.optionRow}>
+                  {QR_COLOR_PRESETS.map((preset) => {
+                    const active =
+                      qrStyleDraft.fgColor.toUpperCase() === preset.color;
+                    return (
+                      <Pressable
+                        key={preset.color}
+                        onPress={() =>
+                          setQrStyleDraft((p) => ({ ...p, fgColor: preset.color }))
+                        }
                         style={[
-                          styles.themeOptionTitle,
-                          { color: active ? colors.primary : colors.ink },
+                          styles.swatchChip,
+                          {
+                            borderColor: active ? colors.ink : colors.borderStrong,
+                            backgroundColor: colors.surfaceSubtle,
+                          },
                         ]}>
-                        {preset.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                        <View
+                          style={[
+                            styles.swatchDot,
+                            { backgroundColor: preset.color },
+                          ]}
+                        />
+                        <Text style={[styles.swatchLabel, { color: colors.ink }]}>
+                          {preset.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
 
               <View
@@ -2969,13 +3447,19 @@ export function OnlineMenuPanel({
                   },
                 ]}>
                 <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • Código: <Text style={{ fontWeight: '800' }}>{licenseKeyInput.trim() || 'Pendiente'}</Text>
+                  • Clave: <Text style={{ fontWeight: '800' }}>{licenseKeyInput.trim() ? `Guardada (${licenseKeyInput.trim().slice(-4)})` : 'Pendiente'}</Text>
                 </Text>
                 <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • Enlace: <Text style={{ fontWeight: '800' }}>/{sanitizeMenuSlug(slugInput) || 'mi-negocio'}</Text>
+                  • Enlace: <Text style={{ fontWeight: '800' }}>/{wizardSlug}</Text>
                 </Text>
                 <Text style={[styles.fieldHint, { color: colors.ink }]}>
                   • WhatsApp: <Text style={{ fontWeight: '800' }}>{whatsappInput ? `+${whatsappInput}` : 'Sin configurar'}</Text>
+                </Text>
+                <Text style={[styles.fieldHint, { color: colors.ink }]}>
+                  • Estilo: <Text style={{ fontWeight: '800' }}>{previewThemeMeta.label} · {layoutModeDraft === 'GRID' ? 'Cuadrícula' : 'Lista'}</Text>
+                </Text>
+                <Text style={[styles.fieldHint, { color: colors.ink }]}>
+                  • QR: <Text style={{ fontWeight: '800' }}>Nivel {qrStyleDraft.errorCorrectionLevel}{wizardQrMatrixSize ? ` (${wizardQrMatrixSize}×${wizardQrMatrixSize})` : ''}</Text>
                 </Text>
               </View>
             </View>
@@ -2985,7 +3469,9 @@ export function OnlineMenuPanel({
           {wizardStep > 1 ? (
             <Pressable
               onPress={() =>
-                setWizardStep((prev) => (prev === 3 ? 2 : 1))
+                setWizardStep((prev) =>
+                  prev === 4 ? 3 : prev === 3 ? 2 : 1
+                )
               }
               style={[
                 styles.outlineBtn,
@@ -3006,7 +3492,7 @@ export function OnlineMenuPanel({
             </Pressable>
           ) : null}
 
-          {wizardStep < 3 ? (
+          {wizardStep < 4 ? (
             <Pressable
               onPress={() => {
                 if (wizardStep === 1 && !licenseKeyInput.trim()) {
@@ -3017,7 +3503,9 @@ export function OnlineMenuPanel({
                   onToast('Escribe un enlace (slug) válido para tu negocio.');
                   return;
                 }
-                setWizardStep((prev) => (prev === 1 ? 2 : 3));
+                setWizardStep((prev) =>
+                  prev === 1 ? 2 : prev === 2 ? 3 : 4
+                );
               }}
               style={[
                 styles.primaryBtn,
@@ -3030,7 +3518,9 @@ export function OnlineMenuPanel({
             </Pressable>
           ) : (
             <Pressable
-              onPress={() => void handleSaveConnectionModal(Boolean(licenseKeyInput.trim()))}
+              onPress={() =>
+                void handleSaveConnectionModal(Boolean(licenseKeyInput.trim()))
+              }
               style={[
                 styles.primaryBtn,
                 { flex: 1, backgroundColor: colors.primary },
@@ -3869,5 +4359,92 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
     gap: 5,
+  },
+  slugStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  slugChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  slugChipText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  inlineCopyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  inlineCopyChipText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  urlMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
+  savedKeyInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  matrixBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  matrixBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  eclRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  eclChip: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    gap: 1,
+  },
+  eclChipCode: {
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  eclChipLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  wizardQrPreviewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
   },
 });

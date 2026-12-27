@@ -91,6 +91,41 @@ export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por W
 
 export type QrDotStyle = 'SQUARE' | 'ROUNDED' | 'DOTS';
 export type QrEyeStyle = 'SQUARE' | 'ROUNDED' | 'CIRCLE';
+export type QrErrorCorrectionLevel = 'L' | 'M' | 'Q' | 'H';
+
+export interface QrErrorCorrectionOption {
+  level: QrErrorCorrectionLevel;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}
+
+export const QR_ERROR_CORRECTION_LEVELS: readonly QrErrorCorrectionOption[] = [
+  {
+    level: 'L',
+    label: 'Baja (L)',
+    shortLabel: 'Baja',
+    hint: 'Menos puntos y más grandes · ideal para ticket térmico 58 mm sin logo',
+  },
+  {
+    level: 'M',
+    label: 'Media (M)',
+    shortLabel: 'Media',
+    hint: 'Equilibrado para stickers, mesas y menú impreso sin logo',
+  },
+  {
+    level: 'Q',
+    label: 'Alta (Q)',
+    shortLabel: 'Alta',
+    hint: 'Recomendado si usas tu logo al centro del QR',
+  },
+  {
+    level: 'H',
+    label: 'Máxima (H)',
+    shortLabel: 'Máxima',
+    hint: 'Extra resistente a manchas o rayones (más puntos)',
+  },
+] as const;
 
 export type OnlineMenuThemePreset =
   | 'BISTRO_LIGHT'
@@ -187,6 +222,7 @@ export function normalizeOnlineMenuLayoutMode(
 export interface OnlineMenuQrStyle {
   dotStyle: QrDotStyle;
   eyeStyle: QrEyeStyle;
+  errorCorrectionLevel: QrErrorCorrectionLevel;
   fgColor: string;
   bgColor: string;
   showLogo: boolean;
@@ -198,6 +234,7 @@ export interface OnlineMenuQrStyle {
 export const DEFAULT_ONLINE_MENU_QR_STYLE: OnlineMenuQrStyle = {
   dotStyle: 'ROUNDED',
   eyeStyle: 'ROUNDED',
+  errorCorrectionLevel: 'M',
   fgColor: '#0F4C5C',
   bgColor: '#FFFFFF',
   showLogo: true,
@@ -344,6 +381,7 @@ export type BuildOnlineMenuSnapshotResult =
       bytes: number;
       productsCount: number;
       skippedLocalImages: number;
+      skippedLocalImageNames: string[];
     }
   | {
       ok: false;
@@ -563,9 +601,17 @@ export function mergeOnlineMenuQrStyle(
     partial.eyeStyle === 'CIRCLE'
       ? partial.eyeStyle
       : DEFAULT_ONLINE_MENU_QR_STYLE.eyeStyle;
+  const errorCorrectionLevel: QrErrorCorrectionLevel =
+    partial.errorCorrectionLevel === 'L' ||
+    partial.errorCorrectionLevel === 'M' ||
+    partial.errorCorrectionLevel === 'Q' ||
+    partial.errorCorrectionLevel === 'H'
+      ? partial.errorCorrectionLevel
+      : DEFAULT_ONLINE_MENU_QR_STYLE.errorCorrectionLevel;
   return {
     dotStyle,
     eyeStyle,
+    errorCorrectionLevel,
     fgColor: sanitizeHexColor(partial.fgColor, DEFAULT_ONLINE_MENU_QR_STYLE.fgColor),
     bgColor: sanitizeHexColor(partial.bgColor, DEFAULT_ONLINE_MENU_QR_STYLE.bgColor),
     showLogo: partial.showLogo ?? DEFAULT_ONLINE_MENU_QR_STYLE.showLogo,
@@ -892,10 +938,18 @@ export function buildOnlineMenuSnapshot(params: {
   }
 
   let skippedLocalImages = 0;
+  const skippedLocalImageNames: string[] = [];
+  const recordSkippedImage = (label: string) => {
+    skippedLocalImages += 1;
+    const clean = label.trim();
+    if (clean && !skippedLocalImageNames.includes(clean)) {
+      skippedLocalImageNames.push(clean);
+    }
+  };
 
   const storeLogoResult = sanitizeImageForPublicWeb(storeProfile.logoUrl);
   if (storeLogoResult.skipped) {
-    skippedLocalImages += 1;
+    recordSkippedImage('Logo de la tienda');
   }
 
   const heroBannerResult = sanitizeImageForPublicWeb(
@@ -903,7 +957,7 @@ export function buildOnlineMenuSnapshot(params: {
     MAX_INLINE_BANNER_DATA_URI_BYTES
   );
   if (heroBannerResult.skipped) {
-    skippedLocalImages += 1;
+    recordSkippedImage('Foto de portada');
   }
 
   const normalizedPromo = mergeOnlineMenuFeaturedPromo(config.featuredPromo);
@@ -912,7 +966,7 @@ export function buildOnlineMenuSnapshot(params: {
     MAX_INLINE_BANNER_DATA_URI_BYTES
   );
   if (promoImageResult.skipped) {
-    skippedLocalImages += 1;
+    recordSkippedImage('Imagen de promoción');
   }
 
   const categories: OnlineMenuCategory[] = [...catalog.categories]
@@ -920,7 +974,7 @@ export function buildOnlineMenuSnapshot(params: {
     .map((cat) => {
       const img = sanitizeImageForPublicWeb(cat.imageUrl);
       if (img.skipped) {
-        skippedLocalImages += 1;
+        recordSkippedImage(`Categoría ${cat.name}`);
       }
       return {
         id: cat.id,
@@ -953,7 +1007,7 @@ export function buildOnlineMenuSnapshot(params: {
   const products: OnlineMenuProduct[] = standaloneProducts.map((meta) => {
     const img = sanitizeImageForPublicWeb(meta.imageUrl);
     if (img.skipped) {
-      skippedLocalImages += 1;
+      recordSkippedImage(meta.product.name);
     }
 
     const rawVariants = variantsByProductId.get(meta.product.id) ?? [];
@@ -1139,6 +1193,7 @@ export function buildOnlineMenuSnapshot(params: {
     bytes,
     productsCount: products.length,
     skippedLocalImages,
+    skippedLocalImageNames,
   };
 }
 

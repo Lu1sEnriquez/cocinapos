@@ -3,13 +3,18 @@ import QRCode from 'qrcode';
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Rect } from 'react-native-svg';
-import type { QrDotStyle, QrEyeStyle } from '@/domain/online-menu/onlineMenu';
+import type {
+  QrDotStyle,
+  QrErrorCorrectionLevel,
+  QrEyeStyle,
+} from '@/domain/online-menu/onlineMenu';
 
 export interface StyledQrCodeProps {
   value: string;
   size?: number;
   dotStyle?: QrDotStyle;
   eyeStyle?: QrEyeStyle;
+  errorCorrectionLevel?: QrErrorCorrectionLevel;
   fgColor?: string;
   bgColor?: string;
   logoUrl?: string | null;
@@ -43,13 +48,16 @@ function isInsideLogoCutout(
 
 export function buildQrMatrixData(
   value: string,
-  hasLogo: boolean
+  hasLogo: boolean,
+  errorCorrectionLevel?: QrErrorCorrectionLevel
 ): QrMatrixData | null {
   const clean = value.trim();
   if (!clean) return null;
+  const resolvedEcl: QrErrorCorrectionLevel =
+    errorCorrectionLevel ?? (hasLogo ? 'Q' : 'M');
   try {
     const created = QRCode.create(clean, {
-      errorCorrectionLevel: hasLogo ? 'H' : 'M',
+      errorCorrectionLevel: resolvedEcl,
     });
     const count = created.modules.size;
     const dataCells: { x: number; y: number }[] = [];
@@ -93,6 +101,7 @@ export function buildStyledQrSvgMarkup(params: {
   size?: number;
   dotStyle?: QrDotStyle;
   eyeStyle?: QrEyeStyle;
+  errorCorrectionLevel?: QrErrorCorrectionLevel;
   fgColor?: string;
   bgColor?: string;
   logoUrl?: string | null;
@@ -103,13 +112,14 @@ export function buildStyledQrSvgMarkup(params: {
     size = 320,
     dotStyle = 'ROUNDED',
     eyeStyle = 'ROUNDED',
+    errorCorrectionLevel,
     fgColor = '#0F4C5C',
     bgColor = '#FFFFFF',
     logoUrl = null,
     quietZone = 2,
   } = params;
   const hasLogo = Boolean(logoUrl && logoUrl.trim());
-  const matrix = buildQrMatrixData(value, hasLogo);
+  const matrix = buildQrMatrixData(value, hasLogo, errorCorrectionLevel);
   if (!matrix) return null;
 
   const total = matrix.count + quietZone * 2;
@@ -177,6 +187,7 @@ export function StyledQrCode({
   size = 220,
   dotStyle = 'ROUNDED',
   eyeStyle = 'ROUNDED',
+  errorCorrectionLevel,
   fgColor = '#0F4C5C',
   bgColor = '#FFFFFF',
   logoUrl = null,
@@ -184,8 +195,8 @@ export function StyledQrCode({
 }: StyledQrCodeProps) {
   const hasLogo = Boolean(logoUrl && logoUrl.trim());
   const matrix = useMemo(
-    () => buildQrMatrixData(value, hasLogo),
-    [value, hasLogo]
+    () => buildQrMatrixData(value, hasLogo, errorCorrectionLevel),
+    [value, hasLogo, errorCorrectionLevel]
   );
 
   if (!matrix) {

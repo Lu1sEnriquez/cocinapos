@@ -14,6 +14,7 @@ import {
   mergeOnlineMenuConfig,
   mergeOnlineMenuQrStyle,
   ONLINE_MENU_PROTOCOL,
+  QR_ERROR_CORRECTION_LEVELS,
   resolveDefaultOnlineMenuApiUrl,
   resolveDefaultOnlineMenuBaseUrl,
   resolveReceiptOnlineMenuQrUrl,
@@ -211,6 +212,11 @@ describe('onlineMenu domain helpers', () => {
       if (!result.ok) return;
 
       expect(result.skippedLocalImages).toBe(3);
+      expect(result.skippedLocalImageNames).toEqual([
+        'Logo de la tienda',
+        catalog.products[0].product.name,
+        catalog.products[1].product.name,
+      ]);
       expect(result.snapshot.store.logoUrl).toBeNull();
       expect(result.snapshot.products[0]?.imageUrl).toBeNull();
       expect(result.snapshot.products[1]?.imageUrl).toBeNull();
@@ -480,6 +486,27 @@ describe('onlineMenu domain helpers', () => {
       );
       expect(custom.publicBaseUrl).toBe('https://menu.cocinapos.pages.dev');
       expect(custom.publishEndpointUrl).toBe('https://api.cocinapos.workers.dev');
+    });
+
+    it('normalizes QR errorCorrectionLevel and exposes all 4 density options', () => {
+      expect(QR_ERROR_CORRECTION_LEVELS.map((o) => o.level)).toEqual([
+        'L',
+        'M',
+        'Q',
+        'H',
+      ]);
+      expect(mergeOnlineMenuQrStyle(undefined).errorCorrectionLevel).toBe('M');
+      expect(
+        mergeOnlineMenuQrStyle({ errorCorrectionLevel: 'L' }).errorCorrectionLevel
+      ).toBe('L');
+      expect(
+        mergeOnlineMenuQrStyle({ errorCorrectionLevel: 'H' }).errorCorrectionLevel
+      ).toBe('H');
+      expect(
+        mergeOnlineMenuQrStyle({
+          errorCorrectionLevel: 'INVALID' as 'M',
+        }).errorCorrectionLevel
+      ).toBe('M');
     });
   });
 });
