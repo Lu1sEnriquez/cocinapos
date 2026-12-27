@@ -1,6 +1,7 @@
 import type { PersistedOrderRecord } from '../../data/repository';
 import type { StoreProfile } from '../../store/usePosStore';
 import { formatCurrencyCents } from '../../utils/format';
+import { isSystemChargeItem } from '../pricing/taxCharges';
 import { decodeBase64ToBytes, type ThermalLogoRaster } from './thermalLogo';
 
 export type ThermalPaperWidth = 58 | 80;
@@ -287,7 +288,13 @@ export function buildStationKitchenTickets(params: {
   );
 
   const matchesStationAndActive = (i: PersistedOrderRecord['items'][number]) => {
-    if (comboParentIds.has(i.id) || i.prepStatus === 'VOIDED') return false;
+    if (
+      comboParentIds.has(i.id) ||
+      i.prepStatus === 'VOIDED' ||
+      isSystemChargeItem(i.productId)
+    ) {
+      return false;
+    }
     if (targetStationIds.length > 0) {
       if (!i.stationId || !targetStationIds.includes(i.stationId)) return false;
     }
@@ -554,7 +561,10 @@ export function buildThermalTicketLines(input: ThermalTicketBuildInput): string[
         .filter((id): id is string => Boolean(id))
     );
     const printableItems = order.items.filter(
-      (i) => !comboParentIds.has(i.id) && i.prepStatus !== 'VOIDED'
+      (i) =>
+        !comboParentIds.has(i.id) &&
+        i.prepStatus !== 'VOIDED' &&
+        !isSystemChargeItem(i.productId)
     );
     return formatKitchenTicketLines({
       order,

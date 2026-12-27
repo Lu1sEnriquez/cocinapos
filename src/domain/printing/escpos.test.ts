@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PersistedOrderRecord } from '@/data/repository';
+import { SYSTEM_DELIVERY_FEE_PRODUCT_ID } from '../pricing/channelFees';
 import {
   buildEscPosPayload,
   buildEscPosQrCodeCommand,
@@ -243,5 +244,68 @@ describe('Thermal ticket & ESC/POS formatter', () => {
 
   it('returns empty string for blank QR data', () => {
     expect(buildEscPosQrCodeCommand('   ')).toBe('');
+  });
+
+  it('excludes system delivery fee lines from kitchen tickets while keeping them on receipts', () => {
+    const orderWithDelivery: PersistedOrderRecord = {
+      ...sampleOrder,
+      totalCents: 14000,
+      items: [
+        ...sampleOrder.items,
+        {
+          id: 'item-delivery-1',
+          orderId: sampleOrder.id,
+          kitchenBatchId: null,
+          parentItemId: null,
+          comboSlotId: null,
+          productId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+          variantId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+          stationId: null,
+          productNameSnapshot: 'Envío a domicilio (Bahuises)',
+          variantNameSnapshot: null,
+          seatNumber: 0,
+          courseNumber: 1,
+          quantity: 1,
+          unitPriceCents: 3500,
+          allocatedPriceCents: 3500,
+          unitCostCents: 0,
+          discountCents: 0,
+          taxCents: 0,
+          totalCents: 3500,
+          prepMinutes: 0,
+          prepStatus: 'SERVED',
+          fireAt: sampleOrder.createdAt,
+          startedAt: null,
+          readyAt: sampleOrder.createdAt,
+          servedAt: sampleOrder.createdAt,
+          notes: null,
+          hasAllergy: false,
+          voidReason: null,
+          voidedBy: null,
+          voidedAt: null,
+          modifiers: [],
+        },
+      ],
+    };
+
+    const kitchenLines = buildThermalTicketLines({
+      kind: 'KITCHEN',
+      paperWidth: 80,
+      order: orderWithDelivery,
+      store: sampleStore,
+      diningOptionName: 'Domicilio',
+    }).join('\n');
+    expect(kitchenLines).toContain('Quesadilla');
+    expect(kitchenLines).not.toContain('Envío a domicilio');
+
+    const receiptLines = buildThermalTicketLines({
+      kind: 'RECEIPT',
+      paperWidth: 80,
+      order: orderWithDelivery,
+      store: sampleStore,
+      diningOptionName: 'Domicilio',
+    }).join('\n');
+    expect(receiptLines).toContain('Envío a domicilio (Bahuises)');
+    expect(receiptLines).toContain('$35.00');
   });
 });

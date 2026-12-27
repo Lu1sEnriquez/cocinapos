@@ -90,6 +90,7 @@ export interface PosLayoutPrefs {
   enableWaiterMode: boolean;
   allowWaiterCheckout?: boolean;
   enableDeliveryBoard: boolean;
+  enableOrderStatusSemaphore?: boolean;
   enableCardTips: boolean;
   enableSounds: boolean;
   enableFloorMap: boolean;

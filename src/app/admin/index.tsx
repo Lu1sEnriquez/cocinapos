@@ -380,6 +380,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     draftLayout.enableWaiterMode !== posLayoutPrefs.enableWaiterMode ||
     Boolean(draftLayout.allowWaiterCheckout) !== Boolean(posLayoutPrefs.allowWaiterCheckout) ||
     draftLayout.enableDeliveryBoard !== posLayoutPrefs.enableDeliveryBoard ||
+    Boolean(draftLayout.enableOrderStatusSemaphore) !==
+      Boolean(posLayoutPrefs.enableOrderStatusSemaphore) ||
     draftLayout.enableSeatSelection !== posLayoutPrefs.enableSeatSelection ||
     draftLayout.enableCardTips !== posLayoutPrefs.enableCardTips ||
     draftLayout.enableSounds !== posLayoutPrefs.enableSounds;
@@ -514,6 +516,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         enableWaiterMode: draftLayout.enableWaiterMode,
         allowWaiterCheckout: Boolean(draftLayout.allowWaiterCheckout),
         enableDeliveryBoard: draftLayout.enableDeliveryBoard,
+        enableOrderStatusSemaphore: Boolean(draftLayout.enableOrderStatusSemaphore),
         enableSeatSelection: draftLayout.enableSeatSelection,
         enableCardTips: draftLayout.enableCardTips,
         enableSounds: draftLayout.enableSounds,
@@ -568,6 +571,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           enableWaiterMode: DEFAULT_POS_LAYOUT_PREFS.enableWaiterMode,
           allowWaiterCheckout: DEFAULT_POS_LAYOUT_PREFS.allowWaiterCheckout,
           enableDeliveryBoard: DEFAULT_POS_LAYOUT_PREFS.enableDeliveryBoard,
+          enableOrderStatusSemaphore:
+            DEFAULT_POS_LAYOUT_PREFS.enableOrderStatusSemaphore,
           enableSeatSelection: DEFAULT_POS_LAYOUT_PREFS.enableSeatSelection,
           enableCardTips: DEFAULT_POS_LAYOUT_PREFS.enableCardTips,
           enableSounds: DEFAULT_POS_LAYOUT_PREFS.enableSounds,
@@ -1999,6 +2004,28 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 <Switch
                   value={draftLayout.enableDeliveryBoard}
                   onValueChange={(v) => patchDraftLayout({ enableDeliveryBoard: v })}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Modo semáforo de estatus
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Muestra el flujo Pendiente → Preparando → Listo → Entregado en tickets
+                    abiertos y en el pedido activo para avanzar con un toque (funciona con
+                    o sin KDS).
+                  </Text>
+                </View>
+                <Switch
+                  value={Boolean(draftLayout.enableOrderStatusSemaphore)}
+                  onValueChange={(v) =>
+                    patchDraftLayout({ enableOrderStatusSemaphore: v })
+                  }
                   color={colors.primary}
                 />
               </View>
