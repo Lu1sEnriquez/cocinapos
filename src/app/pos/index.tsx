@@ -83,6 +83,8 @@ import {
   SlotPickerModal,
 } from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { LanAlertBanner } from '@/features/sync/LanAlertBanner';
+import { LanQuickStatusSheet } from '@/features/sync/LanQuickStatusSheet';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
 import { PosQuickTourOverlay } from '@/features/onboarding/PosQuickTourOverlay';
 import { FloorMapModal } from '@/features/tables/FloorMapModal';
@@ -118,6 +120,8 @@ export default function PosScreen() {
     lastSyncedAt,
     lanConfig,
     lanConnectionState,
+    lanPendingCount,
+    connectedDevices,
     customers,
     shifts,
     shiftPromptDismissed,
@@ -175,6 +179,7 @@ export default function PosScreen() {
   const [ticketMenuVisible, setTicketMenuVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [lanSheetOpen, setLanSheetOpen] = useState(false);
   const [moveTableOpen, setMoveTableOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -2488,6 +2493,36 @@ export default function PosScreen() {
 
           <View style={styles.topActions}>
             <Pressable
+              onPress={() => setLanSheetOpen(true)}
+              style={styles.topActionBtn}
+              hitSlop={6}>
+              <View
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor:
+                    lanConnectionState === 'CONNECTED'
+                      ? '#4ADE80'
+                      : lanConfig.networkRole === 'CLIENT'
+                        ? '#F87171'
+                        : '#FBBF24',
+                }}
+              />
+              <Text style={styles.topActionText}>
+                {lanPendingCount > 0
+                  ? `${lanPendingCount} pend.`
+                  : lanConfig.networkRole === 'HOST'
+                    ? `Red (${1 + connectedDevices.length})`
+                    : lanConnectionState === 'CONNECTED'
+                      ? 'LAN'
+                      : lanConfig.networkRole === 'CLIENT'
+                        ? 'Sin red'
+                        : 'Local'}
+              </Text>
+            </Pressable>
+
+            <Pressable
               onPress={() => setOpenOrdersOpen(true)}
               style={[
                 styles.topActionBtn,
@@ -2576,6 +2611,8 @@ export default function PosScreen() {
         </View>
       )}
 
+      <LanAlertBanner onOpenStatusSheet={() => setLanSheetOpen(true)} />
+
       <View style={styles.workspace}>
         {isWide ? (
           <>
@@ -2613,6 +2650,27 @@ export default function PosScreen() {
                 : 'Catálogo y cuentas sincronizados localmente'
             )
           );
+        }}
+      />
+
+      <LanQuickStatusSheet
+        visible={lanSheetOpen}
+        onClose={() => setLanSheetOpen(false)}
+        onOpenFullLanConfig={() => {
+          if (
+            pinSecurity.pinLockEnabled &&
+            (!activeStaff || !canRolePerformAction(activeStaff.role, 'OPEN_MODE_ADMIN'))
+          ) {
+            setPinPrompt({
+              title: 'Dispositivos y red local',
+              subtitle:
+                'Ingresa PIN de Dueño o Gerente para configurar la conexión LAN.',
+              requiredAction: 'OPEN_MODE_ADMIN',
+              onAuthorized: () => router.push('/admin?tab=LAN' as Href),
+            });
+            return;
+          }
+          router.push('/admin?tab=LAN' as Href);
         }}
       />
 

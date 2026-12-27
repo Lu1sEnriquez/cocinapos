@@ -5,11 +5,11 @@ import {
   Bell,
   Check,
   CheckCircle2,
-  ClipboardList,
   Clock,
   Flame,
   LayoutGrid,
   Map as MapIcon,
+  Menu as MenuIcon,
   Minus,
   Moon,
   MoreVertical,
@@ -55,6 +55,7 @@ import type {
 import type { OrderItemDraft, PrepStatus } from '@/domain/types';
 import {
   canRolePerformAction,
+  ROLE_LABELS_ES,
   type ProtectedAction,
 } from '@/domain/auth/pinAuth';
 import { PinPadModal } from '@/features/auth/PinPadModal';
@@ -67,9 +68,17 @@ import { ProductTile } from '@/features/pos/ProductTile';
 import { SingleItemModal } from '@/features/pos/SingleItemModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
+import { LanAlertBanner } from '@/features/sync/LanAlertBanner';
+import { LanQuickStatusSheet } from '@/features/sync/LanQuickStatusSheet';
 import { FloorMapView } from '@/features/tables/FloorMapView';
 import type { FloorTableVisualStatus } from '@/features/tables/TableShapeSvg';
+import {
+  WaiterSidebar,
+  type WaiterOrderScope,
+  type WaiterSidebarAction,
+} from '@/features/waiter/WaiterSidebar';
 import { usePosStore } from '@/store/usePosStore';
+import { showAppAlert } from '@/ui/AppAlertHost';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
 import { playPosSound } from '@/utils/posSounds';
@@ -212,10 +221,14 @@ export default function WaiterScreen() {
     staffMembers,
     activeStaffId,
     pinSecurity,
+    lanConfig,
     lanConnectionState,
+    lanPendingCount,
+    lastSyncedAt,
     bootstrap,
     setLockedDeviceMode,
     setColorSchemeMode,
+    triggerManualSync,
     setActiveSeatNumber,
     setActiveCourseNumber,
     openWaiterTable,
@@ -245,6 +258,9 @@ export default function WaiterScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [visibleSeatCount, setVisibleSeatCount] = useState(2);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [lanSheetOpen, setLanSheetOpen] = useState(false);
+  const [orderScope, setOrderScope] = useState<WaiterOrderScope>('ALL');
   const [waiterMenuOpen, setWaiterMenuOpen] = useState(false);
   const [comandaMenuOpen, setComandaMenuOpen] = useState(false);
   const [openOrdersModalOpen, setOpenOrdersModalOpen] = useState(false);
@@ -300,6 +316,29 @@ export default function WaiterScreen() {
   const openOrders = useMemo(
     () => orders.filter((o) => o.status === 'OPEN'),
     [orders]
+  );
+
+  const myOpenOrders = useMemo(
+    () =>
+      openOrders.filter(
+        (o) =>
+          (activeStaffId && o.createdBy === activeStaffId) ||
+          (o.deviceId && o.deviceId === lanConfig.deviceCode)
+      ),
+    [openOrders, activeStaffId, lanConfig.deviceCode]
+  );
+
+  const scopedOrdersForModal = useMemo(
+    () =>
+      orderScope === 'MINE'
+        ? orders.filter(
+            (o) =>
+              o.status !== 'OPEN' ||
+              (activeStaffId && o.createdBy === activeStaffId) ||
+              (o.deviceId && o.deviceId === lanConfig.deviceCode)
+          )
+        : orders,
+    [orders, orderScope, activeStaffId, lanConfig.deviceCode]
   );
 
   const readyAlerts = useMemo(() => {
@@ -513,12 +552,16 @@ export default function WaiterScreen() {
     setSingleModalProductId(productId);
   };
 
-  const handleSendRound = async () => {
+  const executeSendRoundNow = async (queuedOffline: boolean) => {
     if (!activeOrder) return;
     try {
       const res = await sendWaiterRoundToKitchen(activeOrder.id);
       playPosSound('SENT', posLayoutPrefs.enableSounds);
-      if (res.heldCount > 0 && res.firedCount > 0) {
+      if (queuedOffline) {
+        setToast(
+          `Ronda #${res.batchNumber} guardada en cola (se enviará al reconectar con Caja)`
+        );
+      } else if (res.heldCount > 0 && res.firedCount > 0) {
         setToast(
           `Ronda #${res.batchNumber} enviada (${res.firedCount} a cocina, ${res.heldCount} en espera)`
         );
@@ -534,6 +577,30 @@ export default function WaiterScreen() {
         err instanceof Error ? err.message : 'No hay artículos nuevos por enviar'
       );
     }
+  };
+
+  const handleSendRound = async () => {
+    if (!activeOrder) return;
+    const currentNetRole =
+      lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE');
+    if (currentNetRole === 'CLIENT' && lanConnectionState !== 'CONNECTED') {
+      showAppAlert({
+        title: 'Sin conexión con Caja principal',
+        message:
+          'No hay conexión con la Caja/Anfitrión (puede estar apagada o fuera del Wi-Fi). Si guardas la ronda en cola, se enviará automáticamente a cocina en cuanto vuelva la señal.',
+        buttons: [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Guardar en cola',
+            onPress: () => {
+              void executeSendRoundNow(true);
+            },
+          },
+        ],
+      });
+      return;
+    }
+    await executeSendRoundNow(false);
   };
 
   const handleFireCourse = async (courseNumber: number) => {
@@ -2008,39 +2075,113 @@ export default function WaiterScreen() {
     );
   };
 
+  const handleWaiterSidebarAction = (action: WaiterSidebarAction) => {
+    setSidebarOpen(false);
+    switch (action) {
+      case 'MAP':
+        setView('MAP');
+        return;
+      case 'SCOPE_MINE':
+        setOrderScope('MINE');
+        setOpenOrdersModalOpen(true);
+        return;
+      case 'SCOPE_ALL':
+        setOrderScope('ALL');
+        setOpenOrdersModalOpen(true);
+        return;
+      case 'OPEN_TICKETS':
+        setOpenOrdersModalOpen(true);
+        return;
+      case 'PRINT_PREBILL':
+        if (activeOrder) {
+          void requestDirectPrint({
+            order: activeOrder,
+            kind: 'PREBILL',
+            payment: null,
+          });
+        }
+        return;
+      case 'RECEIPTS_REFUND':
+        if (
+          pinSecurity.pinLockEnabled &&
+          (!activeStaff || !canRolePerformAction(activeStaff.role, 'ISSUE_REFUND'))
+        ) {
+          setPinPrompt({
+            title: 'Recibos y reembolsos',
+            subtitle:
+              'Ingresa PIN de Dueño o Gerente para revisar recibos o reembolsar.',
+            requiredAction: 'ISSUE_REFUND',
+            onAuthorized: () => {
+              router.push('/receipts' as Href);
+            },
+          });
+          return;
+        }
+        router.push('/receipts' as Href);
+        return;
+      case 'TOGGLE_FLOOR_MAP':
+        updatePosLayoutPrefs({
+          enableFloorMap: !posLayoutPrefs.enableFloorMap,
+        });
+        return;
+      case 'TOGGLE_THEME':
+        setColorSchemeMode(isDark ? 'LIGHT' : 'DARK');
+        return;
+      case 'LAN_STATUS':
+        setLanSheetOpen(true);
+        return;
+      case 'LAN_CONFIG':
+        if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+          setPinPrompt({
+            title: 'Dispositivos y red local',
+            subtitle:
+              'Ingresa PIN de Dueño o Gerente para configurar la conexión LAN.',
+            requiredAction: 'OPEN_MODE_ADMIN',
+            onAuthorized: () => {
+              router.push('/admin?tab=LAN' as Href);
+            },
+          });
+          return;
+        }
+        router.push('/admin?tab=LAN' as Href);
+        return;
+      case 'SWITCH_STATION':
+        if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+          setPinPrompt({
+            title: 'Cambiar estación',
+            subtitle:
+              'Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo.',
+            requiredAction: 'SWITCH_DEVICE_MODE',
+            onAuthorized: () => {
+              setLockedDeviceMode(null);
+              router.replace('/');
+            },
+          });
+          return;
+        }
+        setLockedDeviceMode(null);
+        router.replace('/');
+        return;
+    }
+  };
+
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       {/* Top Bar */}
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
         <View style={styles.topLeft}>
           <Pressable
-            onPress={() => {
-              if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                setPinPrompt({
-                  title: 'Salir de Modo Mesero',
-                  subtitle:
-                    'Ingresa PIN de Dueño o Gerente para cambiar el modo del dispositivo.',
-                  requiredAction: 'SWITCH_DEVICE_MODE',
-                  onAuthorized: () => {
-                    setLockedDeviceMode(null);
-                    router.push('/');
-                  },
-                });
-                return;
-              }
-              setLockedDeviceMode(null);
-              router.push('/');
-            }}
+            onPress={() => setSidebarOpen(true)}
             style={styles.topActionBtn}
             hitSlop={8}>
-            <ArrowLeft size={18} color="#FFFFFF" />
+            <MenuIcon size={20} color="#FFFFFF" />
           </Pressable>
-          <ClipboardList size={20} color="#FFFFFF" />
           <View style={styles.topTitleWrap}>
             <Text style={styles.topTitle} numberOfLines={1}>
               {isPhone ? 'Mesero' : 'Modo Mesero'}
             </Text>
             <Text style={styles.topSubtitle} numberOfLines={1}>
+              {activeStaff ? `${activeStaff.name} · ` : ''}
               {storeProfile.storeName}
             </Text>
           </View>
@@ -2089,7 +2230,10 @@ export default function WaiterScreen() {
             </View>
           ) : null}
 
-          <View style={styles.lanBadge}>
+          <Pressable
+            onPress={() => setLanSheetOpen(true)}
+            style={styles.lanBadge}
+            hitSlop={6}>
             <View
               style={[
                 styles.lanDot,
@@ -2097,16 +2241,24 @@ export default function WaiterScreen() {
                   backgroundColor:
                     lanConnectionState === 'CONNECTED'
                       ? '#4ADE80'
-                      : '#FBBF24',
+                      : lanConfig.networkRole === 'CLIENT'
+                        ? '#F87171'
+                        : '#FBBF24',
                 },
               ]}
             />
-            {!isPhone ? (
+            {!isPhone || lanPendingCount > 0 ? (
               <Text style={styles.lanBadgeText}>
-                {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+                {lanPendingCount > 0
+                  ? `${lanPendingCount} pend.`
+                  : lanConnectionState === 'CONNECTED'
+                    ? 'LAN'
+                    : lanConfig.networkRole === 'CLIENT'
+                      ? 'Sin red'
+                      : 'Local'}
               </Text>
             ) : null}
-          </View>
+          </Pressable>
 
           <Menu
             visible={waiterMenuOpen}
@@ -2225,6 +2377,8 @@ export default function WaiterScreen() {
         </View>
       </View>
 
+      <LanAlertBanner onOpenStatusSheet={() => setLanSheetOpen(true)} />
+
       {renderReadyAlertsBanner()}
 
       {view === 'MAP' ? renderMapView() : renderComandaView()}
@@ -2341,7 +2495,7 @@ export default function WaiterScreen() {
 
       <OpenOrdersModal
         visible={openOrdersModalOpen}
-        orders={orders}
+        orders={scopedOrdersForModal}
         tables={catalog.tables}
         activeOrderId={activeOrderId}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
@@ -2358,6 +2512,41 @@ export default function WaiterScreen() {
         }}
         onCancelOrders={requestCancelOrders}
         onNewOrder={() => handleOpenTable(null)}
+      />
+
+      <WaiterSidebar
+        visible={sidebarOpen}
+        organizationName={storeProfile.organizationName}
+        storeName={storeProfile.storeName}
+        logoUrl={storeProfile.logoUrl}
+        waiterName={activeStaff?.name ?? lanConfig.deviceName}
+        waiterRoleLabel={
+          activeStaff ? ROLE_LABELS_ES[activeStaff.role] : 'Mesero'
+        }
+        orderScope={orderScope}
+        myOrdersCount={myOpenOrders.length}
+        allOrdersCount={openOrders.length}
+        hasActiveOrder={Boolean(activeOrder)}
+        hasTables={catalog.tables.length > 0}
+        enableFloorMap={posLayoutPrefs.enableFloorMap}
+        isDark={isDark}
+        lanConnectionState={lanConnectionState}
+        lanPendingCount={lanPendingCount}
+        deviceCode={lanConfig.deviceCode}
+        lastSyncedAt={lastSyncedAt}
+        onClose={() => setSidebarOpen(false)}
+        onAction={handleWaiterSidebarAction}
+        onSyncNow={() => {
+          void triggerManualSync().then(() =>
+            setToast('Sincronización actualizada')
+          );
+        }}
+      />
+
+      <LanQuickStatusSheet
+        visible={lanSheetOpen}
+        onClose={() => setLanSheetOpen(false)}
+        onOpenFullLanConfig={() => handleWaiterSidebarAction('LAN_CONFIG')}
       />
 
       <Portal>

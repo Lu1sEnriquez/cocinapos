@@ -49,6 +49,11 @@ import {
   type OnlineMenuConfig,
 } from '@/domain/online-menu/onlineMenu';
 import {
+  evaluateDeviceJoinAlert,
+  evaluateLanStatusTransitionAlert,
+  type LanLiveAlert,
+} from '@/domain/sync/lanAlerts';
+import {
   mergeOrderLists,
   normalizeHubWsUrl,
   sanitizeDeviceCode,
@@ -302,6 +307,8 @@ interface PosStoreState {
   nativeHostClientsCount: number;
   nativeHostError: string | null;
   connectedDevices: ConnectedLanDevice[];
+  lanLiveAlert: LanLiveAlert | null;
+  dismissLanLiveAlert: () => void;
   kdsStationAssignments: Record<string, string[]>;
   taxChargeRules: TaxChargeRule[];
   floorRooms: FloorRoom[];
@@ -372,6 +379,7 @@ interface PosStoreState {
     adminPin?: string;
     menuMode: 'DEMO' | 'BLANK';
   }) => void;
+  markOnboardingCompletedOnly: () => void;
   markPosTourCompleted: () => void;
   resetPosTour: () => void;
   reopenOnboarding: () => void;
@@ -1092,7 +1100,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       envelope.senderId !== 'mobile-host' &&
       (envelope.deviceCode || envelope.deviceName)
     ) {
-      const nextDevices = upsertConnectedDevice(get().connectedDevices, {
+      const incomingDevice: ConnectedLanDevice = {
         senderId: envelope.senderId,
         deviceCode: envelope.deviceCode ?? 'T1',
         deviceName: envelope.deviceName ?? 'Terminal POS',
@@ -1100,8 +1108,17 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         stationIds: envelope.stationIds ?? [],
         lastSeenAt: envelope.sentAt || new Date().toISOString(),
         ipAddress: envelope.deviceIp ?? null,
+      };
+      const prevDevices = get().connectedDevices;
+      const nextDevices = upsertConnectedDevice(prevDevices, incomingDevice);
+      const joinAlert = evaluateDeviceJoinAlert({
+        previousDevices: prevDevices,
+        incomingDevice,
       });
-      set({ connectedDevices: nextDevices });
+      set({
+        connectedDevices: nextDevices,
+        ...(joinAlert ? { lanLiveAlert: joinAlert } : {}),
+      });
     }
 
     const incomingOrders: PersistedOrderRecord[] = [
@@ -1327,6 +1344,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     nativeHostClientsCount: 0,
     nativeHostError: null,
     connectedDevices: [],
+    lanLiveAlert: null,
+    dismissLanLiveAlert: () => set({ lanLiveAlert: null }),
     kdsStationAssignments: {},
     taxChargeRules: [],
     floorRooms: [],
@@ -1612,8 +1631,25 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         lanSyncClient.configure({
           config: effectiveLanConfig,
           onEnvelope: applyRemoteSyncEnvelope,
-          onStatus: (lanConnectionState, lanLastError, lanPendingCount) =>
-            set({ lanConnectionState, lanLastError, lanPendingCount }),
+          onStatus: (lanConnectionState, lanLastError, lanPendingCount) => {
+            const prev = get();
+            const currentNetRole =
+              prev.lanConfig.networkRole ??
+              (prev.lanConfig.enabled ? 'CLIENT' : 'STANDALONE');
+            const transitionAlert = evaluateLanStatusTransitionAlert({
+              isClientMode: currentNetRole === 'CLIENT',
+              prevState: prev.lanConnectionState,
+              nextState: lanConnectionState,
+              prevPending: prev.lanPendingCount,
+              nextPending: lanPendingCount,
+            });
+            set({
+              lanConnectionState,
+              lanLastError,
+              lanPendingCount,
+              ...(transitionAlert ? { lanLiveAlert: transitionAlert } : {}),
+            });
+          },
           outboxPersistence: {
             load: async () => {
               try {
@@ -2401,6 +2437,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
     markPosTourCompleted: () => {
       set({ posTourCompleted: true });
+      persistUiPrefs();
+    },
+
+    markOnboardingCompletedOnly: () => {
+      set({ onboardingCompleted: true, posTourCompleted: true });
       persistUiPrefs();
     },
 
@@ -3250,6 +3291,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           lockedDeviceMode: null,
           lanConfig: cleanLan,
           connectedDevices: [],
+    lanLiveAlert: null,
+    dismissLanLiveAlert: () => set({ lanLiveAlert: null }),
           lastSyncedAt: null,
         });
         persistUiPrefs();

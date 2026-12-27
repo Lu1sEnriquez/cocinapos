@@ -114,6 +114,11 @@ export default function DeviceStationLauncherScreen() {
     setActiveStaff,
     setLockedDeviceMode,
     completeOnboarding,
+    markOnboardingCompletedOnly,
+    updateLanConfig,
+    setNetworkRole,
+    waitForLanConnection,
+    triggerManualSync,
   } = usePosStore();
 
   const [pendingOption, setPendingOption] = useState<StationOption | null>(null);
@@ -392,6 +397,40 @@ export default function DeviceStationLauncherScreen() {
         defaultStoreName={storeProfile.storeName}
         onComplete={(input) => {
           completeOnboarding(input);
+          const targetMode = input.initialDeviceMode ?? 'POS';
+          setLockedDeviceMode(targetMode);
+          router.replace(MODE_HREF_MAP[targetMode]);
+        }}
+        onJoinExisting={async ({ hubUrl, deviceMode, deviceCode, deviceName }) => {
+          updateLanConfig({ deviceCode, deviceName });
+          const roleRes = await setNetworkRole('CLIENT', { hubUrl });
+          if (!roleRes.ok) {
+            return {
+              ok: false,
+              error: roleRes.error ?? 'No se pudo configurar la conexión.',
+            };
+          }
+          const connRes = await waitForLanConnection(6000);
+          if (!connRes.ok) {
+            return {
+              ok: false,
+              error:
+                'No se encontró la Caja principal en esa IP. Verifica que ambos estén en el mismo Wi-Fi y que el Anfitrión esté activo.',
+            };
+          }
+          void triggerManualSync();
+          markOnboardingCompletedOnly();
+          setLockedDeviceMode(deviceMode);
+          if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+            const nextStaffId = resolveStationStaffId({
+              deviceMode,
+              staff: usePosStore.getState().staffMembers,
+              currentStaffId: usePosStore.getState().activeStaffId,
+            });
+            setActiveStaff(nextStaffId);
+          }
+          router.replace(MODE_HREF_MAP[deviceMode]);
+          return { ok: true };
         }}
       />
     </SafeAreaView>

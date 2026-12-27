@@ -2,7 +2,6 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, type Href } from 'expo-router';
 import {
   AlertTriangle,
-  ArrowLeft,
   Ban,
   Check,
   ChefHat,
@@ -36,6 +35,8 @@ import {
 import { PinPadModal } from '@/features/auth/PinPadModal';
 import { Availability86Modal } from '@/features/kds/Availability86Modal';
 import { RecallModal } from '@/features/kds/RecallModal';
+import { LanAlertBanner } from '@/features/sync/LanAlertBanner';
+import { LanQuickStatusSheet } from '@/features/sync/LanQuickStatusSheet';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatElapsedMinutes } from '@/utils/format';
@@ -62,6 +63,7 @@ export default function KdsScreen() {
     pinSecurity,
     lanConfig,
     lanConnectionState,
+    lanPendingCount,
     kdsStationAssignments,
     bootstrap,
     setLockedDeviceMode,
@@ -77,6 +79,7 @@ export default function KdsScreen() {
   const [manualStationSelection, setManualStationSelection] = useState<
     string | null | 'AUTO'
   >('AUTO');
+  const [lanSheetOpen, setLanSheetOpen] = useState(false);
   const assignedStationsForThisKds = useMemo(() => {
     const code = (lanConfig.deviceCode || 'K1').trim().toUpperCase();
     return kdsStationAssignments[code] ?? [];
@@ -184,7 +187,18 @@ export default function KdsScreen() {
         <Text style={[styles.loadingText, { color: colors.inkSecondary }]}>
           {error ?? (isLoading ? 'Cargando comandas...' : 'Iniciando KDS...')}
         </Text>
-      </SafeAreaView>
+        <LanQuickStatusSheet
+        visible={lanSheetOpen}
+        onClose={() => setLanSheetOpen(false)}
+        onOpenFullLanConfig={() => {
+          if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+            setPinTarget('LAN');
+            return;
+          }
+          router.push('/admin?tab=LAN' as Href);
+        }}
+      />
+    </SafeAreaView>
     );
   }
 
@@ -253,19 +267,6 @@ export default function KdsScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.canvas }]}>
       <View style={[styles.topBar, { backgroundColor: colors.primary }]}>
         <View style={styles.topLeft}>
-          <Pressable
-            onPress={() => {
-              if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
-                setPinTarget('EXIT');
-                return;
-              }
-              setLockedDeviceMode(null);
-              router.replace('/');
-            }}
-            style={styles.topIconBtn}
-            hitSlop={8}>
-            <ArrowLeft size={18} color="#FFFFFF" />
-          </Pressable>
           <ChefHat size={20} color="#FFFFFF" />
           <View style={styles.topTitleWrap}>
             <Text style={styles.title} numberOfLines={1}>
@@ -308,7 +309,10 @@ export default function KdsScreen() {
             </>
           ) : null}
 
-          <View style={styles.lanBadge}>
+          <Pressable
+            onPress={() => setLanSheetOpen(true)}
+            style={styles.lanBadge}
+            hitSlop={6}>
             <View
               style={[
                 styles.lanDot,
@@ -316,16 +320,24 @@ export default function KdsScreen() {
                   backgroundColor:
                     lanConnectionState === 'CONNECTED'
                       ? '#4ADE80'
-                      : '#FBBF24',
+                      : lanConfig.networkRole === 'CLIENT'
+                        ? '#F87171'
+                        : '#FBBF24',
                 },
               ]}
             />
-            {!isPhone ? (
+            {!isPhone || lanPendingCount > 0 ? (
               <Text style={styles.lanBadgeText}>
-                {lanConnectionState === 'CONNECTED' ? 'LAN' : 'Local'}
+                {lanPendingCount > 0
+                  ? `${lanPendingCount} pend.`
+                  : lanConnectionState === 'CONNECTED'
+                    ? 'LAN'
+                    : lanConfig.networkRole === 'CLIENT'
+                      ? 'Sin red'
+                      : 'Local'}
               </Text>
             ) : null}
-          </View>
+          </Pressable>
 
           <Menu
             visible={kdsMenuOpen}
@@ -405,6 +417,8 @@ export default function KdsScreen() {
           </Menu>
         </View>
       </View>
+
+      <LanAlertBanner onOpenStatusSheet={() => setLanSheetOpen(true)} />
 
       <View
         style={[
@@ -965,6 +979,17 @@ export default function KdsScreen() {
           }
           setLockedDeviceMode(null);
           router.push('/');
+        }}
+      />
+      <LanQuickStatusSheet
+        visible={lanSheetOpen}
+        onClose={() => setLanSheetOpen(false)}
+        onOpenFullLanConfig={() => {
+          if (pinSecurity.pinLockEnabled && pinSecurity.lockDeviceMode) {
+            setPinTarget('LAN');
+            return;
+          }
+          router.push('/admin?tab=LAN' as Href);
         }}
       />
     </SafeAreaView>
