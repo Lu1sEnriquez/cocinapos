@@ -729,6 +729,25 @@ export function mergeOnlineMenuCouriers(
   return out;
 }
 
+export const MAX_CART_UPSELL_PRODUCTS = 6;
+
+export function mergeOnlineMenuCartUpsellIds(
+  raw?: readonly string[] | null
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_CART_UPSELL_PRODUCTS) break;
+  }
+  return out;
+}
+
 export interface OnlineMenuConfig {
   enabled: boolean;
   slug: string;
@@ -750,6 +769,7 @@ export interface OnlineMenuConfig {
   heroBannerUrl?: string | null;
   promoBannerText?: string;
   featuredPromo?: OnlineMenuFeaturedPromo;
+  cartUpsellProductIds?: string[];
   schedule?: OnlineMenuSchedule;
   deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
   deliveryZones?: OnlineMenuDeliveryZone[];
@@ -787,6 +807,7 @@ export interface OnlineMenuStoreInfo {
   customPrimaryColor: string | null;
   promoBannerText: string;
   featuredPromo: OnlineMenuFeaturedPromo | null;
+  cartUpsellProductIds?: string[];
   schedule: OnlineMenuSchedule | null;
   deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
   deliveryZones: OnlineMenuDeliveryZone[];
@@ -840,6 +861,7 @@ export interface OnlineMenuProduct {
   description: string | null;
   productType: 'SINGLE' | 'COMBO';
   imageUrl: string | null;
+  galleryUrls?: string[];
   tileColor: string;
   variants: OnlineMenuProductVariant[];
   modifierGroupIds: string[];
@@ -1226,6 +1248,7 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     heroBannerUrl: null,
     promoBannerText: '',
     featuredPromo: { ...DEFAULT_ONLINE_MENU_FEATURED_PROMO },
+    cartUpsellProductIds: [],
     schedule: mergeOnlineMenuSchedule(null),
     deliveryZones: [],
     freeDeliveryOverCents: null,
@@ -1309,6 +1332,7 @@ export function mergeOnlineMenuConfig(
         ? partial.promoBannerText.slice(0, 160)
         : defaults.promoBannerText ?? '',
     featuredPromo: mergeOnlineMenuFeaturedPromo(partial.featuredPromo),
+    cartUpsellProductIds: mergeOnlineMenuCartUpsellIds(partial.cartUpsellProductIds),
     schedule: mergeOnlineMenuSchedule(partial.schedule),
     deliveryZones: mergeOnlineMenuDeliveryZones(partial.deliveryZones),
     freeDeliveryOverCents:
@@ -1665,6 +1689,17 @@ export function collectOnlineMenuInlineMedia(params: {
       meta.product.name,
       sanitizeMediaAssetId(meta.product.id)
     );
+    if (Array.isArray(meta.galleryUrls)) {
+      meta.galleryUrls.slice(0, 5).forEach((gUrl, idx) => {
+        pushIfUploadable(
+          `product:${meta.product.id}:g${idx}`,
+          'product',
+          gUrl,
+          `${meta.product.name} (foto ${idx + 2})`,
+          sanitizeMediaAssetId(`${meta.product.id}-g${idx + 1}`)
+        );
+      });
+    }
     if (meta.product.productType === 'COMBO') {
       const slots = (catalog.comboSlots ?? []).filter(
         (s) => s.comboProductId === meta.product.id
@@ -1942,6 +1977,26 @@ export function buildOnlineMenuSnapshot(params: {
       recordSkippedImage(meta.product.name);
     }
 
+    const resolvedGallery: string[] = [];
+    if (Array.isArray(meta.galleryUrls)) {
+      meta.galleryUrls.slice(0, 5).forEach((rawGalleryUrl, idx) => {
+        const gRes = resolveMediaUrl(
+          rawGalleryUrl,
+          `product:${meta.product.id}:g${idx}`
+        );
+        if (gRes.skipped) {
+          recordSkippedImage(`${meta.product.name} (galería)`);
+        }
+        if (
+          gRes.url &&
+          gRes.url !== img.url &&
+          !resolvedGallery.includes(gRes.url)
+        ) {
+          resolvedGallery.push(gRes.url);
+        }
+      });
+    }
+
     const rawVariants = variantsByProductId.get(meta.product.id) ?? [];
     const resolvedVariants = rawVariants.map((variant) => {
       const resolved = resolveVariantConfig(
@@ -1987,6 +2042,7 @@ export function buildOnlineMenuSnapshot(params: {
           : null,
       productType: meta.product.productType,
       imageUrl: img.url,
+      ...(resolvedGallery.length > 0 ? { galleryUrls: resolvedGallery } : {}),
       tileColor: meta.tileColor,
       variants: resolvedVariants.map((entry) => entry.variant),
       modifierGroupIds,
@@ -2045,6 +2101,12 @@ export function buildOnlineMenuSnapshot(params: {
   const normalizedZones = mergeOnlineMenuDeliveryZones(config.deliveryZones);
   const normalizedBank = mergeOnlineMenuBankTransfer(config.bankTransfer);
   const normalizedCoupons = mergeOnlineMenuCoupons(config.coupons).filter((c) => c.active);
+  const availableProductIds = new Set(
+    products.filter((p) => p.isAvailable !== false).map((p) => p.id)
+  );
+  const configuredCartUpsellIds = mergeOnlineMenuCartUpsellIds(
+    config.cartUpsellProductIds
+  ).filter((id) => availableProductIds.has(id));
   const storeLat = sanitizeOptionalCoord(config.storeLat, -90, 90);
   const storeLng = sanitizeOptionalCoord(config.storeLng, -180, 180);
   const computedBusinessHours = normalizedSchedule.enabled
@@ -2083,6 +2145,9 @@ export function buildOnlineMenuSnapshot(params: {
             imageUrl: promoImageResult.url,
           }
         : null,
+      ...(configuredCartUpsellIds.length > 0
+        ? { cartUpsellProductIds: configuredCartUpsellIds }
+        : {}),
       schedule: normalizedSchedule.enabled ? normalizedSchedule : null,
       deliveryFeeMode: normalizedDeliveryFeeMode,
       deliveryZones: normalizedZones,

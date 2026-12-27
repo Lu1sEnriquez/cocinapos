@@ -181,6 +181,7 @@ interface ProductEditorModalProps {
     tileColor: string;
     tileForm?: ProductTileForm;
     imageUrl: string | null;
+    galleryUrls?: string[];
     attachedModifierGroupIds?: string[];
   }) => void;
   onUpdateProduct: (
@@ -191,6 +192,7 @@ interface ProductEditorModalProps {
       tileColor?: string;
       tileForm?: ProductTileForm;
       imageUrl?: string | null;
+      galleryUrls?: string[];
       defaultPriceCents?: number;
       pricingType?: PricingType;
       stationId?: string | null;
@@ -283,6 +285,9 @@ function ProductEditorForm({
     () => existingMeta?.tileForm ?? 'SQUARE'
   );
   const [imageUrl, setImageUrl] = useState(existingMeta?.imageUrl ?? '');
+  const [galleryUrls, setGalleryUrls] = useState<string[]>(() =>
+    Array.isArray(existingMeta?.galleryUrls) ? [...existingMeta.galleryUrls].slice(0, 5) : []
+  );
   const [modGroupIds, setModGroupIds] = useState<string[]>(() =>
     existingProduct
       ? catalog.productModifierGroups
@@ -395,11 +400,45 @@ function ProductEditorForm({
       const dataUri = await pickImageAsDataUri([1, 1], { quality: 0.72 });
       if (dataUri) {
         setImageUrl(dataUri);
-        onToast('Foto cargada');
+        onToast('Foto principal cargada');
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
     }
+  };
+
+  const handleAddGalleryPhoto = async () => {
+    if (galleryUrls.length >= 5) {
+      onToast('Máximo 5 fotos adicionales en la galería');
+      return;
+    }
+    try {
+      const dataUri = await pickImageAsDataUri([4, 3], { quality: 0.72 });
+      if (dataUri) {
+        if (!imageUrl.trim()) {
+          setImageUrl(dataUri);
+          onToast('Foto principal cargada');
+        } else {
+          setGalleryUrls((prev) => [...prev, dataUri].slice(0, 5));
+          onToast('Foto agregada a la galería');
+        }
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
+    }
+  };
+
+  const handlePromoteGalleryPhoto = (idx: number) => {
+    const chosen = galleryUrls[idx];
+    if (!chosen) return;
+    const prevCover = imageUrl.trim();
+    const nextGallery = galleryUrls.filter((_, i) => i !== idx);
+    if (prevCover) {
+      nextGallery.unshift(prevCover);
+    }
+    setImageUrl(chosen);
+    setGalleryUrls(nextGallery.slice(0, 5));
+    onToast('Foto fijada como portada principal');
   };
 
   const openCategorySheet = () => {
@@ -454,6 +493,7 @@ function ProductEditorForm({
         tileColor,
         tileForm,
         imageUrl: imageUrl.trim() || null,
+        galleryUrls: galleryUrls.map((u) => u.trim()).filter(Boolean).slice(0, 5),
         defaultPriceCents: priceCents,
         pricingType: variablePrice ? 'VARIABLE' : 'FIXED',
         stationId: existingProduct.productType === 'COMBO' ? null : stationId,
@@ -474,6 +514,7 @@ function ProductEditorForm({
       tileColor,
       tileForm,
       imageUrl: imageUrl.trim() || null,
+      galleryUrls: galleryUrls.map((u) => u.trim()).filter(Boolean).slice(0, 5),
       attachedModifierGroupIds: modGroupIds,
     });
     onToast('Producto creado');
@@ -660,6 +701,70 @@ function ProductEditorForm({
                 </Pressable>
               ) : null}
             </View>
+          </View>
+
+          {/* Extra Product Gallery (up to 5 additional photos for web menu lightbox) */}
+          <View
+            style={[
+              styles.galleryBox,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+            ]}>
+            <View style={styles.galleryHeaderRow}>
+              <Text style={[styles.galleryTitle, { color: colors.ink }]}>
+                Galería adicional del menú web ({galleryUrls.length}/5)
+              </Text>
+              {galleryUrls.length < 5 ? (
+                <Pressable
+                  onPress={() => void handleAddGalleryPhoto()}
+                  style={[
+                    styles.galleryAddBtn,
+                    { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+                  ]}>
+                  <ImagePlus size={13} color={colors.primary} />
+                  <Text style={[styles.galleryAddText, { color: colors.primary }]}>
+                    Agregar foto
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {galleryUrls.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.galleryStrip}>
+                {galleryUrls.map((gUrl, idx) => (
+                  <View
+                    key={`gal-${idx}`}
+                    style={[
+                      styles.galleryThumbWrap,
+                      { borderColor: colors.borderStrong, backgroundColor: colors.surface },
+                    ]}>
+                    <Pressable
+                      onPress={() => handlePromoteGalleryPhoto(idx)}
+                      style={styles.galleryThumbPress}>
+                      <Image
+                        source={resolveProductImageSource(gUrl)}
+                        style={styles.fillImg}
+                        contentFit="cover"
+                      />
+                    </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        setGalleryUrls((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      hitSlop={6}
+                      style={[styles.galleryRemoveBtn, { backgroundColor: colors.danger }]}>
+                      <X size={11} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={[styles.subText, { color: colors.inkMuted }]}>
+                Sube ángulos extra o fotos servidas; tus clientes podrán verlas en grande y
+                deslizarlas en el menú web.
+              </Text>
+            )}
           </View>
 
           <Text style={[styles.label, { color: colors.ink }]}>Nombre del producto</Text>
@@ -1807,6 +1912,62 @@ const styles = StyleSheet.create({
   actionChipText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  galleryBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+  },
+  galleryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  galleryTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    flex: 1,
+  },
+  galleryAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  galleryAddText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  galleryStrip: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  galleryThumbWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  galleryThumbPress: {
+    width: '100%',
+    height: '100%',
+  },
+  galleryRemoveBtn: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   selectorRow: {
     flexDirection: 'row',

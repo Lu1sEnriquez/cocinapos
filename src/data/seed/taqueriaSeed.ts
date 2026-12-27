@@ -93,6 +93,7 @@ export interface SeedProductMeta {
   tileColor: string;
   tileForm: ProductTileForm;
   imageUrl: string | null;
+  galleryUrls?: string[];
 }
 
 export interface PosPageConfig {

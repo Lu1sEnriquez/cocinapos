@@ -880,11 +880,14 @@ export class SqlitePosRepository implements PosRepository {
     );
     for (const meta of catalog.products) {
       const p = meta.product;
+      const cleanGallery = Array.isArray(meta.galleryUrls)
+        ? meta.galleryUrls.map((u) => u.trim()).filter(Boolean).slice(0, 5)
+        : [];
       await db.runAsync(
         `INSERT OR REPLACE INTO products (
           id, organization_id, category_id, name, product_type, prep_minutes,
-          sell_standalone, tile_form, tile_color, image_url, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          sell_standalone, tile_form, tile_color, image_url, gallery_urls_json, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         p.id,
         p.organizationId || catalog.organizationId,
         p.categoryId,
@@ -895,6 +898,7 @@ export class SqlitePosRepository implements PosRepository {
         normalizeTileForm(meta.tileForm),
         meta.tileColor,
         meta.imageUrl ?? null,
+        cleanGallery.length > 0 ? JSON.stringify(cleanGallery) : null,
         now,
         now
       );
@@ -1768,8 +1772,9 @@ export class SqlitePosRepository implements PosRepository {
       tile_form: string;
       tile_color: string;
       image_url: string | null;
+      gallery_urls_json: string | null;
     }>(
-      'SELECT id, organization_id, category_id, name, product_type, prep_minutes, sell_standalone, tile_form, tile_color, image_url FROM products WHERE organization_id = ? AND deleted_at IS NULL ORDER BY created_at ASC',
+      'SELECT id, organization_id, category_id, name, product_type, prep_minutes, sell_standalone, tile_form, tile_color, image_url, gallery_urls_json FROM products WHERE organization_id = ? AND deleted_at IS NULL ORDER BY created_at ASC',
       organizationId
     );
 
@@ -1941,20 +1946,37 @@ export class SqlitePosRepository implements PosRepository {
       canvasH: row.canvas_h ?? undefined,
     }));
 
-    const products: SeedProductMeta[] = productRows.map((row) => ({
-      product: {
-        id: row.id,
-        organizationId: row.organization_id,
-        categoryId: row.category_id,
-        name: row.name,
-        productType: row.product_type,
-        prepMinutes: row.prep_minutes,
-        sellStandalone: row.sell_standalone === 1,
-      },
-      tileColor: row.tile_color,
-      tileForm: normalizeTileForm(row.tile_form),
-      imageUrl: row.image_url,
-    }));
+    const products: SeedProductMeta[] = productRows.map((row) => {
+      let galleryUrls: string[] | undefined;
+      if (row.gallery_urls_json) {
+        try {
+          const parsed = JSON.parse(row.gallery_urls_json);
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed
+              .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+              .slice(0, 5);
+            if (cleaned.length > 0) galleryUrls = cleaned;
+          }
+        } catch {
+          // Ignore malformed gallery JSON
+        }
+      }
+      return {
+        product: {
+          id: row.id,
+          organizationId: row.organization_id,
+          categoryId: row.category_id,
+          name: row.name,
+          productType: row.product_type,
+          prepMinutes: row.prep_minutes,
+          sellStandalone: row.sell_standalone === 1,
+        },
+        tileColor: row.tile_color,
+        tileForm: normalizeTileForm(row.tile_form),
+        imageUrl: row.image_url,
+        ...(galleryUrls ? { galleryUrls } : {}),
+      };
+    });
 
     const variants: ProductVariant[] = variantRows.map((row) => ({
       id: row.id,

@@ -856,5 +856,101 @@ describe('onlineMenu domain helpers', () => {
       expect(res.snapshot.store.minDeliveryOrderCents).toBe(10000);
       expect(res.snapshot.store.bankTransfer?.bankName).toBe('BBVA');
     });
+
+    it('collects and serializes product galleryUrls with R2 media overrides and deduplication', () => {
+      const baseCatalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería Test', 'Centro');
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        slug: 'taqueria-test',
+      };
+      const firstProd = baseCatalog.products[0];
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8gQAAAAASUVORK5CYII=';
+      const catalog = {
+        ...baseCatalog,
+        products: baseCatalog.products.map((meta, idx) =>
+          idx === 0
+            ? {
+                ...meta,
+                imageUrl: 'asset://taco-asada',
+                galleryUrls: [
+                  'asset://taco-asada', // duplicate of cover should be omitted
+                  'asset://orden-tacos',
+                  tinyPng,
+                ],
+              }
+            : meta
+        ),
+      };
+
+      const mediaAssets = collectOnlineMenuInlineMedia({
+        catalog,
+        storeProfile,
+        config,
+      });
+      const galleryUpload = mediaAssets.find(
+        (m) => m.overrideKey === `product:${firstProd.product.id}:g2`
+      );
+      expect(galleryUpload).toBeDefined();
+      expect(galleryUpload?.kind).toBe('product');
+
+      const res = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config,
+        mediaUrlOverrides: {
+          [`product:${firstProd.product.id}:g2`]:
+            'https://example.com/api/v1/media/taqueria-test/product-g3.png',
+        },
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const serialized = res.snapshot.products.find(
+        (p) => p.id === firstProd.product.id
+      );
+      expect(serialized?.galleryUrls).toEqual([
+        'asset://orden-tacos',
+        'https://example.com/api/v1/media/taqueria-test/product-g3.png',
+      ]);
+    });
+
+    it('deduplicates, caps, and filters configured cartUpsellProductIds in snapshot store', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería Test', 'Centro');
+      const standalone = catalog.products.filter(
+        (m) => m.product.sellStandalone !== false
+      );
+      const pickedIds = standalone.slice(0, 7).map((m) => m.product.id);
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        slug: 'taqueria-test',
+        cartUpsellProductIds: [
+          pickedIds[0],
+          pickedIds[1],
+          pickedIds[0], // duplicate
+          'non-existent-id',
+          pickedIds[2],
+          pickedIds[3],
+          pickedIds[4],
+          pickedIds[5],
+          pickedIds[6], // exceeds max 6
+        ],
+      };
+
+      const res = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      // merge caps at 6 unique IDs before filtering nonexistent ones -> 5 valid IDs remain
+      expect(res.snapshot.store.cartUpsellProductIds).toEqual([
+        pickedIds[0],
+        pickedIds[1],
+        pickedIds[2],
+        pickedIds[3],
+        pickedIds[4],
+      ]);
+    });
   });
 });

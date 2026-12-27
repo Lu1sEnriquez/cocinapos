@@ -59,8 +59,10 @@ import {
   buildPublicMenuUrl,
   formatScheduleSummary,
   isLegacyPlaceholderMenuUrl,
+  MAX_CART_UPSELL_PRODUCTS,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuBankTransfer,
+  mergeOnlineMenuCartUpsellIds,
   mergeOnlineMenuCoupons,
   mergeOnlineMenuCouriers,
   mergeOnlineMenuDeliveryZones,
@@ -211,6 +213,9 @@ export function OnlineMenuPanel({
   );
   const [promoDraft, setPromoDraft] = useState<OnlineMenuFeaturedPromo>(() =>
     mergeOnlineMenuFeaturedPromo(config.featuredPromo)
+  );
+  const [cartUpsellIdsDraft, setCartUpsellIdsDraft] = useState<string[]>(() =>
+    mergeOnlineMenuCartUpsellIds(config.cartUpsellProductIds)
   );
   const [promoOriginalPriceInput, setPromoOriginalPriceInput] = useState(() => {
     const cents = config.featuredPromo?.originalPriceCents;
@@ -474,6 +479,7 @@ export function OnlineMenuPanel({
     setThemePresetDraft(savedThemePreset);
     setLayoutModeDraft(savedLayoutMode);
     setPromoDraft(currentPromo);
+    setCartUpsellIdsDraft(mergeOnlineMenuCartUpsellIds(config.cartUpsellProductIds));
     setPromoOriginalPriceInput(
       currentPromo.originalPriceCents
         ? String(currentPromo.originalPriceCents / 100)
@@ -568,6 +574,21 @@ export function OnlineMenuPanel({
     }
   };
 
+  const toggleCartUpsellProduct = (productId: string) => {
+    setCartUpsellIdsDraft((prev) => {
+      if (prev.includes(productId)) {
+        return prev.filter((id) => id !== productId);
+      }
+      if (prev.length >= MAX_CART_UPSELL_PRODUCTS) {
+        onToast(
+          `Puedes elegir hasta ${MAX_CART_UPSELL_PRODUCTS} complementos sugeridos.`
+        );
+        return prev;
+      }
+      return [...prev, productId];
+    });
+  };
+
   const handleSaveAppearanceModal = () => {
     const normalizedPromo = mergeOnlineMenuFeaturedPromo({
       ...promoDraft,
@@ -582,11 +603,12 @@ export function OnlineMenuPanel({
       layoutMode: layoutModeDraft,
       promoBannerText: '',
       featuredPromo: normalizedPromo,
+      cartUpsellProductIds: mergeOnlineMenuCartUpsellIds(cartUpsellIdsDraft),
       heroBannerUrl: heroBannerDraft,
       customPrimaryColor: customPrimaryColorDraft,
     });
     setActiveModal('NONE');
-    onToast('Estilo, portada y promoción guardados (recuerda publicar cambios)');
+    onToast('Estilo, portada, promoción y complementos guardados (recuerda publicar cambios)');
   };
 
   const openDataModal = () => {
@@ -2365,6 +2387,125 @@ export function OnlineMenuPanel({
                   ) : null}
                 </View>
               </View>
+            ) : null}
+          </View>
+
+          <View
+            style={[
+              styles.promoConfigBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <View
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={15} color={colors.primary} />
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Complementos sugeridos en el carrito
+                  </Text>
+                </View>
+                <Text
+                  style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                  Elige hasta {MAX_CART_UPSELL_PRODUCTS} productos para sugerir antes de enviar por WhatsApp. Si no eliges ninguno, el menú sugiere bebidas y extras automáticamente.
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.tpvSyncChip,
+                  {
+                    backgroundColor:
+                      cartUpsellIdsDraft.length > 0
+                        ? colors.primarySoft
+                        : colors.surface,
+                    borderColor:
+                      cartUpsellIdsDraft.length > 0
+                        ? colors.primary
+                        : colors.borderStrong,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.tpvSyncChipText,
+                    {
+                      color:
+                        cartUpsellIdsDraft.length > 0
+                          ? colors.primary
+                          : colors.inkSecondary,
+                    },
+                  ]}>
+                  {cartUpsellIdsDraft.length > 0
+                    ? `${cartUpsellIdsDraft.length}/${MAX_CART_UPSELL_PRODUCTS}`
+                    : 'Auto'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.optionRow}>
+              {previewCatalogProducts.map((prod) => {
+                const active = cartUpsellIdsDraft.includes(prod.id);
+                const thumb = resolveProductImageSource(prod.imageUrl);
+                return (
+                  <Pressable
+                    key={prod.id}
+                    onPress={() => toggleCartUpsellProduct(prod.id)}
+                    style={[
+                      styles.promoProductChip,
+                      {
+                        backgroundColor: active
+                          ? colors.primarySoft
+                          : colors.surface,
+                        borderColor: active
+                          ? colors.primary
+                          : colors.borderStrong,
+                      },
+                    ]}>
+                    {thumb ? (
+                      <Image
+                        source={thumb}
+                        style={styles.promoProductThumb}
+                        contentFit="cover"
+                      />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.promoProductChipText,
+                        { color: active ? colors.primary : colors.ink },
+                      ]}
+                      numberOfLines={1}>
+                      {prod.name}
+                    </Text>
+                    {active ? <Check size={13} color={colors.primary} /> : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {cartUpsellIdsDraft.length > 0 ? (
+              <Pressable
+                onPress={() => setCartUpsellIdsDraft([])}
+                style={[
+                  styles.outlineBtn,
+                  {
+                    alignSelf: 'flex-start',
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                  },
+                ]}>
+                <Trash2 size={13} color={colors.inkSecondary} />
+                <Text
+                  style={[
+                    styles.outlineBtnText,
+                    { color: colors.inkSecondary },
+                  ]}>
+                  Volver a modo automático
+                </Text>
+              </Pressable>
             ) : null}
           </View>
         </View>,

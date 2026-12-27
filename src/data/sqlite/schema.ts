@@ -24,6 +24,7 @@ export const SQLITE_PRODUCTS_TABLE_COLUMNS: readonly string[] = [
   'tile_form',
   'tile_color',
   'image_url',
+  'gallery_urls_json',
   'option1_name',
   'option2_name',
   'created_at',
@@ -44,6 +45,7 @@ export const SQLITE_PRODUCTS_TABLE_BODY = `(
     tile_form TEXT NOT NULL DEFAULT 'SQUARE' CHECK (tile_form IN ('SQUARE','CIRCLE','HEXAGON','STAR')),
     tile_color TEXT NOT NULL DEFAULT '#E2E8F0',
     image_url TEXT,
+    gallery_urls_json TEXT,
     option1_name TEXT,
     option2_name TEXT,
     created_at TEXT NOT NULL,
@@ -54,6 +56,7 @@ export const SQLITE_PRODUCTS_TABLE_BODY = `(
 export const SQLITE_ADDITIVE_COLUMN_MIGRATIONS: readonly AdditiveColumnMigration[] = [
   { table: 'stores', column: 'slug', definition: 'TEXT' },
   { table: 'categories', column: 'image_url', definition: 'TEXT' },
+  { table: 'products', column: 'gallery_urls_json', definition: 'TEXT' },
   { table: 'dining_options', column: 'price_markup_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'dining_options', column: 'commission_bps', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'dining_options', column: 'fixed_fee_cents', definition: 'INTEGER NOT NULL DEFAULT 0' },

@@ -635,6 +635,7 @@ interface PosStoreState {
     tileColor: string;
     tileForm?: ProductTileForm;
     imageUrl: string | null;
+    galleryUrls?: string[];
     attachedModifierGroupIds?: string[];
   }) => void;
   saveComboProduct: (input: SaveComboProductInput) => string;
@@ -647,6 +648,7 @@ interface PosStoreState {
       tileColor?: string;
       tileForm?: ProductTileForm;
       imageUrl?: string | null;
+      galleryUrls?: string[];
       defaultPriceCents?: number;
       pricingType?: PricingType;
       stationId?: string | null;
@@ -5711,6 +5713,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       tileColor,
       tileForm = 'SQUARE',
       imageUrl,
+      galleryUrls = [],
       attachedModifierGroupIds = [],
     }) => {
       const trimmed = name.trim();
@@ -5738,6 +5741,9 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         tileForm,
         tileColor,
         imageUrl: imageUrl?.trim() || null,
+        ...(galleryUrls.length > 0
+          ? { galleryUrls: galleryUrls.map((u) => u.trim()).filter(Boolean).slice(0, 5) }
+          : {}),
       };
 
       const newVariant: ProductVariant = {
@@ -5938,6 +5944,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
               tileColor: patch.tileColor ?? meta.tileColor,
               tileForm: patch.tileForm ?? meta.tileForm,
               imageUrl: patch.imageUrl !== undefined ? patch.imageUrl : meta.imageUrl,
+              galleryUrls:
+                patch.galleryUrls !== undefined
+                  ? patch.galleryUrls.map((u) => u.trim()).filter(Boolean).slice(0, 5)
+                  : meta.galleryUrls,
               product: {
                 ...meta.product,
                 name: patch.name?.trim() || meta.product.name,
