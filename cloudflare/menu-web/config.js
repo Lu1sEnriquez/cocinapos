@@ -1,10 +1,10 @@
 /**
  * CocinaPOS Online Menu configuration.
  *
- * Replace `apiBaseUrl` and `rootDomain` with your custom domain once you deploy
- * the Cloudflare Worker and connect your Cloudflare Pages site.
+ * Points to the deployed Cloudflare Worker API and Cloudflare Pages site.
+ * On localhost / LAN port 4173, app.js automatically routes API calls to local port 8788.
  */
 window.COCINA_MENU_CONFIG = {
-  apiBaseUrl: 'https://api.tumenu.app',
-  rootDomain: 'tumenu.app',
+  apiBaseUrl: 'https://cocinapos-menu-worker.luis-lavz-2300.workers.dev',
+  rootDomain: 'cocinapos-menu.pages.dev',
 };

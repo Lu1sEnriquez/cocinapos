@@ -50,4 +50,5 @@ example
 
 # Local Cloudflare dev secrets and simulated state
 .dev.vars
+.dev.vars.*
 .wrangler/

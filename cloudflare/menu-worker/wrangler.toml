@@ -3,9 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2026-01-01"
 
 [vars]
-# Replace this URL with the custom domain you purchase for your public menus
-# (for example: "https://menus.mirestaurante.com" or "https://tumenu.app").
-PUBLIC_MENU_BASE_URL = "https://tumenu.app"
+# Cloudflare Pages URL for public menus (replace with your custom domain when ready).
+PUBLIC_MENU_BASE_URL = "https://cocinapos-menu.pages.dev"
 
 [[r2_buckets]]
 binding = "MENU_BUCKET"
@@ -13,8 +12,7 @@ bucket_name = "cocinapos-menus"
 
 [[kv_namespaces]]
 binding = "LICENSES_KV"
-# Run `npx wrangler kv namespace create LICENSES_KV` and paste the returned ID below.
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "5667ffb664c84024a828766aba306e99"
 
 # Store the admin secret securely in Cloudflare (do NOT hardcode it here):
 #   npx wrangler secret put ADMIN_SECRET
