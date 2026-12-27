@@ -42,6 +42,10 @@ example
 /ios
 /android
 
+# Android Gradle caches (including local Expo modules)
+**/.gradle/
+modules/*/android/.gradle/
+
 # CodeGraph
 .codegraph/
 

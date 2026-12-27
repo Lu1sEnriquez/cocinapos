@@ -2,9 +2,23 @@ name = "cocinapos-menu-worker"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
 
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
 [vars]
-# Single-origin Cloudflare Worker URL (replace with your custom domain when ready).
+# Single-origin Cloudflare Worker URL. Replace with your custom domain when ready
+# (for example, "https://menu.tudominio.com") after attaching a custom domain route.
 PUBLIC_MENU_BASE_URL = "https://cocinapos-menu-worker.luis-lavz-2300.workers.dev"
+# Optional: set ENABLE_ADMIN_UI = "false" to disable serving /admin.html (returns 404).
+# Defaults to enabled when omitted or set to any value other than "false".
 
 [[r2_buckets]]
 binding = "MENU_BUCKET"

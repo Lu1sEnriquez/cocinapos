@@ -16,6 +16,7 @@ export default defineConfig({
       'src/domain/**/*.test.ts',
       'src/utils/**/*.test.ts',
       'src/data/**/*.test.ts',
+      'cloudflare/menu-worker/src/**/*.test.ts',
     ],
   },
 });

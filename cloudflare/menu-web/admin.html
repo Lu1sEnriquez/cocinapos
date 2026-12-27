@@ -36,7 +36,7 @@
       }
 
       .wrap {
-        max-width: 560px;
+        max-width: 620px;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
@@ -78,6 +78,14 @@
         flex-direction: column;
         gap: 12px;
         box-shadow: 0 2px 10px rgba(16, 32, 39, 0.04);
+      }
+
+      .card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
       }
 
       .card-title {
@@ -168,6 +176,12 @@
         white-space: nowrap;
       }
 
+      .btn-sm {
+        padding: 7px 10px;
+        font-size: 0.78rem;
+        border-radius: 8px;
+      }
+
       .btn-primary {
         background: var(--primary);
         color: #fff;
@@ -232,6 +246,79 @@
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
+      }
+
+      .license-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .license-item {
+        border: 1px solid var(--border);
+        background: var(--surface-alt);
+        border-radius: 12px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .license-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .license-slug {
+        font-size: 0.94rem;
+        font-weight: 800;
+        color: var(--ink);
+      }
+
+      .license-key {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: var(--primary);
+      }
+
+      .license-meta {
+        font-size: 0.78rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .license-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+      }
+
+      .badge-active {
+        background: var(--success-soft);
+        color: var(--success);
+        border: 1px solid var(--success-border);
+      }
+
+      .badge-inactive {
+        background: var(--danger-soft);
+        color: var(--danger);
+        border: 1px solid #f7c7c7;
       }
 
       .hidden {
@@ -349,6 +436,18 @@
           <button id="toggle-active-btn" class="btn-danger" type="button"></button>
         </div>
       </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">4. Licencias emitidas</h2>
+            <p id="list-meta" class="hint" style="margin: 2px 0 0">Consulta todas las licencias activas y suspendidas.</p>
+          </div>
+          <button id="load-list-btn" class="btn-secondary btn-sm" type="button">Cargar listado</button>
+        </div>
+        <div id="list-error" class="error-box hidden"></div>
+        <div id="licenses-list" class="license-list hidden"></div>
+      </section>
     </main>
 
     <div id="toast" class="toast hidden"></div>
@@ -390,11 +489,16 @@
         var lookupRes = document.getElementById('lookup-result');
         var lookupSummary = document.getElementById('lookup-summary');
         var toggleActiveBtn = document.getElementById('toggle-active-btn');
+        var loadListBtn = document.getElementById('load-list-btn');
+        var listMetaEl = document.getElementById('list-meta');
+        var listErrEl = document.getElementById('list-error');
+        var listEl = document.getElementById('licenses-list');
         var toastEl = document.getElementById('toast');
 
         var lastMessage = '';
         var lastCode = '';
         var lookedUpLicense = null;
+        var hasLoadedList = false;
         var toastTimer = null;
 
         function showToast(msg) {
@@ -470,6 +574,208 @@
           }
         }
 
+        function renderLookupSummary(license, usage) {
+          lookupSummary.textContent = '';
+
+          var slugStrong = document.createElement('strong');
+          slugStrong.textContent = String(license.slug || '');
+          lookupSummary.appendChild(slugStrong);
+
+          lookupSummary.appendChild(document.createTextNode(' · Estado: '));
+
+          var statusStrong = document.createElement('strong');
+          statusStrong.textContent = license.active ? 'ACTIVO' : 'SUSPENDIDO';
+          lookupSummary.appendChild(statusStrong);
+
+          lookupSummary.appendChild(document.createElement('br'));
+
+          var count = Number(usage && usage.count) || 0;
+          var remaining = Number(usage && usage.remaining) || 0;
+          lookupSummary.appendChild(
+            document.createTextNode(
+              'Uso hoy: ' + count + ' publicación(es) · Restan: ' + remaining,
+            ),
+          );
+        }
+
+        async function toggleLicenseActive(license) {
+          var secret = secretEl.value.trim();
+          if (!secret) {
+            showToast('Pega tu ADMIN_SECRET primero');
+            return false;
+          }
+          try {
+            var res = await fetch(apiBase + '/api/v1/admin/licenses', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + secret,
+              },
+              body: JSON.stringify({
+                licenseKey: license.licenseKey,
+                slug: license.slug,
+                active: !license.active,
+              }),
+            });
+            var data = await res.json().catch(function () {
+              return {};
+            });
+            if (!res.ok || !data.ok) {
+              showToast(data.error || 'No se pudo actualizar el estado');
+              return false;
+            }
+            showToast(license.active ? 'Código suspendido' : 'Código reactivado');
+            if (lookedUpLicense && lookedUpLicense.licenseKey === license.licenseKey) {
+              runLookup();
+            }
+            if (hasLoadedList) {
+              loadLicensesList();
+            }
+            return true;
+          } catch (_err) {
+            showToast('Sin conexión con el servidor API');
+            return false;
+          }
+        }
+
+        function renderLicensesList(items) {
+          listEl.textContent = '';
+
+          if (!items || items.length === 0) {
+            var empty = document.createElement('p');
+            empty.className = 'hint';
+            empty.style.margin = '0';
+            empty.textContent = 'Todavía no hay licencias registradas.';
+            listEl.appendChild(empty);
+            listEl.classList.remove('hidden');
+            return;
+          }
+
+          items.forEach(function (item) {
+            var lic = item.license || {};
+            var usage = item.usageToday || { count: 0, remaining: 0 };
+            var maxDaily =
+              Number(lic.maxDailyPublishes) ||
+              (Number(usage.count) || 0) + (Number(usage.remaining) || 0);
+            var publicUrl = String(item.publicUrl || rootBase + '/' + (lic.slug || ''));
+
+            var card = document.createElement('div');
+            card.className = 'license-item';
+
+            var top = document.createElement('div');
+            top.className = 'license-top';
+
+            var slugEl = document.createElement('span');
+            slugEl.className = 'license-slug';
+            slugEl.textContent = '/' + String(lic.slug || '');
+            top.appendChild(slugEl);
+
+            var badge = document.createElement('span');
+            badge.className = 'badge ' + (lic.active ? 'badge-active' : 'badge-inactive');
+            badge.textContent = lic.active ? 'ACTIVO' : 'SUSPENDIDO';
+            top.appendChild(badge);
+
+            card.appendChild(top);
+
+            var keyLine = document.createElement('div');
+            keyLine.className = 'license-key';
+            keyLine.textContent = String(lic.licenseKey || '');
+            card.appendChild(keyLine);
+
+            var meta = document.createElement('div');
+            meta.className = 'license-meta';
+
+            var usageSpan = document.createElement('span');
+            usageSpan.textContent = 'Uso hoy: ' + (Number(usage.count) || 0) + '/' + maxDaily;
+            meta.appendChild(usageSpan);
+
+            if (lic.ownerNote) {
+              var noteSpan = document.createElement('span');
+              noteSpan.textContent = '· ' + String(lic.ownerNote);
+              meta.appendChild(noteSpan);
+            }
+
+            card.appendChild(meta);
+
+            var actions = document.createElement('div');
+            actions.className = 'license-actions';
+
+            var copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn-secondary btn-sm';
+            copyBtn.textContent = 'Copiar clave';
+            copyBtn.addEventListener('click', function () {
+              copyText(String(lic.licenseKey || ''), 'Código');
+            });
+            actions.appendChild(copyBtn);
+
+            var openLink = document.createElement('a');
+            openLink.className = 'btn-link btn-secondary btn-sm';
+            openLink.textContent = 'Abrir menú';
+            openLink.target = '_blank';
+            openLink.rel = 'noopener noreferrer';
+            if (/^https?:\/\//i.test(publicUrl)) {
+              openLink.href = publicUrl;
+            }
+            actions.appendChild(openLink);
+
+            var toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = (lic.active ? 'btn-danger' : 'btn-primary') + ' btn-sm';
+            toggleBtn.textContent = lic.active ? 'Suspender' : 'Reactivar';
+            toggleBtn.addEventListener('click', function () {
+              toggleBtn.disabled = true;
+              toggleLicenseActive(lic).finally(function () {
+                toggleBtn.disabled = false;
+              });
+            });
+            actions.appendChild(toggleBtn);
+
+            card.appendChild(actions);
+            listEl.appendChild(card);
+          });
+
+          listEl.classList.remove('hidden');
+        }
+
+        async function loadLicensesList() {
+          listErrEl.classList.add('hidden');
+          saveSecret();
+          var secret = secretEl.value.trim();
+          if (!secret) {
+            listErrEl.textContent = 'Pega tu ADMIN_SECRET primero para cargar el listado.';
+            listErrEl.classList.remove('hidden');
+            return;
+          }
+
+          loadListBtn.disabled = true;
+          loadListBtn.textContent = 'Cargando...';
+          try {
+            var res = await fetch(apiBase + '/api/v1/admin/licenses', {
+              headers: { Authorization: 'Bearer ' + secret },
+            });
+            var data = await res.json().catch(function () {
+              return {};
+            });
+            if (!res.ok || !data.ok) {
+              listErrEl.textContent =
+                data.error || 'No se pudo cargar el listado (HTTP ' + res.status + ').';
+              listErrEl.classList.remove('hidden');
+              return;
+            }
+            hasLoadedList = true;
+            var items = Array.isArray(data.licenses) ? data.licenses : [];
+            listMetaEl.textContent = 'Total de licencias emitidas: ' + items.length;
+            renderLicensesList(items);
+          } catch (_err) {
+            listErrEl.textContent = 'Sin conexión con el servidor API.';
+            listErrEl.classList.remove('hidden');
+          } finally {
+            loadListBtn.disabled = false;
+            loadListBtn.textContent = hasLoadedList ? 'Actualizar listado' : 'Cargar listado';
+          }
+        }
+
         keyEl.value = generateKey();
         loadSecret();
         updatePreview();
@@ -494,6 +800,8 @@
         document.getElementById('copy-wa-btn').addEventListener('click', function () {
           copyText(lastMessage, 'Mensaje');
         });
+
+        loadListBtn.addEventListener('click', loadLicensesList);
 
         createBtn.addEventListener('click', async function () {
           createErr.classList.add('hidden');
@@ -532,9 +840,18 @@
                 ownerNote: noteEl.value.trim() || bizNameEl.value.trim(),
               }),
             });
-            var data = await res.json().catch(function () { return {}; });
+            var data = await res.json().catch(function () {
+              return {};
+            });
             if (!res.ok || !data.ok) {
-              createErr.textContent = data.error || 'No se pudo crear el código (HTTP ' + res.status + ').';
+              if (res.status === 409 || data.code === 'SLUG_TAKEN') {
+                createErr.textContent =
+                  data.error ||
+                  'Este enlace (slug) ya está asignado a otra licencia. Elige otro enlace.';
+              } else {
+                createErr.textContent =
+                  data.error || 'No se pudo crear el código (HTTP ' + res.status + ').';
+              }
               createErr.classList.remove('hidden');
               return;
             }
@@ -557,7 +874,8 @@
             resUrl.textContent = publicUrl;
             var digits = String(phoneEl.value || '').replace(/\D/g, '');
             if (digits) {
-              openWaLink.href = 'https://wa.me/' + digits + '?text=' + encodeURIComponent(lastMessage);
+              openWaLink.href =
+                'https://wa.me/' + digits + '?text=' + encodeURIComponent(lastMessage);
               openWaLink.classList.remove('hidden');
             } else {
               openWaLink.classList.add('hidden');
@@ -565,6 +883,9 @@
             createRes.classList.remove('hidden');
             keyEl.value = generateKey();
             showToast('Código creado y activo');
+            if (hasLoadedList) {
+              loadLicensesList();
+            }
           } catch (_err) {
             createErr.textContent = 'Sin conexión con el servidor API.';
             createErr.classList.remove('hidden');
@@ -589,7 +910,9 @@
               apiBase + '/api/v1/admin/licenses/' + encodeURIComponent(key),
               { headers: { Authorization: 'Bearer ' + secret } },
             );
-            var data = await res.json().catch(function () { return {}; });
+            var data = await res.json().catch(function () {
+              return {};
+            });
             if (!res.ok || !data.ok) {
               lookupErr.textContent = data.error || 'No se encontró ese código.';
               lookupErr.classList.remove('hidden');
@@ -597,15 +920,7 @@
             }
             lookedUpLicense = data.license;
             var usage = data.usageToday || { count: 0, remaining: 0 };
-            lookupSummary.innerHTML =
-              '<strong>' +
-              data.license.slug +
-              '</strong> · Estado: <strong>' +
-              (data.license.active ? 'ACTIVO' : 'SUSPENDIDO') +
-              '</strong><br>Uso hoy: ' +
-              usage.count +
-              ' publicacion(es) · Restan: ' +
-              usage.remaining;
+            renderLookupSummary(data.license, usage);
             toggleActiveBtn.textContent = data.license.active
               ? 'Suspender código'
               : 'Reactivar código';
@@ -620,22 +935,11 @@
 
         toggleActiveBtn.addEventListener('click', async function () {
           if (!lookedUpLicense) return;
-          var secret = secretEl.value.trim();
-          var res = await fetch(apiBase + '/api/v1/admin/licenses', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: 'Bearer ' + secret,
-            },
-            body: JSON.stringify({
-              licenseKey: lookedUpLicense.licenseKey,
-              slug: lookedUpLicense.slug,
-              active: !lookedUpLicense.active,
-            }),
-          });
-          if (res.ok) {
-            showToast(lookedUpLicense.active ? 'Código suspendido' : 'Código reactivado');
-            runLookup();
+          toggleActiveBtn.disabled = true;
+          try {
+            await toggleLicenseActive(lookedUpLicense);
+          } finally {
+            toggleActiveBtn.disabled = false;
           }
         });
       })();
