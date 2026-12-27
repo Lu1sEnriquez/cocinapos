@@ -50,6 +50,7 @@ import {
   DEFAULT_ONLINE_MENU_BASE_URL,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
+  mergeOnlineMenuFeaturedPromo,
   mergeOnlineMenuQrStyle,
   normalizeOnlineMenuLayoutMode,
   normalizeOnlineMenuThemePreset,
@@ -57,6 +58,7 @@ import {
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
+  type OnlineMenuFeaturedPromo,
   type OnlineMenuLayoutMode,
   type OnlineMenuQrStyle,
   type OnlineMenuThemePreset,
@@ -91,6 +93,8 @@ const QR_COLOR_PRESETS: { color: string; label: string }[] = [
   { color: '#7C2D12', label: 'Asador' },
   { color: '#4338CA', label: 'Índigo' },
 ];
+
+const PROMO_BADGE_PRESETS = ['-15%', '-20%', '2x1', 'Nuevo', 'Del día'] as const;
 
 type ActiveSubModal = 'NONE' | 'APPEARANCE' | 'DATA' | 'QR' | 'CONNECTION';
 
@@ -171,9 +175,14 @@ export function OnlineMenuPanel({
   const [layoutModeDraft, setLayoutModeDraft] = useState<OnlineMenuLayoutMode>(() =>
     normalizeOnlineMenuLayoutMode(config.layoutMode)
   );
-  const [promoBannerDraft, setPromoBannerDraft] = useState(
-    config.promoBannerText ?? ''
+  const [promoDraft, setPromoDraft] = useState<OnlineMenuFeaturedPromo>(() =>
+    mergeOnlineMenuFeaturedPromo(config.featuredPromo)
   );
+  const [promoOriginalPriceInput, setPromoOriginalPriceInput] = useState(() => {
+    const cents = config.featuredPromo?.originalPriceCents;
+    return typeof cents === 'number' && cents > 0 ? String(cents / 100) : '';
+  });
+  const [uploadingPromoImage, setUploadingPromoImage] = useState(false);
   const [heroBannerDraft, setHeroBannerDraft] = useState<string | null>(
     config.heroBannerUrl ?? null
   );
@@ -298,13 +307,87 @@ export function OnlineMenuPanel({
     return resolveProductImageSource(chosen);
   }, [heroBannerDraft, previewSampleProducts]);
 
+  const savedFeaturedPromo = useMemo(
+    () => mergeOnlineMenuFeaturedPromo(config.featuredPromo),
+    [config.featuredPromo]
+  );
+
+  const previewCatalogProducts = useMemo(() => {
+    if (!snapshotPreview.ok) return [];
+    return snapshotPreview.snapshot.products.filter((p) => p.isAvailable !== false);
+  }, [snapshotPreview]);
+
+  const previewPromoProduct = useMemo(() => {
+    if (!promoDraft.enabled || !promoDraft.productId) return null;
+    return (
+      previewCatalogProducts.find((p) => p.id === promoDraft.productId) ?? null
+    );
+  }, [promoDraft.enabled, promoDraft.productId, previewCatalogProducts]);
+
+  const parsedPromoOriginalPriceCents = useMemo(() => {
+    const cleaned = promoOriginalPriceInput.replace(/[^0-9.]/g, '');
+    if (!cleaned) return null;
+    const amount = Number.parseFloat(cleaned);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    return Math.round(amount * 100);
+  }, [promoOriginalPriceInput]);
+
   const openAppearanceModal = () => {
+    const currentPromo = mergeOnlineMenuFeaturedPromo(config.featuredPromo);
     setThemePresetDraft(savedThemePreset);
     setLayoutModeDraft(savedLayoutMode);
-    setPromoBannerDraft(config.promoBannerText ?? '');
+    setPromoDraft(currentPromo);
+    setPromoOriginalPriceInput(
+      currentPromo.originalPriceCents
+        ? String(currentPromo.originalPriceCents / 100)
+        : ''
+    );
     setHeroBannerDraft(config.heroBannerUrl ?? null);
     setCustomPrimaryColorDraft(config.customPrimaryColor ?? null);
     setActiveModal('APPEARANCE');
+  };
+
+  const handlePickPromoImage = async () => {
+    try {
+      const picked = await pickImageWithDimensionsAsDataUri([16, 9], {
+        allowsEditing: true,
+        quality: 0.6,
+        dialogTitle: 'Imagen de promoción',
+      });
+      if (!picked) return;
+
+      const cleanSlug = sanitizeMenuSlug(config.slug || storeProfile.organizationName);
+      if (config.licenseKey.trim() && cleanSlug && config.publishEndpointUrl.trim()) {
+        setUploadingPromoImage(true);
+        try {
+          const uploaded = await uploadOnlineMenuMedia({
+            endpointBaseUrl: config.publishEndpointUrl,
+            licenseKey: config.licenseKey,
+            slug: cleanSlug,
+            kind: 'promo',
+            dataUri: picked.dataUri,
+          });
+          if (uploaded.ok) {
+            setPromoDraft((prev) => ({ ...prev, imageUrl: uploaded.url }));
+            onToast('Imagen de promo subida a la nube');
+            return;
+          }
+          setPromoDraft((prev) => ({ ...prev, imageUrl: picked.dataUri }));
+          onToast(`Imagen de promo guardada en vista previa (${uploaded.error})`);
+        } finally {
+          setUploadingPromoImage(false);
+        }
+      } else {
+        setPromoDraft((prev) => ({ ...prev, imageUrl: picked.dataUri }));
+        onToast('Imagen de promo cargada en vista previa');
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar la imagen de promoción.'
+      );
+    }
   };
 
   const handlePickHeroBanner = async () => {
@@ -349,15 +432,24 @@ export function OnlineMenuPanel({
   };
 
   const handleSaveAppearanceModal = () => {
+    const normalizedPromo = mergeOnlineMenuFeaturedPromo({
+      ...promoDraft,
+      originalPriceCents: parsedPromoOriginalPriceCents,
+    });
+    if (normalizedPromo.enabled && !normalizedPromo.productId) {
+      onToast('Elige un producto para destacar o apaga la promoción.');
+      return;
+    }
     onSaveConfig({
       themePreset: themePresetDraft,
       layoutMode: layoutModeDraft,
-      promoBannerText: promoBannerDraft.trim().slice(0, 160),
+      promoBannerText: '',
+      featuredPromo: normalizedPromo,
       heroBannerUrl: heroBannerDraft,
       customPrimaryColor: customPrimaryColorDraft,
     });
     setActiveModal('NONE');
-    onToast('Estilo, portada y promos guardados (recuerda publicar cambios)');
+    onToast('Estilo, portada y promoción guardados (recuerda publicar cambios)');
   };
 
   const openDataModal = () => {
@@ -814,7 +906,9 @@ export function OnlineMenuPanel({
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
               {savedThemeMeta.label} · {savedLayoutMode === 'GRID' ? 'Cuadrícula' : 'Lista'}
-              {config.promoBannerText?.trim() ? ' · Con cintillo promo' : ''}
+              {savedFeaturedPromo.enabled && savedFeaturedPromo.productId
+                ? ` · Promo ${savedFeaturedPromo.badgeText || 'activa'}`
+                : ''}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -945,30 +1039,6 @@ export function OnlineMenuPanel({
                 {config.businessHours || 'Abierto hoy'}
               </Text>
 
-              {promoBannerDraft.trim().length > 0 ? (
-                <View
-                  style={[
-                    styles.phonePromoRibbon,
-                    { backgroundColor: `${previewThemeMeta.accentColor}22` },
-                  ]}>
-                  <View
-                    style={[
-                      styles.phonePromoBadge,
-                      { backgroundColor: previewThemeMeta.accentColor },
-                    ]}>
-                    <Text style={styles.phonePromoBadgeText}>PROMO</Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.phonePromoText,
-                      { color: previewThemeMeta.inkColor },
-                    ]}
-                    numberOfLines={2}>
-                    {promoBannerDraft.trim()}
-                  </Text>
-                </View>
-              ) : null}
-
               <View style={styles.phoneCtaRow}>
                 {config.whatsappPhone ? (
                   <View style={styles.phoneWaPill}>
@@ -1014,6 +1084,80 @@ export function OnlineMenuPanel({
                 ))}
               </View>
             </View>
+
+            {/* Visual Featured Product Promo Preview inside Phone Mockup */}
+            {previewPromoProduct ? (
+              <View
+                style={[
+                  styles.phoneFeaturedPromoCard,
+                  {
+                    backgroundColor: previewThemeMeta.surfaceColor,
+                    borderColor: `${previewThemeMeta.accentColor}66`,
+                  },
+                ]}>
+                {resolveProductImageSource(
+                  promoDraft.imageUrl ?? previewPromoProduct.imageUrl
+                ) ? (
+                  <View style={styles.phoneFeaturedPromoMedia}>
+                    <Image
+                      source={resolveProductImageSource(
+                        promoDraft.imageUrl ?? previewPromoProduct.imageUrl
+                      )}
+                      style={styles.phoneFeaturedPromoImg}
+                      contentFit="cover"
+                    />
+                    <View
+                      style={[
+                        styles.phoneFeaturedPromoBadge,
+                        { backgroundColor: previewThemeMeta.accentColor },
+                      ]}>
+                      <Text style={styles.phonePromoBadgeText}>
+                        {promoDraft.badgeText.trim() || 'PROMO'}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+                <View style={styles.phoneFeaturedPromoBody}>
+                  <Text
+                    style={[
+                      styles.phoneFeaturedPromoEyebrow,
+                      { color: previewThemeMeta.accentColor },
+                    ]}>
+                    PROMO DESTACADA
+                  </Text>
+                  <Text
+                    style={[
+                      styles.phoneItemTitle,
+                      { color: previewThemeMeta.inkColor },
+                    ]}
+                    numberOfLines={1}>
+                    {previewPromoProduct.name}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {parsedPromoOriginalPriceCents &&
+                    parsedPromoOriginalPriceCents >
+                      (previewPromoProduct.variants[0]?.priceCents ?? 0) ? (
+                      <Text
+                        style={[
+                          styles.phoneOldPrice,
+                          { color: previewThemeMeta.mutedColor },
+                        ]}>
+                        {formatCurrencyCents(parsedPromoOriginalPriceCents)}
+                      </Text>
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.phoneNewPrice,
+                        { color: previewThemeMeta.accentColor },
+                      ]}>
+                      {formatCurrencyCents(
+                        previewPromoProduct.variants[0]?.priceCents ?? 0
+                      )}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
 
             <View
               style={
@@ -1342,29 +1486,234 @@ export function OnlineMenuPanel({
             </View>
           </View>
 
-          {/* Promo Ribbon Text */}
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Cintillo de promoción (opcional)
-            </Text>
-            <TextInput
-              value={promoBannerDraft}
-              onChangeText={setPromoBannerDraft}
-              maxLength={160}
-              placeholder="Ej. 🔥 Combo 3 Tacos + Agua por $120 · Pide por WhatsApp"
-              placeholderTextColor={colors.inkMuted}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
-              Aparece destacado arriba de la carta. Déjalo vacío para ocultarlo.
-            </Text>
+          {/* Visual Featured Product / Promo Banner Config */}
+          <View
+            style={[
+              styles.promoConfigBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                  Banner visual de promoción
+                </Text>
+                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                  Destaca un combo o platillo con foto real, descuento y precio
+                  anterior tachado arriba de la carta.
+                </Text>
+              </View>
+              <Switch
+                value={promoDraft.enabled}
+                onValueChange={(enabled) => {
+                  const defaultProductId =
+                    promoDraft.productId ??
+                    previewCatalogProducts.find((p) => p.productType === 'COMBO')
+                      ?.id ??
+                    previewCatalogProducts[0]?.id ??
+                    null;
+                  setPromoDraft((prev) => ({
+                    ...prev,
+                    enabled,
+                    productId: enabled ? defaultProductId : prev.productId,
+                  }));
+                }}
+                color={colors.primary}
+              />
+            </View>
+
+            {promoDraft.enabled ? (
+              <View style={{ gap: 12, marginTop: 6 }}>
+                <View style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Producto destacado
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8 }}>
+                    {previewCatalogProducts.map((prod) => {
+                      const active = promoDraft.productId === prod.id;
+                      const thumb = resolveProductImageSource(prod.imageUrl);
+                      return (
+                        <Pressable
+                          key={prod.id}
+                          onPress={() =>
+                            setPromoDraft((prev) => ({
+                              ...prev,
+                              productId: prod.id,
+                            }))
+                          }
+                          style={[
+                            styles.promoProductChip,
+                            {
+                              backgroundColor: active
+                                ? colors.primarySoft
+                                : colors.surface,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.borderStrong,
+                            },
+                          ]}>
+                          {thumb ? (
+                            <Image
+                              source={thumb}
+                              style={styles.promoProductThumb}
+                              contentFit="cover"
+                            />
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.promoProductChipText,
+                              { color: active ? colors.primary : colors.ink },
+                            ]}
+                            numberOfLines={1}>
+                            {prod.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                <View style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Etiqueta de descuento
+                  </Text>
+                  <View style={styles.optionRow}>
+                    {PROMO_BADGE_PRESETS.map((presetLabel) => {
+                      const active = promoDraft.badgeText.trim() === presetLabel;
+                      return (
+                        <Pressable
+                          key={presetLabel}
+                          onPress={() =>
+                            setPromoDraft((prev) => ({
+                              ...prev,
+                              badgeText: presetLabel,
+                            }))
+                          }
+                          style={[
+                            styles.tpvSyncChip,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.surface,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.borderStrong,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.tpvSyncChipText,
+                              { color: active ? '#FFFFFF' : colors.ink },
+                            ]}>
+                            {presetLabel}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <TextInput
+                    value={promoDraft.badgeText}
+                    onChangeText={(txt) =>
+                      setPromoDraft((prev) => ({
+                        ...prev,
+                        badgeText: txt.slice(0, 24),
+                      }))
+                    }
+                    maxLength={24}
+                    placeholder="Ej. -20%, 2x1, Promo del día"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Precio anterior tachado (opcional)
+                  </Text>
+                  <TextInput
+                    value={promoOriginalPriceInput}
+                    onChangeText={setPromoOriginalPriceInput}
+                    keyboardType="decimal-pad"
+                    placeholder={
+                      previewPromoProduct
+                        ? `Mayor a ${formatCurrencyCents(previewPromoProduct.variants[0]?.priceCents ?? 0)}`
+                        : 'Ej. 150'
+                    }
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={styles.optionRow}>
+                  <Pressable
+                    onPress={() => void handlePickPromoImage()}
+                    disabled={uploadingPromoImage}
+                    style={[
+                      styles.layoutChoiceBtn,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.primaryBorder,
+                      },
+                    ]}>
+                    {uploadingPromoImage ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <ImagePlus size={15} color={colors.primary} />
+                    )}
+                    <Text
+                      style={[styles.layoutChoiceText, { color: colors.primary }]}>
+                      {uploadingPromoImage
+                        ? 'Subiendo...'
+                        : 'Foto propia de promo'}
+                    </Text>
+                  </Pressable>
+                  {promoDraft.imageUrl ? (
+                    <Pressable
+                      onPress={() =>
+                        setPromoDraft((prev) => ({ ...prev, imageUrl: null }))
+                      }
+                      style={[
+                        styles.outlineBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 5,
+                        },
+                      ]}>
+                      <Trash2 size={14} color={colors.inkSecondary} />
+                      <Text
+                        style={[
+                          styles.outlineBtnText,
+                          { color: colors.inkSecondary },
+                        ]}>
+                        Usar foto del platillo
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
           </View>
         </View>,
         <Pressable
@@ -2857,6 +3206,78 @@ const styles = StyleSheet.create({
   },
   tpvSyncChipText: {
     fontSize: 11.5,
+    fontWeight: '700',
+  },
+  phoneFeaturedPromoCard: {
+    flexDirection: 'row',
+    marginHorizontal: 10,
+    marginTop: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+  },
+  phoneFeaturedPromoMedia: {
+    width: 96,
+    height: 76,
+    position: 'relative',
+  },
+  phoneFeaturedPromoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  phoneFeaturedPromoBadge: {
+    position: 'absolute',
+    top: 5,
+    left: 5,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  phoneFeaturedPromoBody: {
+    flex: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 2,
+  },
+  phoneFeaturedPromoEyebrow: {
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  phoneOldPrice: {
+    fontSize: 10,
+    fontWeight: '700',
+    textDecorationLine: 'line-through',
+  },
+  phoneNewPrice: {
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  promoConfigBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  promoProductChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    paddingVertical: 5,
+    paddingLeft: 5,
+    paddingRight: 11,
+    maxWidth: 200,
+  },
+  promoProductThumb: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+  },
+  promoProductChipText: {
+    fontSize: 12,
     fontWeight: '700',
   },
 });

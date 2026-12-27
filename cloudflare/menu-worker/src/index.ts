@@ -33,6 +33,13 @@ export interface OnlineMenuStore {
   layoutMode?: 'LIST' | 'GRID';
   customPrimaryColor?: string | null;
   promoBannerText?: string;
+  featuredPromo?: {
+    enabled: boolean;
+    productId: string | null;
+    badgeText: string;
+    originalPriceCents: number | null;
+    imageUrl: string | null;
+  } | null;
 }
 
 export interface OnlineMenuCategory {
@@ -137,7 +144,7 @@ const USAGE_TTL_SECONDS = 172_800; // 48 hours
 const ENVELOPE_OVERHEAD_ALLOWANCE_BYTES = 16_384;
 const MAX_ADMIN_BODY_BYTES = 16_384;
 const MAX_MEDIA_BYTES = 1_200_000;
-const MEDIA_FILENAME_REGEX = /^(banner|logo)\.(jpg|png|webp)$/;
+const MEDIA_FILENAME_REGEX = /^(banner|logo|promo)\.(jpg|png|webp)$/;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -705,14 +712,17 @@ async function handleUploadMedia(request: Request, env: Env): Promise<Response> 
   }
 
   const slug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
-  const kind = body.kind === 'banner' || body.kind === 'logo' ? body.kind : null;
+  const kind =
+    body.kind === 'banner' || body.kind === 'logo' || body.kind === 'promo'
+      ? body.kind
+      : null;
   const dataUri = typeof body.dataUri === 'string' ? body.dataUri.trim() : '';
 
   if (!SLUG_REGEX.test(slug) || license.slug !== slug) {
     return errorResponse(403, 'SLUG_MISMATCH', 'Esta licencia no corresponde al negocio indicado.');
   }
   if (!kind) {
-    return errorResponse(400, 'INVALID_KIND', 'Tipo de imagen inválido (usa banner o logo).');
+    return errorResponse(400, 'INVALID_KIND', 'Tipo de imagen inválido (usa banner, logo o promo).');
   }
 
   const match = dataUri.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);

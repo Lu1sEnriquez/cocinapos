@@ -399,6 +399,13 @@ describe('onlineMenu domain helpers', () => {
         tiktokUrl: 'taqueria_sonora',
         customPrimaryColor: '#c2410c',
         heroBannerUrl: 'asset://combo-3-tacos',
+        featuredPromo: {
+          enabled: true,
+          productId: TAQUERIA_IDS.prodCombo3Tacos,
+          badgeText: '  -20% HOY  ',
+          originalPriceCents: 15000,
+          imageUrl: 'asset://combo-3-tacos',
+        },
       };
 
       const result = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
@@ -416,6 +423,13 @@ describe('onlineMenu domain helpers', () => {
       );
       expect(result.snapshot.store.customPrimaryColor).toBe('#C2410C');
       expect(result.snapshot.store.heroBannerUrl).toBe('asset://combo-3-tacos');
+      expect(result.snapshot.store.featuredPromo).toEqual({
+        enabled: true,
+        productId: TAQUERIA_IDS.prodCombo3Tacos,
+        badgeText: '-20% HOY',
+        originalPriceCents: 15000,
+        imageUrl: 'asset://combo-3-tacos',
+      });
       expect(result.snapshot.products[0]?.imageUrl).toBe('asset://taco-asada');
       const tortillaGroup = result.snapshot.modifierGroups.find(
         (g) => g.id === TAQUERIA_IDS.grpTortilla

@@ -129,6 +129,22 @@ export const DEFAULT_ONLINE_MENU_QR_STYLE: OnlineMenuQrStyle = {
   showTableBadge: true,
 };
 
+export interface OnlineMenuFeaturedPromo {
+  enabled: boolean;
+  productId: string | null;
+  badgeText: string;
+  originalPriceCents: number | null;
+  imageUrl: string | null;
+}
+
+export const DEFAULT_ONLINE_MENU_FEATURED_PROMO: OnlineMenuFeaturedPromo = {
+  enabled: false,
+  productId: null,
+  badgeText: 'Promo',
+  originalPriceCents: null,
+  imageUrl: null,
+};
+
 export interface OnlineMenuConfig {
   enabled: boolean;
   slug: string;
@@ -149,6 +165,7 @@ export interface OnlineMenuConfig {
   customPrimaryColor?: string | null;
   heroBannerUrl?: string | null;
   promoBannerText?: string;
+  featuredPromo?: OnlineMenuFeaturedPromo;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
   qrStyle?: OnlineMenuQrStyle;
@@ -174,6 +191,7 @@ export interface OnlineMenuStoreInfo {
   layoutMode: OnlineMenuLayoutMode;
   customPrimaryColor: string | null;
   promoBannerText: string;
+  featuredPromo: OnlineMenuFeaturedPromo | null;
 }
 
 export interface OnlineMenuCategory {
@@ -418,6 +436,33 @@ export function mergeOnlineMenuQrStyle(
   };
 }
 
+export function mergeOnlineMenuFeaturedPromo(
+  partial?: Partial<OnlineMenuFeaturedPromo> | null
+): OnlineMenuFeaturedPromo {
+  if (!partial) return { ...DEFAULT_ONLINE_MENU_FEATURED_PROMO };
+  const rawPrice = partial.originalPriceCents;
+  const originalPriceCents =
+    typeof rawPrice === 'number' && Number.isFinite(rawPrice) && rawPrice > 0
+      ? Math.round(rawPrice)
+      : null;
+  return {
+    enabled: Boolean(partial.enabled),
+    productId:
+      typeof partial.productId === 'string' && partial.productId.trim().length > 0
+        ? partial.productId.trim()
+        : null,
+    badgeText:
+      typeof partial.badgeText === 'string'
+        ? partial.badgeText.trim().slice(0, 24)
+        : DEFAULT_ONLINE_MENU_FEATURED_PROMO.badgeText,
+    originalPriceCents,
+    imageUrl:
+      typeof partial.imageUrl === 'string' && partial.imageUrl.trim().length > 0
+        ? partial.imageUrl.trim()
+        : null,
+  };
+}
+
 export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConfig {
   const fallbackSlug = sanitizeMenuSlug(storeName ?? '') || 'mi-negocio';
   return {
@@ -440,6 +485,7 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     customPrimaryColor: null,
     heroBannerUrl: null,
     promoBannerText: '',
+    featuredPromo: { ...DEFAULT_ONLINE_MENU_FEATURED_PROMO },
     lastPublishedAt: null,
     lastPublishedUrl: null,
     qrStyle: { ...DEFAULT_ONLINE_MENU_QR_STYLE },
@@ -515,6 +561,7 @@ export function mergeOnlineMenuConfig(
       typeof partial.promoBannerText === 'string'
         ? partial.promoBannerText.slice(0, 160)
         : defaults.promoBannerText ?? '',
+    featuredPromo: mergeOnlineMenuFeaturedPromo(partial.featuredPromo),
     lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
     lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
     qrStyle: mergeOnlineMenuQrStyle(partial.qrStyle),
@@ -713,6 +760,15 @@ export function buildOnlineMenuSnapshot(params: {
     skippedLocalImages += 1;
   }
 
+  const normalizedPromo = mergeOnlineMenuFeaturedPromo(config.featuredPromo);
+  const promoImageResult = sanitizeImageForPublicWeb(
+    normalizedPromo.imageUrl,
+    MAX_INLINE_BANNER_DATA_URI_BYTES
+  );
+  if (promoImageResult.skipped) {
+    skippedLocalImages += 1;
+  }
+
   const categories: OnlineMenuCategory[] = [...catalog.categories]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((cat) => {
@@ -902,6 +958,13 @@ export function buildOnlineMenuSnapshot(params: {
       layoutMode: normalizeOnlineMenuLayoutMode(config.layoutMode),
       customPrimaryColor: sanitizeOptionalHexColor(config.customPrimaryColor),
       promoBannerText: (config.promoBannerText ?? '').trim().slice(0, 160),
+      featuredPromo:
+        normalizedPromo.enabled && normalizedPromo.productId
+          ? {
+              ...normalizedPromo,
+              imageUrl: promoImageResult.url,
+            }
+          : null,
     },
     categories,
     products,

@@ -185,8 +185,14 @@
       themePreset: 'TAQUERIA_WARM',
       layoutMode: 'LIST',
       customPrimaryColor: null,
-      promoBannerText:
-        'Combo 3 Tacos + Agua Fresca por $120 · Arma tu pedido y envíalo por WhatsApp sin hacer fila',
+      promoBannerText: '',
+      featuredPromo: {
+        enabled: true,
+        productId: 'prod-combo-3-tacos',
+        badgeText: '-20%',
+        originalPriceCents: 15000,
+        imageUrl: 'asset://combo-3-tacos',
+      },
     },
     categories: [
       { id: 'cat-combos', name: 'Combos', color: '#16A34A', sortOrder: 1 },
@@ -512,8 +518,6 @@
     mesaPill: document.getElementById('mesa-pill'),
     storeBranch: document.getElementById('store-branch'),
     storeMeta: document.getElementById('store-meta'),
-    promoBanner: document.getElementById('promo-banner'),
-    promoBannerText: document.getElementById('promo-banner-text'),
     tableReadonlyHint: document.getElementById('table-readonly-hint'),
     heroSocialBar: document.getElementById('hero-social-bar'),
     searchInput: document.getElementById('search-input'),
@@ -521,6 +525,7 @@
     layoutListBtn: document.getElementById('layout-list-btn'),
     layoutGridBtn: document.getElementById('layout-grid-btn'),
     categoryBar: document.getElementById('category-bar'),
+    featuredPromoSection: document.getElementById('featured-promo-section'),
     combosSpotlight: document.getElementById('combos-spotlight'),
     menuCatalog: document.getElementById('menu-catalog'),
     publishedAt: document.getElementById('published-at'),
@@ -918,6 +923,7 @@
 
     renderHero();
     renderCategoryBar();
+    renderFeaturedPromo();
     renderCombosSpotlight();
     renderCatalog();
     renderCartBar();
@@ -1094,16 +1100,6 @@
     }
     els.storeMeta.innerHTML = metaItems.join('');
 
-    var promoText = (store.promoBannerText || '').trim();
-    if (els.promoBanner && els.promoBannerText) {
-      if (promoText) {
-        els.promoBannerText.textContent = promoText;
-        els.promoBanner.classList.remove('hidden');
-      } else {
-        els.promoBanner.classList.add('hidden');
-      }
-    }
-
     var isReadonlyTable = Boolean(state.mesa && !isCartEnabled());
     if (els.tableReadonlyHint) {
       els.tableReadonlyHint.classList.toggle('hidden', !isReadonlyTable);
@@ -1246,6 +1242,88 @@
     return total;
   }
 
+  function renderFeaturedPromo() {
+    if (!els.featuredPromoSection) return;
+    if (state.selectedCategoryId !== 'ALL' || state.searchQuery.trim().length > 0) {
+      els.featuredPromoSection.classList.add('hidden');
+      return;
+    }
+
+    var store = state.snapshot && state.snapshot.store;
+    var promo = store && store.featuredPromo;
+    if (!promo || !promo.enabled || !promo.productId) {
+      els.featuredPromoSection.classList.add('hidden');
+      return;
+    }
+
+    var product = (state.snapshot.products || []).find(function (p) {
+      return p.id === promo.productId && p.isAvailable !== false;
+    });
+    if (!product) {
+      els.featuredPromoSection.classList.add('hidden');
+      return;
+    }
+
+    var imageUrl = sanitizeImageUrl(promo.imageUrl || product.imageUrl);
+    var priceInfo = getProductPriceSummary(product);
+    var oldPriceCents =
+      typeof promo.originalPriceCents === 'number' &&
+      promo.originalPriceCents > priceInfo.priceCents
+        ? promo.originalPriceCents
+        : null;
+    var badgeLabel = (promo.badgeText || '').trim() || 'Promo';
+    var cartEnabled = isCartEnabled();
+
+    els.featuredPromoSection.innerHTML =
+      '<button type="button" class="featured-promo-card" data-product-id="' +
+      escapeHtml(product.id) +
+      '">' +
+      (imageUrl
+        ? '<div class="featured-promo-media">' +
+          '<img src="' +
+          escapeHtml(imageUrl) +
+          '" alt="' +
+          escapeHtml(product.name) +
+          '" loading="lazy" />' +
+          '<div class="featured-promo-media-scrim"></div>' +
+          '<span class="featured-promo-badge">' +
+          ICONS.flame(13) +
+          '<span>' +
+          escapeHtml(badgeLabel) +
+          '</span></span>' +
+          '</div>'
+        : '') +
+      '<div class="featured-promo-body">' +
+      '<span class="featured-promo-eyebrow">' +
+      escapeHtml(imageUrl ? 'Promoción destacada' : 'Promoción · ' + badgeLabel) +
+      '</span>' +
+      '<h2 class="featured-promo-title">' +
+      escapeHtml(product.name) +
+      '</h2>' +
+      (product.description
+        ? '<p class="featured-promo-desc">' + escapeHtml(product.description) + '</p>'
+        : '') +
+      '<div class="featured-promo-footer">' +
+      '<div class="featured-promo-prices">' +
+      (oldPriceCents
+        ? '<span class="featured-promo-old-price">' +
+          escapeHtml(formatCents(oldPriceCents)) +
+          '</span>'
+        : '') +
+      '<span class="featured-promo-new-price">' +
+      escapeHtml(formatCents(priceInfo.priceCents)) +
+      '</span>' +
+      '</div>' +
+      '<span class="featured-promo-cta">' +
+      escapeHtml(cartEnabled ? 'Aprovechar promo' : 'Ver promoción') +
+      '</span>' +
+      '</div>' +
+      '</div>' +
+      '</button>';
+
+    els.featuredPromoSection.classList.remove('hidden');
+  }
+
   function renderCombosSpotlight() {
     if (!els.combosSpotlight) return;
     if (state.selectedCategoryId !== 'ALL' || state.searchQuery.trim().length > 0) {
@@ -1253,8 +1331,15 @@
       return;
     }
 
+    var featuredId =
+      state.snapshot.store &&
+      state.snapshot.store.featuredPromo &&
+      state.snapshot.store.featuredPromo.enabled
+        ? state.snapshot.store.featuredPromo.productId
+        : null;
+
     var combos = (state.snapshot.products || []).filter(function (p) {
-      return p.productType === 'COMBO' && p.isAvailable !== false;
+      return p.productType === 'COMBO' && p.isAvailable !== false && p.id !== featuredId;
     });
 
     if (combos.length === 0) {
@@ -1595,24 +1680,10 @@
   // Responsive Product Detail & Lucide Modifier Bottom Sheet
   // =========================================================================
 
-  function buildInitialSelections(product) {
-    var selections = {};
-    (product.modifierGroupIds || []).forEach(function (groupId) {
-      var group = state.modifierGroupMap.get(groupId);
-      if (!group || !Array.isArray(group.options)) return;
-      var defaults = group.options
-        .filter(function (opt) {
-          return opt.isDefault === true;
-        })
-        .map(function (opt) {
-          return opt.id;
-        });
-      if (defaults.length > 0) {
-        selections[groupId] =
-          Number(group.maxSelect) === 1 ? [defaults[0]] : defaults;
-      }
-    });
-    return selections;
+  function buildInitialSelections() {
+    // Public web menu intentionally starts with no pre-selected modifiers so customers
+    // actively confirm their choices instead of accidentally sending unwanted defaults.
+    return {};
   }
 
   function openProductModal(productId) {
@@ -1629,6 +1700,7 @@
       quantity: 1,
       note: '',
       error: '',
+      errorGroupId: null,
     };
 
     renderProductModal();
@@ -1727,21 +1799,39 @@
       var max = Number(group.maxSelect) || 0;
 
       if (count < min) {
-        return (
-          'Selecciona al menos ' +
-          min +
-          ' opción' +
-          (min > 1 ? 'es' : '') +
-          ' en "' +
-          group.name +
-          '".'
-        );
+        return {
+          groupId: group.id,
+          message:
+            'Selecciona al menos ' +
+            min +
+            ' opción' +
+            (min > 1 ? 'es' : '') +
+            ' en "' +
+            group.name +
+            '".',
+        };
       }
       if (max > 0 && count > max) {
-        return 'Puedes elegir máximo ' + max + ' en "' + group.name + '".';
+        return {
+          groupId: group.id,
+          message: 'Puedes elegir máximo ' + max + ' en "' + group.name + '".',
+        };
       }
     }
-    return '';
+    return null;
+  }
+
+  function scrollAndHighlightInvalidGroup(groupId) {
+    if (!groupId) return;
+    requestAnimationFrame(function () {
+      var selector = '[data-option-group-id="' + groupId.replace(/"/g, '\\"') + '"]';
+      var el = els.productModalBody.querySelector(selector);
+      if (!el) return;
+      el.classList.remove('option-group-invalid');
+      void el.offsetWidth;
+      el.classList.add('option-group-invalid');
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
 
   function renderProductModal() {
@@ -1841,29 +1931,41 @@
       var groupVisual = getModifierVisual(group.name, firstOptIcon, false, 16);
       var isSingle = Number(group.maxSelect) === 1;
       var isReq = group.isRequired || (Number(group.minSelect) || 0) > 0;
+      var isInvalidGroup = draft.errorGroupId === group.id;
       var nestedClass = entry.depth > 0 ? ' option-group-nested' : '';
+      var invalidClass = isInvalidGroup ? ' option-group-invalid' : '';
 
       contentParts.push(
         '<div class="option-group' +
           nestedClass +
+          invalidClass +
+          '" data-option-group-id="' +
+          escapeHtml(group.id) +
           '">' +
           '<div class="option-group-header">' +
           '<h3 class="option-group-title"><span style="display:inline-flex;color:' +
-          groupVisual.ink +
+          (isInvalidGroup ? 'var(--danger)' : groupVisual.ink) +
           '">' +
           groupVisual.svg +
           '</span><span>' +
           escapeHtml(group.name) +
           '</span></h3>' +
           '<span class="' +
-          (isReq ? 'badge-required' : 'badge-optional') +
+          (isInvalidGroup ? 'badge-missing' : isReq ? 'badge-required' : 'badge-optional') +
           '">' +
-          (isReq ? 'Obligatorio' : 'Opcional') +
+          (isInvalidGroup ? 'Falta elegir' : isReq ? 'Obligatorio' : 'Opcional') +
           '</span>' +
           '</div>' +
           '<div class="option-group-hint">' +
           escapeHtml(getGroupSelectionHint(group)) +
           '</div>' +
+          (isInvalidGroup && draft.error
+            ? '<div class="option-group-error-hint">' +
+              ICONS.alert(14) +
+              '<span>' +
+              escapeHtml(draft.error) +
+              '</span></div>'
+            : '') +
           '<div class="option-list">' +
           group.options
             .map(function (opt) {
@@ -1953,6 +2055,7 @@
 
     var unitCents = computeDraftUnitPrice();
     var lineTotalCents = unitCents * draft.quantity;
+    var pendingValidation = cartEnabled ? validateDraftSelections() : null;
 
     if (cartEnabled) {
       els.productModalFooter.innerHTML =
@@ -1963,8 +2066,10 @@
         '</span>' +
         '<button type="button" class="qty-btn" id="draft-qty-inc" aria-label="Sumar uno">+</button>' +
         '</div>' +
-        '<button type="button" class="btn btn-primary" id="add-to-cart-btn" style="flex:1">' +
-        'Agregar · ' +
+        '<button type="button" class="btn btn-primary' +
+        (pendingValidation ? ' btn-needs-selection' : '') +
+        '" id="add-to-cart-btn" style="flex:1">' +
+        (pendingValidation ? 'Elige opciones · ' : 'Agregar · ') +
         escapeHtml(formatCents(lineTotalCents)) +
         '</button>';
     } else {
@@ -1984,10 +2089,13 @@
   function handleAddDraftToCart() {
     if (!state.activeProduct || !state.modalDraft) return;
 
-    var validationError = validateDraftSelections();
-    if (validationError) {
-      state.modalDraft.error = validationError;
+    var validation = validateDraftSelections();
+    if (validation) {
+      state.modalDraft.error = validation.message;
+      state.modalDraft.errorGroupId = validation.groupId;
       renderProductModal();
+      scrollAndHighlightInvalidGroup(validation.groupId);
+      showToast(validation.message);
       return;
     }
 
@@ -2354,6 +2462,7 @@
     els.searchInput.addEventListener('input', function () {
       state.searchQuery = els.searchInput.value;
       els.searchClear.classList.toggle('hidden', state.searchQuery.length === 0);
+      renderFeaturedPromo();
       renderCombosSpotlight();
       renderCatalog();
     });
@@ -2362,6 +2471,7 @@
       state.searchQuery = '';
       els.searchInput.value = '';
       els.searchClear.classList.add('hidden');
+      renderFeaturedPromo();
       renderCombosSpotlight();
       renderCatalog();
       els.searchInput.focus();
@@ -2385,6 +2495,7 @@
       if (!pill) return;
       state.selectedCategoryId = pill.getAttribute('data-category-id') || 'ALL';
       renderCategoryBar();
+      renderFeaturedPromo();
       renderCombosSpotlight();
       renderCatalog();
     });
@@ -2396,6 +2507,9 @@
     }
 
     els.menuCatalog.addEventListener('click', handleProductClick);
+    if (els.featuredPromoSection) {
+      els.featuredPromoSection.addEventListener('click', handleProductClick);
+    }
     if (els.combosSpotlight) {
       els.combosSpotlight.addEventListener('click', handleProductClick);
     }
@@ -2423,6 +2537,7 @@
       var target = evt.target;
       if (!state.modalDraft) return;
       state.modalDraft.error = '';
+      state.modalDraft.errorGroupId = null;
 
       if (target.name === 'variant-select') {
         state.modalDraft.variantId = target.value;
@@ -2450,7 +2565,9 @@
           if (max > 0 && current.length >= max) {
             state.modalDraft.error =
               'Puedes elegir máximo ' + max + ' opciones en "' + group.name + '".';
+            state.modalDraft.errorGroupId = groupId;
             renderProductModal();
+            scrollAndHighlightInvalidGroup(groupId);
             return;
           }
           current.push(optionId);

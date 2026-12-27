@@ -212,7 +212,7 @@ export interface UploadOnlineMenuMediaParams {
   endpointBaseUrl: string;
   licenseKey: string;
   slug: string;
-  kind: 'banner' | 'logo';
+  kind: 'banner' | 'logo' | 'promo';
   dataUri: string;
   timeoutMs?: number;
 }
