@@ -1,4 +1,5 @@
 export const SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID = 'sys-payment-surcharge';
+export const SYSTEM_DELIVERY_FEE_PRODUCT_ID = 'sys-delivery-fee';
 
 export interface ChannelPricingLike {
   priceMarkupBps?: number;

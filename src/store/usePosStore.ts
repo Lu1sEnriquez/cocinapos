@@ -138,6 +138,7 @@ import {
 import {
   applyChannelPriceMarkupCents,
   formatBpsPercent,
+  SYSTEM_DELIVERY_FEE_PRODUCT_ID,
   SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
 } from '@/domain/pricing/channelFees';
 import {
@@ -310,8 +311,11 @@ export interface ImportWhatsappOrderParams {
   scheduledTime?: string | null;
   deliveryZoneName?: string | null;
   deliveryFeeCents?: number;
+  includeDeliveryLine?: boolean;
+  deliveryLineLabel?: string | null;
   gpsUrl?: string | null;
   promoLabel?: string | null;
+  verifiedCouponDiscountCents?: number;
   generalNotes: string | null;
   items: readonly ImportWhatsappOrderItemInput[];
 }
@@ -587,6 +591,7 @@ interface PosStoreState {
       discountCents?: number;
       seatNumber?: number;
       courseNumber?: number;
+      unitPriceCents?: number;
       variantId?: string;
       modifierInputs?: readonly GroupModifierInput[];
     }
@@ -4210,8 +4215,11 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       scheduledTime,
       deliveryZoneName,
       deliveryFeeCents,
+      includeDeliveryLine,
+      deliveryLineLabel,
       gpsUrl,
       promoLabel,
+      verifiedCouponDiscountCents,
       generalNotes,
       items,
     }) => {
@@ -4374,7 +4382,100 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         addedCount += item.quantity;
       }
 
-      const finalOrder = get().orders.find((o) => o.id === get().activeOrderId);
+      const safeDeliveryFeeCents =
+        typeof deliveryFeeCents === 'number' && Number.isFinite(deliveryFeeCents) && deliveryFeeCents > 0
+          ? Math.round(deliveryFeeCents)
+          : 0;
+      const safeVerifiedDiscountCents =
+        typeof verifiedCouponDiscountCents === 'number' &&
+        Number.isFinite(verifiedCouponDiscountCents) &&
+        verifiedCouponDiscountCents > 0
+          ? Math.round(verifiedCouponDiscountCents)
+          : 0;
+
+      // 5. Apply real non-kitchen delivery fee line item & verified store coupon discount
+      let finalOrder = get().orders.find((o) => o.id === get().activeOrderId);
+      if (finalOrder && (safeDeliveryFeeCents > 0 || includeDeliveryLine || safeVerifiedDiscountCents > 0)) {
+        const nowIso = new Date().toISOString();
+        let updatedItems = [...finalOrder.items];
+
+        // Apply verified store coupon discount proportionally across non-voided regular lines
+        if (safeVerifiedDiscountCents > 0) {
+          let remaining = safeVerifiedDiscountCents;
+          updatedItems = updatedItems.map((it) => {
+            if (
+              remaining <= 0 ||
+              it.prepStatus === 'VOIDED' ||
+              it.parentItemId !== null ||
+              it.productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID ||
+              it.productId === SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID
+            ) {
+              return it;
+            }
+            const available = Math.max(0, it.totalCents);
+            if (available <= 0) return it;
+            const applyCents = Math.min(available, remaining);
+            remaining -= applyCents;
+            const nextDiscount = it.discountCents + applyCents;
+            const nextTotal = Math.max(0, it.totalCents - applyCents);
+            return {
+              ...it,
+              discountCents: nextDiscount,
+              totalCents: nextTotal,
+              allocatedPriceCents: nextTotal,
+            };
+          });
+        }
+
+        // Append non-kitchen delivery fee line (editable in EditOrderItemModal even when $0)
+        if (safeDeliveryFeeCents > 0 || includeDeliveryLine) {
+          const label =
+            (deliveryLineLabel ?? '').trim() ||
+            (deliveryZoneName
+              ? `Envío a domicilio (${deliveryZoneName})`
+              : safeDeliveryFeeCents > 0
+                ? 'Envío a domicilio'
+                : 'Envío a domicilio (Gratis)');
+          const deliveryItem: OrderItemDraft = {
+            id: createUuid(),
+            orderId: finalOrder.id,
+            kitchenBatchId: null,
+            parentItemId: null,
+            comboSlotId: null,
+            productId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+            variantId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+            stationId: null,
+            productNameSnapshot: label,
+            variantNameSnapshot: null,
+            seatNumber: 0,
+            courseNumber: 1,
+            quantity: 1,
+            unitPriceCents: safeDeliveryFeeCents,
+            allocatedPriceCents: safeDeliveryFeeCents,
+            unitCostCents: 0,
+            discountCents: 0,
+            taxCents: 0,
+            totalCents: safeDeliveryFeeCents,
+            prepMinutes: 0,
+            prepStatus: 'SERVED',
+            fireAt: nowIso,
+            startedAt: null,
+            readyAt: nowIso,
+            servedAt: nowIso,
+            notes: deliveryZoneName ? `Col. ${deliveryZoneName}` : null,
+            hasAllergy: false,
+            voidReason: null,
+            voidedBy: null,
+            voidedAt: null,
+            modifiers: [],
+          };
+          updatedItems = [...updatedItems, deliveryItem];
+        }
+
+        finalOrder = recomputeOrderRecord(finalOrder, updatedItems);
+        await persistUpdatedOrder(finalOrder);
+      }
+
       return {
         addedCount,
         orderDisplayNumber: finalOrder?.displayNumber ?? '',
@@ -4662,6 +4763,18 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         let nextStationId = item.stationId;
         let nextUnitCostCents = item.unitCostCents;
         let nextModifiers = item.modifiers;
+
+        const currentCatalogVariant = catalog?.variants.find(
+          (v) => v.id === item.variantId
+        );
+        const canEditItemUnitPrice =
+          item.prepStatus !== 'VOIDED' &&
+          !isComboParent &&
+          (item.productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID ||
+            currentCatalogVariant?.pricingType === 'VARIABLE');
+        if (canEditItemUnitPrice && patch.unitPriceCents !== undefined) {
+          nextUnitPriceCents = Math.max(0, Math.round(patch.unitPriceCents));
+        }
 
         if (canEditConfig && catalog && patch.variantId && patch.variantId !== item.variantId) {
           const nextVariant = catalog.variants.find(

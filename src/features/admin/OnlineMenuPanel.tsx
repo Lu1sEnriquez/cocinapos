@@ -57,7 +57,6 @@ import type {
 import {
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
-  DEFAULT_PROMO_WHEEL_PRIZES,
   formatScheduleSummary,
   isLegacyPlaceholderMenuUrl,
   MAX_ONLINE_MENU_PRODUCTS,
@@ -65,9 +64,9 @@ import {
   mergeOnlineMenuCoupons,
   mergeOnlineMenuDeliveryZones,
   mergeOnlineMenuFeaturedPromo,
-  mergeOnlineMenuPromoWheel,
   mergeOnlineMenuQrStyle,
   mergeOnlineMenuSchedule,
+  normalizeOnlineMenuDeliveryFeeMode,
   normalizeOnlineMenuLayoutMode,
   normalizeOnlineMenuThemePreset,
   ONLINE_MENU_THEME_PRESETS,
@@ -76,15 +75,16 @@ import {
   resolveDefaultOnlineMenuBaseUrl,
   sanitizeCouponCode,
   sanitizeMenuSlug,
+  sanitizeOptionalCoord,
   sanitizeWhatsappPhone,
   type OnlineMenuBankTransferInfo,
   type OnlineMenuConfig,
   type OnlineMenuCoupon,
+  type OnlineMenuDeliveryFeeMode,
   type OnlineMenuDeliveryZone,
   type OnlineMenuDiscountType,
   type OnlineMenuFeaturedPromo,
   type OnlineMenuLayoutMode,
-  type OnlineMenuPromoWheelConfig,
   type OnlineMenuQrStyle,
   type OnlineMenuSchedule,
   type OnlineMenuThemePreset,
@@ -240,6 +240,10 @@ export function OnlineMenuPanel({
   const [scheduleDraft, setScheduleDraft] = useState<OnlineMenuSchedule>(() =>
     mergeOnlineMenuSchedule(config.schedule)
   );
+  const [deliveryFeeModeDraft, setDeliveryFeeModeDraft] =
+    useState<OnlineMenuDeliveryFeeMode>(() =>
+      normalizeOnlineMenuDeliveryFeeMode(config.deliveryFeeMode)
+    );
   const [zonesDraft, setZonesDraft] = useState<OnlineMenuDeliveryZone[]>(() =>
     mergeOnlineMenuDeliveryZones(config.deliveryZones)
   );
@@ -254,11 +258,17 @@ export function OnlineMenuPanel({
   const [minDeliveryInput, setMinDeliveryInput] = useState(() =>
     config.minDeliveryOrderCents ? String(config.minDeliveryOrderCents / 100) : ''
   );
+  const [storeLatInput, setStoreLatInput] = useState(() =>
+    typeof config.storeLat === 'number' ? String(config.storeLat) : ''
+  );
+  const [storeLngInput, setStoreLngInput] = useState(() =>
+    typeof config.storeLng === 'number' ? String(config.storeLng) : ''
+  );
   const [bankDraft, setBankDraft] = useState<OnlineMenuBankTransferInfo>(() =>
     mergeOnlineMenuBankTransfer(config.bankTransfer)
   );
 
-  // Sub-modal 1C: Coupons & Spin Wheel draft
+  // Sub-modal 1C: Coupons draft
   const [couponsDraft, setCouponsDraft] = useState<OnlineMenuCoupon[]>(() =>
     mergeOnlineMenuCoupons(config.coupons)
   );
@@ -266,12 +276,6 @@ export function OnlineMenuPanel({
   const [newCouponType, setNewCouponType] = useState<OnlineMenuDiscountType>('PERCENT');
   const [newCouponValue, setNewCouponValue] = useState('10');
   const [newCouponMin, setNewCouponMin] = useState('');
-  const [wheelDraft, setWheelDraft] = useState<OnlineMenuPromoWheelConfig>(() =>
-    mergeOnlineMenuPromoWheel(config.promoWheel)
-  );
-  const [wheelMinInput, setWheelMinInput] = useState(() =>
-    config.promoWheel?.minOrderCents ? String(config.promoWheel.minOrderCents / 100) : '150'
-  );
 
   // Sub-modal 2: Styled QR Designer draft
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
@@ -589,6 +593,7 @@ export function OnlineMenuPanel({
 
   const openOperationsModal = () => {
     setScheduleDraft(mergeOnlineMenuSchedule(config.schedule));
+    setDeliveryFeeModeDraft(normalizeOnlineMenuDeliveryFeeMode(config.deliveryFeeMode));
     setZonesDraft(mergeOnlineMenuDeliveryZones(config.deliveryZones));
     setNewZoneName('');
     setNewZoneFeePesos('');
@@ -601,6 +606,8 @@ export function OnlineMenuPanel({
     setMinDeliveryInput(
       config.minDeliveryOrderCents ? String(config.minDeliveryOrderCents / 100) : ''
     );
+    setStoreLatInput(typeof config.storeLat === 'number' ? String(config.storeLat) : '');
+    setStoreLngInput(typeof config.storeLng === 'number' ? String(config.storeLng) : '');
     setBankDraft(mergeOnlineMenuBankTransfer(config.bankTransfer));
     setActiveModal('OPERATIONS');
   };
@@ -611,11 +618,6 @@ export function OnlineMenuPanel({
     setNewCouponType('PERCENT');
     setNewCouponValue('10');
     setNewCouponMin('');
-    const mergedWheel = mergeOnlineMenuPromoWheel(config.promoWheel);
-    setWheelDraft(mergedWheel);
-    setWheelMinInput(
-      mergedWheel.minOrderCents > 0 ? String(mergedWheel.minOrderCents / 100) : ''
-    );
     setActiveModal('PROMOS');
   };
 
@@ -665,20 +667,11 @@ export function OnlineMenuPanel({
   };
 
   const handleSavePromosModal = () => {
-    const parsedWheelMin = Number.parseFloat(wheelMinInput.replace(',', '.'));
-    const wheelMinCents =
-      Number.isFinite(parsedWheelMin) && parsedWheelMin > 0
-        ? Math.round(parsedWheelMin * 100)
-        : 0;
     onSaveConfig({
       coupons: mergeOnlineMenuCoupons(couponsDraft),
-      promoWheel: mergeOnlineMenuPromoWheel({
-        ...wheelDraft,
-        minOrderCents: wheelMinCents,
-      }),
     });
     setActiveModal('NONE');
-    onToast('Cupones y ruleta guardados (recuerda publicar cambios)');
+    onToast('Cupones guardados (recuerda publicar cambios)');
   };
 
   const handleAddDeliveryZone = () => {
@@ -701,12 +694,27 @@ export function OnlineMenuPanel({
   const handleSaveOperationsModal = () => {
     const parsedFree = Number.parseFloat(freeDeliveryInput.replace(',', '.'));
     const freeDeliveryOverCents =
-      freeDeliveryEnabled && Number.isFinite(parsedFree) && parsedFree > 0
+      deliveryFeeModeDraft !== 'EXTERNAL_COURIER' &&
+      freeDeliveryEnabled &&
+      Number.isFinite(parsedFree) &&
+      parsedFree > 0
         ? Math.round(parsedFree * 100)
         : null;
     const parsedMin = Number.parseFloat(minDeliveryInput.replace(',', '.'));
     const minDeliveryOrderCents =
       Number.isFinite(parsedMin) && parsedMin > 0 ? Math.round(parsedMin * 100) : null;
+    const parsedLat = Number.parseFloat(storeLatInput.replace(',', '.'));
+    const parsedLng = Number.parseFloat(storeLngInput.replace(',', '.'));
+    const storeLat = sanitizeOptionalCoord(
+      Number.isFinite(parsedLat) ? parsedLat : null,
+      -90,
+      90
+    );
+    const storeLng = sanitizeOptionalCoord(
+      Number.isFinite(parsedLng) ? parsedLng : null,
+      -180,
+      180
+    );
     const cleanedZones = mergeOnlineMenuDeliveryZones(zonesDraft);
     const cleanedBank = mergeOnlineMenuBankTransfer(bankDraft);
     const cleanedSchedule = mergeOnlineMenuSchedule(scheduleDraft);
@@ -716,13 +724,16 @@ export function OnlineMenuPanel({
       businessHours: cleanedSchedule.enabled
         ? formatScheduleSummary(cleanedSchedule)
         : config.businessHours,
+      deliveryFeeMode: deliveryFeeModeDraft,
       deliveryZones: cleanedZones,
       freeDeliveryOverCents,
       minDeliveryOrderCents,
+      storeLat,
+      storeLng,
       bankTransfer: cleanedBank,
     });
     setActiveModal('NONE');
-    onToast('Horarios, envíos y transferencia guardados (recuerda publicar cambios)');
+    onToast('Horarios, envíos y mapa guardados (recuerda publicar cambios)');
   };
 
   const openQrModal = () => {
@@ -1809,11 +1820,10 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Cupones y ruleta de descuentos
+              Cupones de descuento
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
-              {(config.coupons ?? []).filter((c) => c.active).length} cupón(es) activo(s) ·{' '}
-              {config.promoWheel?.enabled ? 'Ruleta activa en la landing' : 'Ruleta desactivada'}
+              {(config.coupons ?? []).filter((c) => c.active).length} cupón(es) activo(s) verificados en TPV
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -2551,7 +2561,7 @@ export function OnlineMenuPanel({
             showWebOrderControls
           />
 
-          {/* Delivery zones */}
+          {/* Delivery mode & zones */}
           <View
             style={[
               styles.toggleList,
@@ -2560,120 +2570,166 @@ export function OnlineMenuPanel({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
               <MapPin size={16} color={colors.primary} />
               <Text style={[styles.toggleTitle, { color: colors.ink }]}>
-                Envío por colonia (tarifa fija)
+                Cobro de envío a domicilio
               </Text>
             </View>
             <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
-              Al pedir a domicilio, el cliente elige su colonia y el carrito suma el envío
-              automáticamente.
+              Define cómo manejas el costo de envío en tu menú web y al importar al TPV.
             </Text>
 
-            {zonesDraft.length > 0 ? (
-              <View style={{ gap: 6 }}>
-                {zonesDraft.map((z) => (
-                  <View
-                    key={z.id}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingHorizontal: 10,
-                      paddingVertical: 8,
-                      borderRadius: 10,
-                      backgroundColor: colors.surface,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                    }}>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.ink, flex: 1 }}>
-                      {z.name}
-                    </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {(
+                [
+                  { id: 'ZONES_OR_FIXED', label: 'Por colonia / tarifa' },
+                  { id: 'CONFIRM_AT_POS', label: 'Por confirmar en caja' },
+                  { id: 'EXTERNAL_COURIER', label: 'Lo cobra repartidor ($0)' },
+                ] as const
+              ).map((opt) => {
+                const active = deliveryFeeModeDraft === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setDeliveryFeeModeDraft(opt.id)}
+                    style={[
+                      styles.chip,
+                      active
+                        ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                        : { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
                     <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '800',
-                        color: colors.primary,
-                        marginRight: 10,
-                      }}>
-                      {z.feeCents > 0 ? formatCurrencyCents(z.feeCents) : 'Gratis'}
+                      style={[
+                        styles.chipText,
+                        { color: active ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      {opt.label}
                     </Text>
-                    <Pressable
-                      onPress={() =>
-                        setZonesDraft((prev) => prev.filter((item) => item.id !== z.id))
-                      }
-                      hitSlop={8}>
-                      <Trash2 size={15} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <TextInput
-                value={newZoneName}
-                onChangeText={setNewZoneName}
-                placeholder="Colonia (ej. Reforma)"
-                placeholderTextColor={colors.inkMuted}
-                style={[
-                  styles.input,
-                  {
-                    flex: 1,
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surface,
-                    color: colors.ink,
-                  },
-                ]}
-              />
-              <TextInput
-                value={newZoneFeePesos}
-                onChangeText={setNewZoneFeePesos}
-                keyboardType="decimal-pad"
-                placeholder="$25"
-                placeholderTextColor={colors.inkMuted}
-                style={[
-                  styles.input,
-                  {
-                    width: 78,
-                    borderColor: colors.borderStrong,
-                    backgroundColor: colors.surface,
-                    color: colors.ink,
-                  },
-                ]}
-              />
-              <Pressable
-                onPress={handleAddDeliveryZone}
-                style={[
-                  styles.primaryBtn,
-                  {
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    backgroundColor: colors.primary,
-                  },
-                ]}>
-                <Plus size={16} color="#FFFFFF" />
-              </Pressable>
+                  </Pressable>
+                );
+              })}
             </View>
+
+            {deliveryFeeModeDraft === 'CONFIRM_AT_POS' ? (
+              <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                En la web aparecerá «Envío por confirmar» y al pegar el pedido en caja te avisará
+                para poner el monto viendo el mapa (o dejarlo gratis si alcanzó la meta).
+              </Text>
+            ) : deliveryFeeModeDraft === 'EXTERNAL_COURIER' ? (
+              <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                En la web aparecerá «Lo cobra el repartidor» y el TPV lo dejará en $0 sin pedir
+                costo de envío.
+              </Text>
+            ) : (
+              <>
+                {zonesDraft.length > 0 ? (
+                  <View style={{ gap: 6 }}>
+                    {zonesDraft.map((z) => (
+                      <View
+                        key={z.id}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          borderRadius: 10,
+                          backgroundColor: colors.surface,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                        }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.ink, flex: 1 }}>
+                          {z.name}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: '800',
+                            color: colors.primary,
+                            marginRight: 10,
+                          }}>
+                          {z.feeCents > 0 ? formatCurrencyCents(z.feeCents) : 'Gratis'}
+                        </Text>
+                        <Pressable
+                          onPress={() =>
+                            setZonesDraft((prev) => prev.filter((item) => item.id !== z.id))
+                          }
+                          hitSlop={8}>
+                          <Trash2 size={15} color={colors.danger} />
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <TextInput
+                    value={newZoneName}
+                    onChangeText={setNewZoneName}
+                    placeholder="Colonia (ej. Reforma)"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      {
+                        flex: 1,
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                  <TextInput
+                    value={newZoneFeePesos}
+                    onChangeText={setNewZoneFeePesos}
+                    keyboardType="decimal-pad"
+                    placeholder="$25"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      {
+                        width: 78,
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={handleAddDeliveryZone}
+                    style={[
+                      styles.primaryBtn,
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        backgroundColor: colors.primary,
+                      },
+                    ]}>
+                    <Plus size={16} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              </>
+            )}
 
             <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleTextCol}>
-                <Text style={[styles.toggleTitle, { color: colors.ink }]}>
-                  Activar meta de envío gratis (barra animada)
-                </Text>
-                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
-                  Muestra barra animada en vivo en el carrito y celebra al alcanzar el monto.
-                </Text>
+            {deliveryFeeModeDraft !== 'EXTERNAL_COURIER' ? (
+              <View style={styles.toggleRow}>
+                <View style={styles.toggleTextCol}>
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Activar meta de envío gratis (barra animada)
+                  </Text>
+                  <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                    Muestra barra animada en vivo en el carrito y celebra al alcanzar el monto.
+                  </Text>
+                </View>
+                <Switch
+                  value={freeDeliveryEnabled}
+                  onValueChange={setFreeDeliveryEnabled}
+                  color="#16A34A"
+                />
               </View>
-              <Switch
-                value={freeDeliveryEnabled}
-                onValueChange={setFreeDeliveryEnabled}
-                color="#16A34A"
-              />
-            </View>
+            ) : null}
 
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              {freeDeliveryEnabled ? (
+              {deliveryFeeModeDraft !== 'EXTERNAL_COURIER' && freeDeliveryEnabled ? (
                 <View style={[styles.field, { flex: 1 }]}>
                   <Text style={[styles.fieldLabel, { color: colors.ink }]}>
                     Envío gratis desde ($ MXN)
@@ -2708,6 +2764,51 @@ export function OnlineMenuPanel({
                   style={[
                     styles.input,
                     {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Centro del mapa interactivo (opcional)
+              </Text>
+              <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                Coordenadas de tu negocio para centrar el mapa Leaflet cuando el cliente no active GPS.
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  value={storeLatInput}
+                  onChangeText={setStoreLatInput}
+                  keyboardType="numbers-and-punctuation"
+                  placeholder="Latitud (ej. 27.0706)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={storeLngInput}
+                  onChangeText={setStoreLngInput}
+                  keyboardType="numbers-and-punctuation"
+                  placeholder="Longitud (ej. -109.4437)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
                       borderColor: colors.borderStrong,
                       backgroundColor: colors.surface,
                       color: colors.ink,
@@ -2805,11 +2906,11 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 1C: Coupons & Spin Wheel */}
+      {/* SUB-MODAL 1C: Store Coupons */}
       {renderModalShell(
         activeModal === 'PROMOS',
-        'Cupones y ruleta de descuentos',
-        'Crea códigos promocionales verificables y activa la ruleta «Gira y gana» en tu menú web.',
+        'Cupones de descuento',
+        'Crea códigos promocionales controlados por tu negocio y validados en el TPV.',
         <View style={styles.modalStack}>
           {/* Coupons */}
           <View
@@ -2973,181 +3074,23 @@ export function OnlineMenuPanel({
             </View>
           </View>
 
-          {/* Spin Wheel */}
+          {/* Spin Wheel paused note */}
           <View
             style={[
               styles.toggleList,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 10 },
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 6 },
             ]}>
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleTextCol}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Gift size={15} color={colors.primary} />
-                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
-                    Ruleta de descuentos («Gira y gana»)
-                  </Text>
-                </View>
-                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
-                  Muestra un botón interactivo en el menú web para ganar un premio (1 giro por periodo).
-                </Text>
-              </View>
-              <Switch
-                value={wheelDraft.enabled}
-                onValueChange={(enabled) => setWheelDraft((p) => ({ ...p, enabled }))}
-                color={colors.primary}
-              />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Gift size={15} color={colors.inkMuted} />
+              <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                Ruleta de descuentos (próximamente con servidor)
+              </Text>
             </View>
-
-            {wheelDraft.enabled ? (
-              <View style={{ gap: 10 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <View style={[styles.field, { flex: 1 }]}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Título de la ruleta
-                    </Text>
-                    <TextInput
-                      value={wheelDraft.title}
-                      onChangeText={(title) => setWheelDraft((p) => ({ ...p, title }))}
-                      placeholder="¡Gira y gana un beneficio!"
-                      placeholderTextColor={colors.inkMuted}
-                      style={[
-                        styles.input,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surface,
-                          color: colors.ink,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <View style={[styles.field, { width: 110 }]}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Mínimo ($ MXN)
-                    </Text>
-                    <TextInput
-                      value={wheelMinInput}
-                      onChangeText={setWheelMinInput}
-                      keyboardType="decimal-pad"
-                      placeholder="150"
-                      placeholderTextColor={colors.inkMuted}
-                      style={[
-                        styles.input,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surface,
-                          color: colors.ink,
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.field}>
-                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                    Frecuencia permitida (1 giro cada...)
-                  </Text>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
-                    {[1, 3, 7, 30].map((days) => {
-                      const active = wheelDraft.cooldownDays === days;
-                      return (
-                        <Pressable
-                          key={days}
-                          onPress={() =>
-                            setWheelDraft((p) => ({ ...p, cooldownDays: days }))
-                          }
-                          style={[
-                            styles.chip,
-                            active
-                              ? { backgroundColor: colors.primary, borderColor: colors.primary }
-                              : { backgroundColor: colors.surface, borderColor: colors.borderStrong },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.chipText,
-                              { color: active ? '#FFFFFF' : colors.ink },
-                            ]}>
-                            {days === 1 ? '1 día' : `${days} días`}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <View style={{ gap: 6 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Premios de la ruleta ({wheelDraft.prizes.length})
-                    </Text>
-                    <Pressable
-                      onPress={() =>
-                        setWheelDraft((p) => ({
-                          ...p,
-                          prizes: DEFAULT_PROMO_WHEEL_PRIZES.map((x) => ({ ...x })),
-                        }))
-                      }>
-                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.primary }}>
-                        Restaurar sugeridos
-                      </Text>
-                    </Pressable>
-                  </View>
-                  {wheelDraft.prizes.map((prize, idx) => (
-                    <View
-                      key={prize.id}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: 8,
-                        borderRadius: 10,
-                        backgroundColor: colors.surface,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                      }}>
-                      <View
-                        style={{
-                          width: 14,
-                          height: 14,
-                          borderRadius: 7,
-                          backgroundColor: prize.color,
-                        }}
-                      />
-                      <TextInput
-                        value={prize.label}
-                        onChangeText={(label) =>
-                          setWheelDraft((p) => ({
-                            ...p,
-                            prizes: p.prizes.map((item, i) =>
-                              i === idx ? { ...item, label } : item
-                            ),
-                          }))
-                        }
-                        style={[
-                          styles.input,
-                          {
-                            flex: 1,
-                            paddingVertical: 6,
-                            borderColor: colors.border,
-                            color: colors.ink,
-                          },
-                        ]}
-                      />
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.inkMuted }}>
-                        {prize.type === 'PERCENT'
-                          ? `${prize.value}%`
-                          : prize.type === 'FIXED_CENTS'
-                            ? formatCurrencyCents(prize.value)
-                            : prize.type === 'FREE_DELIVERY'
-                              ? 'Envío'
-                              : prize.type === 'FREE_ITEM'
-                                ? 'Cortesía'
-                                : 'Sin premio'}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
+            <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+              Desactivada en el menú sin servidor para evitar que se edite el navegador o el texto
+              del mensaje para reclamar premios falsos. Los cupones de arriba sí se validan
+              directamente contra tu catálogo local en el TPV.
+            </Text>
           </View>
         </View>,
         <Pressable
@@ -3155,7 +3098,7 @@ export function OnlineMenuPanel({
           style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
           <Save size={16} color="#FFFFFF" />
           <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-            Guardar promociones
+            Guardar cupones
           </Text>
         </Pressable>
       )}

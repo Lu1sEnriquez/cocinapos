@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTaqueriaSeedData, TAQUERIA_IDS } from '@/data/seed/taqueriaSeed';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
+  computeWhatsappOrderSignature,
   decodeBase64UrlUtf8,
   encodeBase64UrlUtf8,
   encodeWhatsappPosPayload,
@@ -275,5 +276,99 @@ describe('whatsappImport domain parser', () => {
     expect(res?.promo?.verifiedInCatalog).toBe(true);
     expect(res?.promo?.codeOrLabel).toBe('BIENVENIDO10');
     expect(res?.promo?.estimatedDiscountCents).toBe(600); // 10% of $60
+  });
+
+  it('parses clean human WhatsApp format with combo slots, GPS, delivery status, and verified short signature', () => {
+    const catalog = buildTaqueriaSeedData();
+    const body = [
+      '*PEDIDO WEB #WHCL2*',
+      'Taquería Perronas',
+      '',
+      '*Entrega:* Domicilio · AGENDADO 12:30 PM',
+      '*Cliente:* Luis Arturo',
+      '*Tel:* 6421359965',
+      '*Colonia:* Bahuises (Envío gratis)',
+      '*Dirección:* Agus 219',
+      '*Mapa:* https://maps.google.com/?q=27.054090,-109.430401',
+      '*Pago:* Transferencia',
+      '',
+      '*Pedido:*',
+      '• 1x Orden de Tacos — $125.00',
+      '  + Maíz, Tripa',
+      '',
+      '• 1x Combo Burro + Bebida — $105.00',
+      '  · Burro: Burro Tradicional (Asada)',
+      '  · Bebida: Agua Fresca (Mediana 500ml) (Limón, Con azúcar, Con hielo)',
+      '',
+      '• 1x Combo 3 Tacos + Agua — $120.00',
+      '  · Tacos: 3x Taco (Harina, Cabeza)',
+      '  · Bebida: Agua Fresca (Mediana 500ml) (Jamaica)',
+      '',
+      '*Envío (Bahuises):* Gratis',
+      '*Total estimado:* $350.00',
+    ].join('\n');
+
+    const sig = computeWhatsappOrderSignature(body);
+    const fullMessage = `${body}\n\nRef: #WHCL2 · ${sig}`;
+
+    const parsed = parseWhatsappOrderMessage(fullMessage, catalog);
+    expect(parsed).not.toBeNull();
+    if (!parsed) return;
+
+    expect(parsed.integrity).toBe('VERIFIED');
+    expect(parsed.orderRef).toBe('WHCL2');
+    expect(parsed.channel).toBe('delivery');
+    expect(parsed.scheduledTime).toBe('12:30 PM');
+    expect(parsed.deliveryZoneName).toBe('Bahuises');
+    expect(parsed.deliveryFeeStatus).toBe('FREE');
+    expect(parsed.deliveryFeeCents).toBe(0);
+    expect(parsed.gpsUrl).toBe('https://maps.google.com/?q=27.054090,-109.430401');
+    expect(parsed.items).toHaveLength(3);
+
+    const comboBurro = parsed.items[1];
+    expect(comboBurro.isCombo).toBe(true);
+    expect(comboBurro.status).toBe('READY');
+    expect(comboBurro.comboSlotSelections).toHaveLength(2);
+    expect(comboBurro.modifierSummaryLines.join(' ')).toContain('Limón');
+    expect(comboBurro.modifierSummaryLines.join(' ')).toContain('Asada');
+
+    const combo3Tacos = parsed.items[2];
+    expect(combo3Tacos.isCombo).toBe(true);
+    expect(combo3Tacos.status).toBe('READY');
+    expect(combo3Tacos.modifierSummaryLines.join(' ')).toContain('Harina');
+    expect(combo3Tacos.modifierSummaryLines.join(' ')).toContain('Jamaica');
+  });
+
+  it('flags manually edited messages as MODIFIED and blocks unverified discounts', () => {
+    const catalog = buildTaqueriaSeedData();
+    const originalBody = [
+      '*PEDIDO WEB #W999*',
+      'Taquería Perronas',
+      '',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Juan',
+      '*Dirección:* Calle 5',
+      '*Pago:* Efectivo',
+      '',
+      '*Pedido:*',
+      '• 2x Taco — $60.00',
+      '  + Maíz, Asada',
+      '',
+      '*Envío:* Por confirmar',
+      '*Total estimado:* $60.00',
+    ].join('\n');
+    const sig = computeWhatsappOrderSignature(originalBody);
+
+    // Customer tampers with text to inject a fake 50% discount!
+    const tampered = `${originalBody.replace('*Envío:* Por confirmar', '*Cupón:* FAKE50 (-$30.00)\n*Envío:* Por confirmar')}\n\nRef: #W999 · ${sig}`;
+    const parsed = parseWhatsappOrderMessage(tampered, catalog, [], [], []);
+    expect(parsed).not.toBeNull();
+    if (!parsed) return;
+
+    expect(parsed.integrity).toBe('MODIFIED');
+    expect(parsed.deliveryFeeStatus).toBe('PENDING_CONFIRM');
+    expect(parsed.promo?.verifiedInCatalog).toBe(false);
+    expect(parsed.promo?.estimatedDiscountCents).toBe(0);
+    expect(parsed.warnings.some((w) => w.toLowerCase().includes('revísalo'))).toBe(true);
   });
 });

@@ -97,11 +97,26 @@ export interface ParsedWhatsappPromo {
   codeOrLabel: string;
   label: string;
   verifiedInCatalog: boolean;
+  grantsFreeDelivery?: boolean;
   estimatedDiscountCents: number;
 }
 
+export type WhatsappOrderIntegrity =
+  | 'VERIFIED'
+  | 'MODIFIED'
+  | 'UNVERIFIED'
+  | 'LEGACY_PAYLOAD';
+
+export type WhatsappDeliveryFeeStatus =
+  | 'FREE'
+  | 'FIXED'
+  | 'PENDING_CONFIRM'
+  | 'EXTERNAL_COURIER'
+  | 'NONE';
+
 export interface ParsedWhatsappOrder {
   mode: 'PAYLOAD' | 'TEXT_FALLBACK';
+  integrity: WhatsappOrderIntegrity;
   orderRef: string | null;
   channel: WhatsappOrderChannel;
   diningOptionId: string | null;
@@ -113,14 +128,50 @@ export interface ParsedWhatsappOrder {
   scheduledTime: string | null;
   deliveryZoneName: string | null;
   deliveryFeeCents: number;
+  deliveryFeeStatus: WhatsappDeliveryFeeStatus;
   gpsUrl: string | null;
   promo: ParsedWhatsappPromo | null;
   generalNotes: string | null;
   customer: ParsedWhatsappCustomer;
   items: ParsedWhatsappImportItem[];
+  unparsedLines: string[];
   recalculatedSubtotalCents: number;
   duplicateOrderDisplayNumber: string | null;
   warnings: string[];
+}
+
+export function canonicalizeWhatsappOrderBody(rawText: string): string {
+  const rawLines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n');
+  const kept: string[] = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const clean = rawLines[i]
+      .replace(/\*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) continue;
+    if (/^[-─_]{3,}$/.test(clean)) continue;
+    if (/^Ref:\s*#[A-Z0-9_-]+\s*[·•\-]\s*[A-Z0-9]{4,10}$/i.test(clean)) break;
+    if (/^C[oó]digo de sistema/i.test(clean)) break;
+    if (/^\[POS:/i.test(clean)) break;
+    kept.push(clean.normalize('NFC').toLowerCase());
+  }
+  return kept.join('\n');
+}
+
+export function computeWhatsappOrderSignature(rawText: string): string {
+  const canonical = canonicalizeWhatsappOrderBody(rawText);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i += 1) {
+    const ch = canonical.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch ^ ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  const p1 = (h1 >>> 0).toString(36).toUpperCase().padStart(3, '0').slice(-3);
+  const p2 = (h2 >>> 0).toString(36).toUpperCase().padStart(3, '0').slice(-3);
+  return `${p1}${p2}`;
 }
 
 const BASE64_ALPHABET =
@@ -716,6 +767,7 @@ function resolvePromoFromCompact(
         codeOrLabel: matched.code,
         label: matched.label,
         verifiedInCatalog: true,
+        grantsFreeDelivery: meetsMin && matched.type === 'FREE_DELIVERY',
         estimatedDiscountCents: estDiscount,
       };
     }
@@ -724,29 +776,233 @@ function resolvePromoFromCompact(
       codeOrLabel,
       label: codeOrLabel,
       verifiedInCatalog: false,
+      grantsFreeDelivery: false,
       estimatedDiscountCents: 0,
     };
   }
 
-  let estWheelDiscount = 0;
-  if (rawPromo.t === 'pct' && typeof rawPromo.v === 'number') {
-    estWheelDiscount = Math.min(
-      subtotalCents,
-      Math.round((subtotalCents * Math.max(0, Math.min(50, rawPromo.v))) / 100)
-    );
-  } else if (rawPromo.t === 'fix' && typeof rawPromo.v === 'number') {
-    estWheelDiscount = Math.min(subtotalCents, Math.max(0, Math.round(rawPromo.v)));
-  } else if (rawPromo.t === 'fd') {
-    estWheelDiscount = deliveryFeeCents;
-  }
-
+  // Wheel / non-catalog promos are never auto-discounted without server validation
   return {
     source: 'wheel',
     codeOrLabel,
     label: codeOrLabel,
     verifiedInCatalog: false,
-    estimatedDiscountCents: estWheelDiscount,
+    grantsFreeDelivery: false,
+    estimatedDiscountCents: 0,
   };
+}
+
+function parsePesosToCents(raw: string): number {
+  const cleaned = raw.replace(/[$,\s]/g, '');
+  const val = Number.parseFloat(cleaned);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  return Math.round(val * 100);
+}
+
+function splitTrailingParenModifiers(raw: string): {
+  head: string;
+  modifiers: string[];
+} {
+  const trimmed = raw.trim();
+  if (!trimmed.endsWith(')')) {
+    return { head: trimmed, modifiers: [] };
+  }
+  let depth = 0;
+  let openIdx = -1;
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+    if (trimmed[i] === ')') depth += 1;
+    else if (trimmed[i] === '(') {
+      depth -= 1;
+      if (depth === 0) {
+        openIdx = i;
+        break;
+      }
+    }
+  }
+  if (openIdx <= 0) {
+    return { head: trimmed, modifiers: [] };
+  }
+  const inside = trimmed.slice(openIdx + 1, -1).trim();
+  const head = trimmed.slice(0, openIdx).trim();
+  const mods = inside
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return { head, modifiers: mods };
+}
+
+function matchSlotOptionFromText(
+  rawSpec: string,
+  slotOptions: readonly TaqueriaCatalogSnapshot['comboSlotOptions'][number][],
+  productsById: ReadonlyMap<string, TaqueriaCatalogSnapshot['products'][number]>,
+  variantsById: ReadonlyMap<string, TaqueriaCatalogSnapshot['variants'][number]>
+): {
+  option: TaqueriaCatalogSnapshot['comboSlotOptions'][number];
+  modifiers: string[];
+} {
+  const defaultOpt = slotOptions.find((o) => o.isDefault) ?? slotOptions[0];
+  const cleaned = rawSpec.replace(/^\d+\s*[xX×]\s*/, '').trim();
+
+  // Build candidate labels for each option (full name + variant label + base product name)
+  const candidates = slotOptions
+    .map((opt) => {
+      const variant = variantsById.get(opt.variantId);
+      const prod = variant ? productsById.get(variant.productId) : undefined;
+      const vLabel = variant
+        ? buildVariantLabel(variant.option1Value, variant.option2Value)
+        : null;
+      const baseName = prod?.product.name ?? '';
+      const fullName = vLabel ? `${baseName} (${vLabel})` : baseName;
+      return {
+        opt,
+        names: [fullName, baseName].filter((s) => s.length > 0),
+      };
+    })
+    .sort((a, b) => (b.names[0]?.length ?? 0) - (a.names[0]?.length ?? 0));
+
+  const tryMatchPrefix = (
+    text: string
+  ): {
+    option: TaqueriaCatalogSnapshot['comboSlotOptions'][number];
+    rest: string;
+  } | null => {
+    const normText = normalizeLookupText(text);
+    for (const c of candidates) {
+      for (const name of c.names) {
+        const normName = normalizeLookupText(name);
+        if (!normName) continue;
+        if (normText === normName) {
+          return { option: c.opt, rest: '' };
+        }
+        // Check direct case-insensitive prefix first to preserve trailing parentheses
+        const lowerText = text.toLowerCase();
+        const lowerName = name.toLowerCase();
+        if (lowerText.startsWith(lowerName)) {
+          return { option: c.opt, rest: text.slice(name.length).trim() };
+        }
+      }
+    }
+    return null;
+  };
+
+  // First try matching prefix against full cleaned string (handles "Agua Fresca (Mediana 500ml) (Limón, Con azúcar)")
+  const directPrefix = tryMatchPrefix(cleaned);
+  if (directPrefix) {
+    const rest = directPrefix.rest.trim();
+    if (!rest) return { option: directPrefix.option, modifiers: [] };
+    if (rest.startsWith('(') && rest.endsWith(')')) {
+      return {
+        option: directPrefix.option,
+        modifiers: rest
+          .slice(1, -1)
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean),
+      };
+    }
+    return {
+      option: directPrefix.option,
+      modifiers: rest
+        .replace(/^[,\s]+/, '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean),
+    };
+  }
+
+  // Next split trailing (...) as modifiers and match head
+  const split = splitTrailingParenModifiers(cleaned);
+  const headMatch = tryMatchPrefix(split.head);
+  if (headMatch) {
+    return { option: headMatch.option, modifiers: split.modifiers };
+  }
+
+  // Fallback for single-option slots where individual pieces only list modifiers (e.g. "#1 Maíz, Asada")
+  if (slotOptions.length === 1) {
+    const modTokens = cleaned
+      .replace(/^\(|\)$/g, '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    return { option: defaultOpt, modifiers: modTokens };
+  }
+
+  return { option: defaultOpt, modifiers: split.modifiers };
+}
+
+function buildCompactComboSlotsFromTextLines(
+  catalog: TaqueriaCatalogSnapshot,
+  comboProductId: string,
+  comboLines: readonly string[]
+): CompactPosComboSlot[] {
+  if (comboLines.length === 0) return [];
+  const catalogSlots = catalog.comboSlots
+    .filter((s) => s.comboProductId === comboProductId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  if (catalogSlots.length === 0) return [];
+
+  const productsById = new Map(catalog.products.map((p) => [p.product.id, p]));
+  const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+  const result: CompactPosComboSlot[] = [];
+
+  for (const rawLine of comboLines) {
+    const colonIdx = rawLine.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const slotLabel = rawLine.slice(0, colonIdx).trim();
+    const spec = rawLine.slice(colonIdx + 1).trim();
+    if (!spec) continue;
+
+    const normLabel = normalizeLookupText(slotLabel);
+    const slot =
+      catalogSlots.find((s) => normalizeLookupText(s.name) === normLabel) ??
+      catalogSlots.find((s) => {
+        const sn = normalizeLookupText(s.name);
+        return sn.includes(normLabel) || normLabel.includes(sn);
+      });
+    if (!slot) continue;
+
+    const slotOptions = catalog.comboSlotOptions
+      .filter((o) => o.slotId === slot.id)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (slotOptions.length === 0) continue;
+
+    const isIndividual = /^#1\b/.test(spec);
+    if (isIndividual) {
+      const pieceTokens = spec
+        .split(/\s*·\s*(?=#\d+)/)
+        .map((p) => p.replace(/^#\d+\s*/, '').trim())
+        .filter(Boolean);
+      const pieces: CompactPosComboPiece[] = pieceTokens.map((pt) => {
+        const matched = matchSlotOptionFromText(
+          pt,
+          slotOptions,
+          productsById,
+          variantsById
+        );
+        return {
+          v: matched.option.variantId,
+          m: matched.modifiers,
+        };
+      });
+      if (pieces.length > 0) {
+        result.push({ s: slot.id, k: 'i', x: pieces });
+      }
+    } else {
+      const matched = matchSlotOptionFromText(
+        spec,
+        slotOptions,
+        productsById,
+        variantsById
+      );
+      result.push({
+        s: slot.id,
+        k: 'g',
+        x: [{ v: matched.option.variantId, m: matched.modifiers }],
+      });
+    }
+  }
+
+  return result;
 }
 
 function parsePlainTextFallback(
@@ -764,6 +1020,7 @@ function parsePlainTextFallback(
   if (lines.length === 0) return null;
 
   let orderRef: string | null = null;
+  let providedSignature: string | null = null;
   let channel: WhatsappOrderChannel = 'takeout';
   let tableName: string | null = null;
   let customerName = '';
@@ -774,39 +1031,70 @@ function parsePlainTextFallback(
   let cashChangeFor: string | null = null;
   let scheduledTime: string | null = null;
   let deliveryZoneName: string | null = null;
+  let deliveryFeeCents = 0;
+  let deliveryFeeStatus: WhatsappDeliveryFeeStatus = 'NONE';
   let gpsUrl: string | null = null;
   let promoTextRaw: { source: 'coupon' | 'wheel'; value: string } | null = null;
   let generalNotes: string | null = null;
+  const unparsedLines: string[] = [];
 
   interface RawParsedLine {
     qty: number;
     name: string;
     variantHint: string | null;
     modifiers: string[];
+    comboLines: string[];
     note: string | null;
   }
   const rawItems: RawParsedLine[] = [];
+  let seenHeader = false;
+  let inItemsSection = false;
 
-  for (const line of lines) {
-    const clean = line.replace(/\*/g, '').trim();
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const clean = lines[lineIdx].replace(/\*/g, '').trim();
+
+    const refStampMatch = clean.match(
+      /^Ref:\s*#([A-Z0-9_-]+)\s*[·•\-]\s*([A-Z0-9]{4,10})$/i
+    );
+    if (refStampMatch) {
+      orderRef = orderRef ?? refStampMatch[1].toUpperCase();
+      providedSignature = refStampMatch[2].toUpperCase();
+      continue;
+    }
 
     const refMatch = clean.match(/PEDIDO\s+WEB\s+#([A-Z0-9_-]+)/i);
     if (refMatch) {
       orderRef = refMatch[1].toUpperCase();
+      seenHeader = true;
       continue;
     }
 
-    const tipoMatch = clean.match(/^Tipo:\s*(.+)$/i);
-    if (tipoMatch) {
-      const val = normalizeLookupText(tipoMatch[1]);
+    // Store name line right after "*PEDIDO WEB #...*"
+    if (seenHeader && lineIdx === 1 && !clean.includes(':') && !/^[•*\-]/.test(clean)) {
+      continue;
+    }
+
+    if (/^Pedido:?$/i.test(clean)) {
+      inItemsSection = true;
+      continue;
+    }
+
+    const entregaTipoMatch = clean.match(/^(?:Tipo|Entrega):\s*(.+)$/i);
+    if (entregaTipoMatch) {
+      const rawVal = entregaTipoMatch[1].trim();
+      const val = normalizeLookupText(rawVal);
       if (val.includes('domicilio') || val.includes('delivery')) {
         channel = 'delivery';
       } else if (val.includes('mesa')) {
         channel = 'table';
-        const tbMatch = tipoMatch[1].match(/\(([^)]+)\)/);
-        tableName = tbMatch ? tbMatch[1].trim() : tipoMatch[1].trim();
-      } else {
+        const tbMatch = rawVal.match(/\(([^)]+)\)/);
+        tableName = tbMatch ? tbMatch[1].trim() : rawVal.split('·')[0].trim();
+      } else if (val.includes('llevar') || val.includes('takeout')) {
         channel = 'takeout';
+      }
+      const agMatch = rawVal.match(/AGENDADO\s+(.+)$/i);
+      if (agMatch) {
+        scheduledTime = agMatch[1].trim();
       }
       continue;
     }
@@ -847,25 +1135,49 @@ function parsePlainTextFallback(
       continue;
     }
 
-    const schedMatch = clean.match(/^Entrega:\s*AGENDADO\s+(.+)$/i);
-    if (schedMatch) {
-      scheduledTime = schedMatch[1].trim();
-      continue;
-    }
-
-    const colMatch = clean.match(/^Colonia:\s*([^(]+)/i);
+    const colMatch = clean.match(/^Colonia:\s*([^(]+)(?:\(([^)]+)\))?/i);
     if (colMatch) {
       deliveryZoneName = colMatch[1].trim();
+      const colParen = (colMatch[2] ?? '').trim();
+      if (/gratis/i.test(colParen)) {
+        deliveryFeeStatus = 'FREE';
+        deliveryFeeCents = 0;
+      } else if (/\$[\d,.]+/.test(colParen)) {
+        deliveryFeeCents = parsePesosToCents(colParen);
+        deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'FREE';
+      }
       continue;
     }
 
-    const gpsMatch = clean.match(/^Ubicaci[oó]n:\s*(https?:\/\/\S+)$/i);
+    const gpsMatch = clean.match(/^(?:Ubicaci[oó]n|Mapa):\s*(https?:\/\/\S+)$/i);
     if (gpsMatch) {
       gpsUrl = gpsMatch[1].trim();
       continue;
     }
 
-    const promoLineMatch = clean.match(/^(Promo|Premio ruleta):\s*([^(]+)/i);
+    const envioLineMatch = clean.match(/^Env[ií]o(?:\s*\(([^)]+)\))?:\s*(.+)$/i);
+    if (envioLineMatch) {
+      if (envioLineMatch[1] && !deliveryZoneName) {
+        deliveryZoneName = envioLineMatch[1].trim();
+      }
+      const val = envioLineMatch[2].trim();
+      if (/repartidor|externo/i.test(val)) {
+        deliveryFeeStatus = 'EXTERNAL_COURIER';
+        deliveryFeeCents = 0;
+      } else if (/confirmar|pendiente/i.test(val)) {
+        deliveryFeeStatus = 'PENDING_CONFIRM';
+        deliveryFeeCents = 0;
+      } else if (/gratis/i.test(val)) {
+        deliveryFeeStatus = 'FREE';
+        deliveryFeeCents = 0;
+      } else if (/\$[\d,.]+/.test(val)) {
+        deliveryFeeCents = parsePesosToCents(val);
+        deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'FREE';
+      }
+      continue;
+    }
+
+    const promoLineMatch = clean.match(/^(Cup[oó]n|Promo|Premio ruleta):\s*([^(]+)/i);
     if (promoLineMatch) {
       promoTextRaw = {
         source: promoLineMatch[1].toLowerCase().includes('ruleta') ? 'wheel' : 'coupon',
@@ -897,6 +1209,11 @@ function parsePlainTextFallback(
         rawItems[rawItems.length - 1].note = itemNoteMatch[1].trim();
         continue;
       }
+      const comboSlotLineMatch = clean.match(/^·\s*(.+:.+)$/);
+      if (comboSlotLineMatch) {
+        rawItems[rawItems.length - 1].comboLines.push(comboSlotLineMatch[1].trim());
+        continue;
+      }
       const modMatch = clean.match(/^[+\-·]\s*(.+)$/);
       if (modMatch && !/^\d+\s*[xX×]/.test(modMatch[1])) {
         const parts = modMatch[1]
@@ -926,8 +1243,15 @@ function parsePlainTextFallback(
         name: namePart,
         variantHint,
         modifiers: [],
+        comboLines: [],
         note: null,
       });
+      continue;
+    }
+
+    // Anything else inside or after the header that didn't match known format
+    if (inItemsSection || rawItems.length > 0 || !/^Hola/i.test(clean)) {
+      unparsedLines.push(clean);
     }
   }
 
@@ -959,7 +1283,12 @@ function parsePlainTextFallback(
         isCombo: false,
         modifierInputs: [],
         comboSlotSelections: null,
-        modifierSummaryLines: raw.modifiers.length > 0 ? [raw.modifiers.join(', ')] : [],
+        modifierSummaryLines:
+          raw.comboLines.length > 0
+            ? raw.comboLines
+            : raw.modifiers.length > 0
+              ? [raw.modifiers.join(', ')]
+              : [],
         recalculatedUnitPriceCents: 0,
         recalculatedLineTotalCents: 0,
         status: 'UNMATCHED',
@@ -983,6 +1312,11 @@ function parsePlainTextFallback(
       variants[0];
 
     if (matchedMeta.product.productType === 'COMBO') {
+      const parsedCompactSlots = buildCompactComboSlotsFromTextLines(
+        catalog,
+        matchedMeta.product.id,
+        raw.comboLines
+      );
       return resolveComboItemFromCompact({
         key: `fallback-${idx}`,
         catalog,
@@ -990,7 +1324,7 @@ function parsePlainTextFallback(
         comboVariantId: matchedVariant?.id,
         quantity: raw.qty,
         notes: raw.note,
-        compactSlots: [],
+        compactSlots: parsedCompactSlots,
         diningOptionId: dining.id,
         markupBps: dining.markupBps,
       });
@@ -1018,28 +1352,75 @@ function parsePlainTextFallback(
         ) ?? null
       : null;
 
-  const warnings: string[] = [
-    'Mensaje sin código [POS:...]: se interpretó por texto y los precios se calcularon desde tu catálogo local.',
-  ];
+  // Verify integrity signature
+  let integrity: WhatsappOrderIntegrity = 'UNVERIFIED';
+  const warnings: string[] = [];
+  if (providedSignature) {
+    const expectedSig = computeWhatsappOrderSignature(rawText);
+    if (expectedSig === providedSignature) {
+      integrity = 'VERIFIED';
+    } else {
+      integrity = 'MODIFIED';
+      warnings.push(
+        '⚠️ Revísalo: el cliente modificó el mensaje después de generarlo en el menú web.'
+      );
+    }
+  } else {
+    integrity = 'UNVERIFIED';
+    warnings.push(
+      '⚠️ Revísalo: este mensaje no tiene el formato verificado del menú web.'
+    );
+  }
+
+  if (unparsedLines.length > 0) {
+    warnings.push(
+      `⚠️ Hay ${unparsedLines.length} línea(s) fuera de formato que debes revisar manualmente: "${unparsedLines[0]}"`
+    );
+  }
+
+  const unmatchedCount = items.filter((i) => i.status === 'UNMATCHED').length;
+  if (unmatchedCount > 0) {
+    warnings.push(
+      `${unmatchedCount} artículo(s) no se encontraron en tu catálogo local.`
+    );
+  }
+
   const duplicate = findDuplicateOrderRef(orderRef, existingOrders);
   if (duplicate) {
-    warnings.unshift(`Posible duplicado: el folio #${orderRef} ya aparece en el ticket #${duplicate} hoy.`);
+    warnings.unshift(
+      `Posible duplicado: el folio #${orderRef} ya aparece en el ticket #${duplicate} hoy.`
+    );
   }
 
   const subtotalCents = items
     .filter((i) => i.status === 'READY')
     .reduce((sum, i) => sum + i.recalculatedLineTotalCents, 0);
+
+  if (channel === 'delivery' && deliveryFeeStatus === 'NONE') {
+    deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'PENDING_CONFIRM';
+  }
+
   const resolvedFallbackPromo = promoTextRaw
     ? resolvePromoFromCompact(
         { k: promoTextRaw.source === 'wheel' ? 'w' : 'c', cd: promoTextRaw.value },
         subtotalCents,
-        0,
+        deliveryFeeCents,
         configuredCoupons
       )
     : null;
 
+  if (resolvedFallbackPromo && !resolvedFallbackPromo.verifiedInCatalog) {
+    warnings.push(
+      `⚠️ Promoción "${resolvedFallbackPromo.codeOrLabel}" no está activa en tu catálogo local — no se aplicó descuento automático.`
+    );
+  } else if (resolvedFallbackPromo?.grantsFreeDelivery && channel === 'delivery') {
+    deliveryFeeStatus = 'FREE';
+    deliveryFeeCents = 0;
+  }
+
   return {
-    mode: 'TEXT_FALLBACK',
+    mode: integrity === 'VERIFIED' ? 'PAYLOAD' : 'TEXT_FALLBACK',
+    integrity,
     orderRef,
     channel,
     diningOptionId: dining.id,
@@ -1050,7 +1431,8 @@ function parsePlainTextFallback(
     cashChangeFor,
     scheduledTime,
     deliveryZoneName,
-    deliveryFeeCents: 0,
+    deliveryFeeCents,
+    deliveryFeeStatus,
     gpsUrl,
     promo: resolvedFallbackPromo,
     generalNotes,
@@ -1059,6 +1441,7 @@ function parsePlainTextFallback(
       existingCustomers
     ),
     items,
+    unparsedLines,
     recalculatedSubtotalCents: subtotalCents,
     duplicateOrderDisplayNumber: duplicate,
     warnings,
@@ -1176,6 +1559,7 @@ export function parseWhatsappOrderMessage(
 
         return {
           mode: 'PAYLOAD',
+          integrity: 'LEGACY_PAYLOAD',
           orderRef,
           channel,
           diningOptionId: dining.id,
@@ -1187,6 +1571,14 @@ export function parseWhatsappOrderMessage(
           scheduledTime: parsed.sch?.trim() || null,
           deliveryZoneName: parsed.z?.trim() || null,
           deliveryFeeCents,
+          deliveryFeeStatus:
+            channel !== 'delivery'
+              ? 'NONE'
+              : deliveryFeeCents > 0
+                ? 'FIXED'
+                : parsed.z
+                  ? 'FREE'
+                  : 'PENDING_CONFIRM',
           gpsUrl:
             typeof parsed.gps === 'string' && /^https?:\/\/\S+$/i.test(parsed.gps.trim())
               ? parsed.gps.trim()
@@ -1203,6 +1595,7 @@ export function parseWhatsappOrderMessage(
             existingCustomers
           ),
           items,
+          unparsedLines: [],
           recalculatedSubtotalCents: subtotalCents,
           duplicateOrderDisplayNumber: duplicate,
           warnings,

@@ -3864,6 +3864,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         customers={customers}
         orders={orders}
         coupons={onlineMenuConfig.coupons}
+        deliveryFeeMode={onlineMenuConfig.deliveryFeeMode}
         hasActiveOrderWithItems={Boolean(activeOrder && activeOrder.items.length > 0)}
         activeOrderTitle={activeTicketDisplayTitle}
         onClose={() => setWhatsappImportOpen(false)}

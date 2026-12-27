@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardPaste,
+  ExternalLink,
   MapPin,
   Minus,
   Phone,
@@ -11,11 +12,13 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  Truck,
   User,
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -28,7 +31,10 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedCustomer, TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
-import type { OnlineMenuCoupon } from '@/domain/online-menu/onlineMenu';
+import type {
+  OnlineMenuCoupon,
+  OnlineMenuDeliveryFeeMode,
+} from '@/domain/online-menu/onlineMenu';
 import {
   parseWhatsappOrderMessage,
   type ParsedWhatsappImportItem,
@@ -45,6 +51,7 @@ interface WhatsappImportModalProps {
   customers: readonly SeedCustomer[];
   orders: readonly PersistedOrderRecord[];
   coupons?: readonly OnlineMenuCoupon[];
+  deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
   hasActiveOrderWithItems: boolean;
   activeOrderTitle?: string;
   onClose: () => void;
@@ -66,6 +73,7 @@ function WhatsappImportContent({
   customers,
   orders,
   coupons = [],
+  deliveryFeeMode = 'ZONES_OR_FIXED',
   hasActiveOrderWithItems,
   activeOrderTitle,
   onClose,
@@ -81,6 +89,8 @@ function WhatsappImportContent({
   );
   const [excludedKeys, setExcludedKeys] = useState<Record<string, boolean>>({});
   const [qtyOverrides, setQtyOverrides] = useState<Record<string, number>>({});
+  const [deliveryFeeOverrideInput, setDeliveryFeeOverrideInput] = useState<string | null>(null);
+  const [externalCourierOverride, setExternalCourierOverride] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
@@ -119,6 +129,72 @@ function WhatsappImportContent({
     [selectedItems]
   );
 
+  const isDeliveryOrder = parsed?.channel === 'delivery';
+  const isDeliveryFree = Boolean(
+    isDeliveryOrder &&
+      (parsed?.deliveryFeeStatus === 'FREE' || parsed?.promo?.grantsFreeDelivery)
+  );
+  const isExternalCourier =
+    externalCourierOverride !== null
+      ? externalCourierOverride
+      : Boolean(
+          isDeliveryOrder &&
+            !isDeliveryFree &&
+            (parsed?.deliveryFeeStatus === 'EXTERNAL_COURIER' ||
+              deliveryFeeMode === 'EXTERNAL_COURIER')
+        );
+
+  const effectiveDeliveryFeeCents = useMemo(() => {
+    if (!isDeliveryOrder || isDeliveryFree || isExternalCourier) return 0;
+    if (deliveryFeeOverrideInput !== null) {
+      const trimmed = deliveryFeeOverrideInput.trim();
+      if (!trimmed) return 0;
+      const val = Number.parseFloat(trimmed.replace(',', '.'));
+      return Number.isFinite(val) && val > 0 ? Math.round(val * 100) : 0;
+    }
+    return parsed?.deliveryFeeCents ?? 0;
+  }, [
+    isDeliveryOrder,
+    isDeliveryFree,
+    isExternalCourier,
+    deliveryFeeOverrideInput,
+    parsed?.deliveryFeeCents,
+  ]);
+
+  const needsDeliveryFeeInput = Boolean(
+    isDeliveryOrder &&
+      !isDeliveryFree &&
+      !isExternalCourier &&
+      effectiveDeliveryFeeCents === 0 &&
+      (parsed?.deliveryFeeStatus === 'PENDING_CONFIRM' ||
+        deliveryFeeMode === 'CONFIRM_AT_POS' ||
+        !parsed?.deliveryZoneName)
+  );
+
+  const verifiedCouponDiscountCents = useMemo(() => {
+    if (!parsed?.promo?.verifiedInCatalog || parsed.promo.grantsFreeDelivery) {
+      return 0;
+    }
+    return Math.min(selectedTotalCents, Math.max(0, parsed.promo.estimatedDiscountCents));
+  }, [parsed?.promo, selectedTotalCents]);
+
+  const finalImportTotalCents = Math.max(
+    0,
+    selectedTotalCents - verifiedCouponDiscountCents + effectiveDeliveryFeeCents
+  );
+
+  const handleOpenGpsMap = async (url: string) => {
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch {
+      setErrorMsg('No se pudo abrir el mapa en este dispositivo.');
+    }
+  };
+
   const handlePasteFromClipboard = async () => {
     setErrorMsg(null);
     setClipboardHint(null);
@@ -140,6 +216,8 @@ function WhatsappImportContent({
       setRawText(text);
       setExcludedKeys({});
       setQtyOverrides({});
+      setDeliveryFeeOverrideInput(null);
+      setExternalCourierOverride(null);
     } catch {
       setClipboardHint(
         'No se pudo leer el portapapeles automáticamente. Pega el mensaje directo en el recuadro.'
@@ -183,11 +261,23 @@ function WhatsappImportContent({
         cashChangeFor: parsed.cashChangeFor,
         scheduledTime: parsed.scheduledTime,
         deliveryZoneName: parsed.deliveryZoneName,
-        deliveryFeeCents: parsed.deliveryFeeCents,
+        deliveryFeeCents: effectiveDeliveryFeeCents,
+        includeDeliveryLine: isDeliveryOrder && !isExternalCourier,
+        deliveryLineLabel: isDeliveryFree
+          ? parsed.deliveryZoneName
+            ? `Envío a domicilio (${parsed.deliveryZoneName} · Gratis)`
+            : 'Envío a domicilio (Gratis)'
+          : effectiveDeliveryFeeCents > 0
+            ? parsed.deliveryZoneName
+              ? `Envío a domicilio (${parsed.deliveryZoneName})`
+              : 'Envío a domicilio'
+            : 'Envío a domicilio (Por confirmar)',
         gpsUrl: parsed.gpsUrl,
-        promoLabel: parsed.promo
-          ? `${parsed.promo.source === 'wheel' ? 'Ruleta' : 'Cupón'}: ${parsed.promo.codeOrLabel}${parsed.promo.estimatedDiscountCents > 0 ? ` (-${formatCurrencyCents(parsed.promo.estimatedDiscountCents)})` : ''}`
-          : null,
+        promoLabel:
+          parsed.promo && parsed.promo.verifiedInCatalog
+            ? `Cupón ${parsed.promo.codeOrLabel}${verifiedCouponDiscountCents > 0 ? ` (-${formatCurrencyCents(verifiedCouponDiscountCents)})` : ` (${parsed.promo.label})`}`
+            : null,
+        verifiedCouponDiscountCents,
         generalNotes: parsed.generalNotes,
         items: selectedItems
           .filter((i) => i.productId && i.variantId)
@@ -272,6 +362,8 @@ function WhatsappImportContent({
                     setRawText('');
                     setExcludedKeys({});
                     setQtyOverrides({});
+                    setDeliveryFeeOverrideInput(null);
+                    setExternalCourierOverride(null);
                     setErrorMsg(null);
                     setClipboardHint(null);
                   }}
@@ -294,12 +386,14 @@ function WhatsappImportContent({
               value={rawText}
               onChangeText={(txt) => {
                 setRawText(txt);
+                setDeliveryFeeOverrideInput(null);
+                setExternalCourierOverride(null);
                 setErrorMsg(null);
                 setClipboardHint(null);
               }}
               multiline
               textAlignVertical="top"
-              placeholder="Pega aquí el mensaje de WhatsApp del menú web (incluyendo [POS:...])..."
+              placeholder="Pega aquí el mensaje de WhatsApp del menú web..."
               placeholderTextColor={colors.inkMuted}
               style={[
                 styles.pasteInput,
@@ -345,26 +439,43 @@ function WhatsappImportContent({
                       styles.modeBadge,
                       {
                         backgroundColor:
-                          parsed.mode === 'PAYLOAD'
+                          parsed.integrity === 'VERIFIED' ||
+                          parsed.integrity === 'LEGACY_PAYLOAD'
                             ? 'rgba(22, 163, 74, 0.14)'
-                            : 'rgba(217, 119, 6, 0.16)',
+                            : parsed.integrity === 'MODIFIED'
+                              ? colors.dangerSoft
+                              : 'rgba(217, 119, 6, 0.16)',
                       },
                     ]}>
-                    {parsed.mode === 'PAYLOAD' ? (
+                    {parsed.integrity === 'VERIFIED' ||
+                    parsed.integrity === 'LEGACY_PAYLOAD' ? (
                       <CheckCircle2 size={14} color="#15803D" />
                     ) : (
-                      <AlertTriangle size={14} color="#B45309" />
+                      <AlertTriangle
+                        size={14}
+                        color={parsed.integrity === 'MODIFIED' ? colors.danger : '#B45309'}
+                      />
                     )}
                     <Text
                       style={[
                         styles.modeBadgeText,
                         {
-                          color: parsed.mode === 'PAYLOAD' ? '#15803D' : '#B45309',
+                          color:
+                            parsed.integrity === 'VERIFIED' ||
+                            parsed.integrity === 'LEGACY_PAYLOAD'
+                              ? '#15803D'
+                              : parsed.integrity === 'MODIFIED'
+                                ? colors.danger
+                                : '#B45309',
                         },
                       ]}>
-                      {parsed.mode === 'PAYLOAD'
-                        ? 'Código POS verificado'
-                        : 'Lectura por texto (respaldo)'}
+                      {parsed.integrity === 'VERIFIED'
+                        ? 'Pedido íntegro verificado'
+                        : parsed.integrity === 'LEGACY_PAYLOAD'
+                          ? 'Código POS verificado'
+                          : parsed.integrity === 'MODIFIED'
+                            ? 'MODIFICADO · Revísalo'
+                            : 'Sin formato web · Revísalo'}
                     </Text>
                   </View>
 
@@ -532,9 +643,155 @@ function WhatsappImportContent({
                   ) : null}
 
                   {parsed.gpsUrl ? (
-                    <Text style={[styles.detailMeta, { color: '#15803D', fontWeight: '700' }]}>
-                      📍 Ubicación GPS adjunta en el pedido
-                    </Text>
+                    <Pressable
+                      onPress={() => void handleOpenGpsMap(parsed.gpsUrl!)}
+                      style={[
+                        styles.gpsMapBtn,
+                        {
+                          backgroundColor: 'rgba(22, 163, 74, 0.12)',
+                          borderColor: 'rgba(22, 163, 74, 0.35)',
+                        },
+                      ]}>
+                      <MapPin size={14} color="#15803D" />
+                      <Text style={styles.gpsMapBtnText}>
+                        Abrir ubicación en Google Maps
+                      </Text>
+                      <ExternalLink size={13} color="#15803D" />
+                    </Pressable>
+                  ) : null}
+
+                  {isDeliveryOrder ? (
+                    <View
+                      style={[
+                        styles.deliveryBox,
+                        {
+                          backgroundColor: needsDeliveryFeeInput
+                            ? 'rgba(234, 88, 12, 0.10)'
+                            : colors.surface,
+                          borderColor: needsDeliveryFeeInput
+                            ? 'rgba(234, 88, 12, 0.45)'
+                            : colors.border,
+                        },
+                      ]}>
+                      <View style={styles.deliveryBoxHeader}>
+                        <View style={styles.deliveryBoxTitleRow}>
+                          <Truck
+                            size={14}
+                            color={needsDeliveryFeeInput ? '#C2410C' : colors.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.deliveryBoxTitle,
+                              { color: needsDeliveryFeeInput ? '#C2410C' : colors.ink },
+                            ]}>
+                            {isDeliveryFree
+                              ? 'Envío GRATIS ($0.00)'
+                              : isExternalCourier
+                                ? 'Envío externo (lo cobra repartidor · $0 en ticket)'
+                                : needsDeliveryFeeInput
+                                  ? 'Falta agregar costo de envío'
+                                  : `Costo de envío: ${formatCurrencyCents(effectiveDeliveryFeeCents)}`}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {!isDeliveryFree ? (
+                        <>
+                          <View style={styles.deliveryFeeControlsRow}>
+                            <TextInput
+                              value={
+                                isExternalCourier
+                                  ? '0'
+                                  : deliveryFeeOverrideInput !== null
+                                    ? deliveryFeeOverrideInput
+                                    : parsed.deliveryFeeCents > 0
+                                      ? (parsed.deliveryFeeCents / 100).toFixed(0)
+                                      : ''
+                              }
+                              onChangeText={(val) => {
+                                setExternalCourierOverride(false);
+                                setDeliveryFeeOverrideInput(val);
+                              }}
+                              keyboardType="decimal-pad"
+                              placeholder="$0 (o captura envío)"
+                              placeholderTextColor={colors.inkMuted}
+                              style={[
+                                styles.deliveryFeeInput,
+                                {
+                                  borderColor: colors.borderStrong,
+                                  backgroundColor: colors.surfaceSubtle,
+                                  color: colors.ink,
+                                },
+                              ]}
+                            />
+                            <Pressable
+                              onPress={() => {
+                                const next = !isExternalCourier;
+                                setExternalCourierOverride(next);
+                                if (next) setDeliveryFeeOverrideInput('0');
+                              }}
+                              style={[
+                                styles.deliveryQuickChip,
+                                {
+                                  borderColor: isExternalCourier
+                                    ? colors.primary
+                                    : colors.borderStrong,
+                                  backgroundColor: isExternalCourier
+                                    ? colors.primarySoft
+                                    : colors.surfaceSubtle,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.deliveryQuickChipText,
+                                  {
+                                    color: isExternalCourier
+                                      ? colors.primary
+                                      : colors.inkSecondary,
+                                  },
+                                ]}>
+                                Repartidor ($0)
+                              </Text>
+                            </Pressable>
+                          </View>
+
+                          <View style={styles.deliveryQuickRow}>
+                            {[25, 35, 45, 60].map((pesos) => {
+                              const active =
+                                !isExternalCourier &&
+                                effectiveDeliveryFeeCents === pesos * 100;
+                              return (
+                                <Pressable
+                                  key={pesos}
+                                  onPress={() => {
+                                    setExternalCourierOverride(false);
+                                    setDeliveryFeeOverrideInput(String(pesos));
+                                  }}
+                                  style={[
+                                    styles.deliveryQuickChip,
+                                    {
+                                      borderColor: active
+                                        ? colors.primary
+                                        : colors.borderStrong,
+                                      backgroundColor: active
+                                        ? colors.primarySoft
+                                        : colors.surfaceSubtle,
+                                    },
+                                  ]}>
+                                  <Text
+                                    style={[
+                                      styles.deliveryQuickChipText,
+                                      { color: active ? colors.primary : colors.ink },
+                                    ]}>
+                                    +${pesos}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </>
+                      ) : null}
+                    </View>
                   ) : null}
 
                   {parsed.promo ? (
@@ -820,9 +1077,11 @@ function WhatsappImportContent({
             <View style={styles.footerTotals}>
               <Text style={[styles.footerLabel, { color: colors.inkMuted }]}>
                 Total recalculado TPV
+                {effectiveDeliveryFeeCents > 0 ? ' (+envío)' : ''}
+                {verifiedCouponDiscountCents > 0 ? ' (-cupón)' : ''}
               </Text>
               <Text style={[styles.footerAmount, { color: colors.ink }]}>
-                {formatCurrencyCents(selectedTotalCents)}
+                {formatCurrencyCents(finalImportTotalCents)}
               </Text>
             </View>
             <Pressable
@@ -919,6 +1178,74 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  gpsMapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 4,
+  },
+  gpsMapBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#15803D',
+  },
+  deliveryBox: {
+    marginTop: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  deliveryBoxHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  deliveryBoxTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  deliveryBoxTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    flex: 1,
+  },
+  deliveryFeeControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deliveryFeeInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  deliveryQuickRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  deliveryQuickChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  deliveryQuickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   pastePrimaryBtn: {
     flex: 1,

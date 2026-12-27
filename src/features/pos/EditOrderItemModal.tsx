@@ -13,7 +13,10 @@ import {
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import type { GroupModifierInput } from '@/domain/combos/builder';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
-import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
+import {
+  applyChannelPriceMarkupCents,
+  SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+} from '@/domain/pricing/channelFees';
 import type { OrderItemDraft } from '@/domain/types';
 import type { ModifierControlStyle } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
@@ -41,6 +44,7 @@ interface EditOrderItemModalProps {
     discountCents: number;
     seatNumber: number;
     courseNumber?: number;
+    unitPriceCents?: number;
     variantId?: string;
     modifierInputs?: GroupModifierInput[];
   }) => Promise<void>;
@@ -119,6 +123,9 @@ function EditOrderItemContent({
   const [discountPesos, setDiscountPesos] = useState(
     item.discountCents > 0 ? (item.discountCents / 100).toFixed(2) : ''
   );
+  const [unitPricePesos, setUnitPricePesos] = useState(
+    item.unitPriceCents > 0 ? (item.unitPriceCents / 100).toFixed(2) : '0'
+  );
   const [showVoidBox, setShowVoidBox] = useState(false);
   const [voidReason, setVoidReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -132,11 +139,26 @@ function EditOrderItemContent({
 
   const activeVariant =
     productVariants.find((v) => v.id === selectedVariantId) ?? null;
+  const canEditUnitPrice =
+    !isVoided &&
+    !isCombo &&
+    (item.productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID ||
+      activeVariant?.pricingType === 'VARIABLE');
+  const trimmedUnitPrice = unitPricePesos.trim();
+  const parsedUnitPricePesos =
+    trimmedUnitPrice === ''
+      ? 0
+      : Number.parseFloat(trimmedUnitPrice.replace(',', '.'));
+  const editedUnitPriceCents =
+    Number.isFinite(parsedUnitPricePesos) && parsedUnitPricePesos >= 0
+      ? Math.round(parsedUnitPricePesos * 100)
+      : item.unitPriceCents;
   const activeDiningOption = catalog?.diningOptions.find(
     (d) => d.id === diningOptionId
   );
-  const previewUnitPriceCents =
-    canEditConfig && catalog && activeVariant && activeVariant.pricingType !== 'VARIABLE'
+  const previewUnitPriceCents = canEditUnitPrice
+    ? editedUnitPriceCents
+    : canEditConfig && catalog && activeVariant && activeVariant.pricingType !== 'VARIABLE'
       ? applyChannelPriceMarkupCents(
           resolveVariantConfig(
             activeVariant,
@@ -178,6 +200,7 @@ function EditOrderItemContent({
         discountCents,
         seatNumber,
         courseNumber,
+        unitPriceCents: canEditUnitPrice ? editedUnitPriceCents : undefined,
         variantId:
           canEditConfig && selectedVariantId !== item.variantId
             ? selectedVariantId
@@ -311,6 +334,54 @@ function EditOrderItemContent({
             </View>
           </View>
         ) : null}
+        {canEditUnitPrice ? (
+          <View style={styles.section}>
+            <Text style={[styles.label, { color: colors.ink }]}>
+              Precio / Monto ($ MXN · permite $0)
+            </Text>
+            <TextInput
+              value={unitPricePesos}
+              onChangeText={setUnitPricePesos}
+              keyboardType="decimal-pad"
+              placeholder="0.00"
+              placeholderTextColor={colors.inkMuted}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <View style={styles.seatRow}>
+              {[0, 25, 35, 45, 60].map((pesos) => {
+                const active = editedUnitPriceCents === pesos * 100;
+                return (
+                  <Pressable
+                    key={pesos}
+                    onPress={() => setUnitPricePesos(pesos === 0 ? '0' : pesos.toFixed(2))}
+                    style={[
+                      styles.seatChip,
+                      {
+                        borderColor: active ? colors.primary : colors.borderStrong,
+                        backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.seatChipText,
+                        { color: active ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      {pesos === 0 ? '$0 (Gratis)' : `$${pesos}`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {isDraft && !isCombo ? (
           <View style={styles.section}>
             <Text style={[styles.label, { color: colors.ink }]}>Cantidad</Text>

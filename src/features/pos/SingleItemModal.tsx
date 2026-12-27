@@ -129,9 +129,11 @@ function SingleItemModalContent({
     : null;
 
   const isVariablePrice = activeVariant?.pricingType === 'VARIABLE';
-  const parsedVariablePesos = Number.parseFloat(
-    variablePriceInput.replace(',', '.')
-  );
+  const trimmedVarInput = variablePriceInput.trim();
+  const parsedVariablePesos =
+    trimmedVarInput === ''
+      ? 0
+      : Number.parseFloat(trimmedVarInput.replace(',', '.'));
   const variableUnitPriceCents =
     Number.isFinite(parsedVariablePesos) && parsedVariablePesos >= 0
       ? Math.round(parsedVariablePesos * 100)
@@ -264,12 +266,12 @@ function SingleItemModalContent({
               />
             </View>
             <View style={styles.quickPriceRow}>
-              {[20, 30, 40, 50, 80, 100].map((pesos) => {
+              {[0, 20, 30, 40, 50, 80, 100].map((pesos) => {
                 const active = variableUnitPriceCents === pesos * 100;
                 return (
                   <Pressable
                     key={pesos}
-                    onPress={() => setVariablePriceInput(pesos.toFixed(2))}
+                    onPress={() => setVariablePriceInput(pesos === 0 ? '0' : pesos.toFixed(2))}
                     style={[
                       styles.quickPriceChip,
                       {
@@ -284,7 +286,7 @@ function SingleItemModalContent({
                         styles.quickPriceChipText,
                         { color: active ? colors.primary : colors.ink },
                       ]}>
-                      ${pesos}
+                      {pesos === 0 ? '$0 (Gratis)' : `$${pesos}`}
                     </Text>
                   </Pressable>
                 );

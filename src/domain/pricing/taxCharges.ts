@@ -1,5 +1,8 @@
 import type { OrderItemDraft, TaxRule, TaxType } from '../types';
-import { SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID } from './channelFees';
+import {
+  SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+  SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID,
+} from './channelFees';
 
 export const SYSTEM_CHARGE_RULE_PRODUCT_PREFIX = 'sys-charge-rule:';
 
@@ -45,6 +48,7 @@ export interface EvaluatedPaymentCharges {
 export function isSystemChargeItem(productId: string): boolean {
   return (
     productId === SYSTEM_PAYMENT_SURCHARGE_PRODUCT_ID ||
+    productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID ||
     productId.startsWith(SYSTEM_CHARGE_RULE_PRODUCT_PREFIX)
   );
 }

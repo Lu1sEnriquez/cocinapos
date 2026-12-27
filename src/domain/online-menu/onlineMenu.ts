@@ -677,6 +677,30 @@ export function mergeOnlineMenuBankTransfer(
   };
 }
 
+export type OnlineMenuDeliveryFeeMode =
+  | 'ZONES_OR_FIXED'
+  | 'CONFIRM_AT_POS'
+  | 'EXTERNAL_COURIER';
+
+export function normalizeOnlineMenuDeliveryFeeMode(
+  raw?: string | null
+): OnlineMenuDeliveryFeeMode {
+  if (raw === 'CONFIRM_AT_POS' || raw === 'EXTERNAL_COURIER') {
+    return raw;
+  }
+  return 'ZONES_OR_FIXED';
+}
+
+export function sanitizeOptionalCoord(
+  raw: number | null | undefined,
+  min: number,
+  max: number
+): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  if (raw < min || raw > max) return null;
+  return Number(raw.toFixed(6));
+}
+
 export interface OnlineMenuConfig {
   enabled: boolean;
   slug: string;
@@ -699,9 +723,12 @@ export interface OnlineMenuConfig {
   promoBannerText?: string;
   featuredPromo?: OnlineMenuFeaturedPromo;
   schedule?: OnlineMenuSchedule;
+  deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
   deliveryZones?: OnlineMenuDeliveryZone[];
   freeDeliveryOverCents?: number | null;
   minDeliveryOrderCents?: number | null;
+  storeLat?: number | null;
+  storeLng?: number | null;
   bankTransfer?: OnlineMenuBankTransferInfo;
   coupons?: OnlineMenuCoupon[];
   promoWheel?: OnlineMenuPromoWheelConfig;
@@ -732,9 +759,12 @@ export interface OnlineMenuStoreInfo {
   promoBannerText: string;
   featuredPromo: OnlineMenuFeaturedPromo | null;
   schedule: OnlineMenuSchedule | null;
+  deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
   deliveryZones: OnlineMenuDeliveryZone[];
   freeDeliveryOverCents: number | null;
   minDeliveryOrderCents: number | null;
+  storeLat?: number | null;
+  storeLng?: number | null;
   bankTransfer: OnlineMenuBankTransferInfo | null;
   coupons: OnlineMenuCoupon[];
   promoWheel: OnlineMenuPromoWheelConfig | null;
@@ -1982,10 +2012,12 @@ export function buildOnlineMenuSnapshot(params: {
     }));
 
   const normalizedSchedule = mergeOnlineMenuSchedule(config.schedule);
+  const normalizedDeliveryFeeMode = normalizeOnlineMenuDeliveryFeeMode(config.deliveryFeeMode);
   const normalizedZones = mergeOnlineMenuDeliveryZones(config.deliveryZones);
   const normalizedBank = mergeOnlineMenuBankTransfer(config.bankTransfer);
   const normalizedCoupons = mergeOnlineMenuCoupons(config.coupons).filter((c) => c.active);
-  const normalizedWheel = mergeOnlineMenuPromoWheel(config.promoWheel);
+  const storeLat = sanitizeOptionalCoord(config.storeLat, -90, 90);
+  const storeLng = sanitizeOptionalCoord(config.storeLng, -180, 180);
   const computedBusinessHours = normalizedSchedule.enabled
     ? formatScheduleSummary(normalizedSchedule)
     : config.businessHours.trim();
@@ -2023,8 +2055,10 @@ export function buildOnlineMenuSnapshot(params: {
           }
         : null,
       schedule: normalizedSchedule.enabled ? normalizedSchedule : null,
+      deliveryFeeMode: normalizedDeliveryFeeMode,
       deliveryZones: normalizedZones,
       freeDeliveryOverCents:
+        normalizedDeliveryFeeMode !== 'EXTERNAL_COURIER' &&
         typeof config.freeDeliveryOverCents === 'number' &&
         config.freeDeliveryOverCents > 0
           ? Math.round(config.freeDeliveryOverCents)
@@ -2034,12 +2068,15 @@ export function buildOnlineMenuSnapshot(params: {
         config.minDeliveryOrderCents > 0
           ? Math.round(config.minDeliveryOrderCents)
           : null,
+      storeLat,
+      storeLng,
       bankTransfer:
         normalizedBank.enabled && normalizedBank.accountNumber.length > 0
           ? normalizedBank
           : null,
       coupons: normalizedCoupons,
-      promoWheel: normalizedWheel.enabled ? normalizedWheel : null,
+      // Spin wheel is intentionally paused until server-side token validation is available
+      promoWheel: null,
     },
     categories,
     products,
