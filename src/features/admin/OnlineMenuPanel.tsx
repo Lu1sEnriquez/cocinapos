@@ -1,6 +1,9 @@
 import { Image } from 'expo-image';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ChevronRight,
   CloudUpload,
@@ -8,6 +11,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  HelpCircle,
   ImagePlus,
   KeyRound,
   LayoutGrid,
@@ -25,6 +29,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -72,7 +77,9 @@ import { formatCurrencyCents } from '@/utils/format';
 import { pickImageWithDimensionsAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
 import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
+import { OnlineMenuTourModal } from './OnlineMenuTourModal';
 import { StyledQrCode } from './StyledQrCode';
+import { WhatsappPhoneInput } from './WhatsappPhoneInput';
 
 const QR_DOT_STYLES: { value: QrDotStyle; label: string }[] = [
   { value: 'SQUARE', label: 'Clásico' },
@@ -224,6 +231,8 @@ export function OnlineMenuPanel({
     config.publishEndpointUrl
   );
   const [showAdvancedServer, setShowAdvancedServer] = useState(false);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [tourVisible, setTourVisible] = useState(false);
 
   const detectedLocalHost = useMemo(
     () => resolveDetectedLocalHost(localDeviceIp),
@@ -492,9 +501,14 @@ export function OnlineMenuPanel({
 
   const openConnectionModal = () => {
     setLicenseKeyInput(config.licenseKey);
+    setSlugInput(config.slug);
+    setWhatsappInput(config.whatsappPhone);
+    setBusinessHoursInput(config.businessHours);
+    setThemePresetDraft(savedThemePreset);
     setPublicBaseUrlInput(effectivePublicBaseUrl);
     setPublishEndpointInput(effectivePublishEndpointUrl);
     setShowAdvancedServer(false);
+    setWizardStep(config.licenseKey.trim() ? 2 : 1);
     setActiveModal('CONNECTION');
   };
 
@@ -526,18 +540,80 @@ export function OnlineMenuPanel({
     onToast('Diseño del QR guardado');
   };
 
-  const handleSaveConnectionModal = () => {
+  const handleOpenLiveMenu = async () => {
+    const targetUrl = config.lastPublishedUrl || liveMenuUrl;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined') {
+        window.open(targetUrl, '_blank');
+      }
+      return;
+    }
+    try {
+      await Linking.openURL(targetUrl);
+    } catch {
+      onToast('No se pudo abrir el navegador en este dispositivo');
+    }
+  };
+
+  const handleCopyOrShareMenuLink = async (urlToShare?: string) => {
+    const target = urlToShare || config.lastPublishedUrl || liveMenuUrl;
+    if (
+      Platform.OS === 'web' &&
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard?.writeText
+    ) {
+      try {
+        await navigator.clipboard.writeText(target);
+        onToast('Enlace copiado al portapapeles');
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+    try {
+      await Share.share({
+        title: `Menú digital de ${storeProfile.organizationName}`,
+        message: `Mira nuestro menú digital y haz tu pedido: ${target}`,
+        url: target,
+      });
+    } catch {
+      onToast('No se pudo compartir el enlace');
+    }
+  };
+
+  const handleSaveConnectionModal = async (publishNow = false) => {
+    const cleanKey = licenseKeyInput.trim().toUpperCase();
+    const cleanSlug =
+      sanitizeMenuSlug(slugInput || storeProfile.organizationName) || 'mi-negocio';
     onSaveConfig({
-      licenseKey: licenseKeyInput.trim().toUpperCase(),
+      licenseKey: cleanKey,
+      slug: cleanSlug,
+      whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
+      businessHours: businessHoursInput.trim(),
+      themePreset: themePresetDraft,
       publicBaseUrl:
         publicBaseUrlInput.trim() || resolveDefaultOnlineMenuBaseUrl(),
       publishEndpointUrl:
         publishEndpointInput.trim() || resolveDefaultOnlineMenuApiUrl(),
     });
     setActiveModal('NONE');
+    if (publishNow && cleanKey) {
+      setPublishing(true);
+      try {
+        const res = await onPublish();
+        if (!res.ok) {
+          onToast(res.error ?? 'Configuración guardada, pero no se pudo publicar.');
+          return;
+        }
+        onToast('¡Menú activado y publicado en línea!');
+      } finally {
+        setPublishing(false);
+      }
+      return;
+    }
     onToast(
-      licenseKeyInput.trim()
-        ? 'Código guardado · ya puedes publicar tu menú'
+      cleanKey
+        ? 'Configuración guardada · ya puedes publicar tu menú'
         : 'Código eliminado'
     );
   };
@@ -545,7 +621,7 @@ export function OnlineMenuPanel({
   const handlePublish = async () => {
     if (!hasLicense) {
       openConnectionModal();
-      onToast('Ingresa tu código de activación para publicar tu menú.');
+      onToast('Completa los 3 pasos para activar y publicar tu menú.');
       return;
     }
     if (!hasValidSlug) {
@@ -753,33 +829,51 @@ export function OnlineMenuPanel({
             </View>
           </View>
 
-          <View
-            style={[
-              styles.statusPill,
-              config.lastPublishedAt
-                ? {
-                    backgroundColor: colors.successSoft,
-                    borderColor: colors.successBorder,
-                  }
-                : {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.border,
-                  },
-            ]}>
-            {config.lastPublishedAt ? (
-              <CheckCircle2 size={13} color={colors.success} />
-            ) : null}
-            <Text
+          <View style={styles.headerRightPills}>
+            <Pressable
+              onPress={() => setTourVisible(true)}
               style={[
-                styles.statusPillText,
+                styles.guidePill,
                 {
-                  color: config.lastPublishedAt
-                    ? colors.success
-                    : colors.inkSecondary,
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
                 },
+              ]}
+              accessibilityLabel="Ver guía rápida del menú web">
+              <HelpCircle size={13} color={colors.primary} />
+              <Text style={[styles.guidePillText, { color: colors.ink }]}>
+                Guía
+              </Text>
+            </Pressable>
+
+            <View
+              style={[
+                styles.statusPill,
+                config.lastPublishedAt
+                  ? {
+                      backgroundColor: colors.successSoft,
+                      borderColor: colors.successBorder,
+                    }
+                  : {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.border,
+                    },
               ]}>
-              {config.lastPublishedAt ? 'Publicado' : 'Sin publicar'}
-            </Text>
+              {config.lastPublishedAt ? (
+                <CheckCircle2 size={13} color={colors.success} />
+              ) : null}
+              <Text
+                style={[
+                  styles.statusPillText,
+                  {
+                    color: config.lastPublishedAt
+                      ? colors.success
+                      : colors.inkSecondary,
+                  },
+                ]}>
+                {config.lastPublishedAt ? 'Publicado' : 'Sin publicar'}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -879,29 +973,68 @@ export function OnlineMenuPanel({
               {publishing
                 ? 'Publicando...'
                 : !hasLicense
-                  ? 'Activar menú digital'
+                  ? 'Activar y configurar menú'
                   : 'Publicar cambios'}
             </Text>
           </Pressable>
+        </View>
 
-          {Platform.OS === 'web' ? (
-            <Pressable
-              onPress={() => {
-                if (typeof window !== 'undefined') {
-                  window.open(config.lastPublishedUrl || liveMenuUrl, '_blank');
-                }
-              }}
-              style={[
-                styles.iconActionBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}
-              accessibilityLabel="Abrir menú web">
-              <ExternalLink size={17} color={colors.ink} />
-            </Pressable>
-          ) : null}
+        {/* Cross-platform quick actions bar */}
+        <View style={styles.quickActionsBar}>
+          <Pressable
+            onPress={() => void handleOpenLiveMenu()}
+            style={({ pressed }) => [
+              styles.quickActionBtn,
+              {
+                borderColor: colors.borderStrong,
+                backgroundColor: pressed
+                  ? colors.primarySoft
+                  : colors.surfaceSubtle,
+              },
+            ]}>
+            <ExternalLink size={15} color={colors.primary} />
+            <Text style={[styles.quickActionText, { color: colors.ink }]}>
+              Visitar menú
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => void handleCopyOrShareMenuLink()}
+            style={({ pressed }) => [
+              styles.quickActionBtn,
+              {
+                borderColor: colors.borderStrong,
+                backgroundColor: pressed
+                  ? colors.primarySoft
+                  : colors.surfaceSubtle,
+              },
+            ]}>
+            {Platform.OS === 'web' ? (
+              <Copy size={15} color={colors.primary} />
+            ) : (
+              <Share2 size={15} color={colors.primary} />
+            )}
+            <Text style={[styles.quickActionText, { color: colors.ink }]}>
+              {Platform.OS === 'web' ? 'Copiar link' : 'Compartir link'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={openQrModal}
+            style={({ pressed }) => [
+              styles.quickActionBtn,
+              {
+                borderColor: colors.borderStrong,
+                backgroundColor: pressed
+                  ? colors.primarySoft
+                  : colors.surfaceSubtle,
+              },
+            ]}>
+            <QrCode size={15} color={colors.primary} />
+            <Text style={[styles.quickActionText, { color: colors.ink }]}>
+              QR / Descargar
+            </Text>
+          </Pressable>
         </View>
       </View>
 
@@ -1812,24 +1945,13 @@ export function OnlineMenuPanel({
                 </Pressable>
               ) : null}
             </View>
-            <TextInput
+            <WhatsappPhoneInput
               value={whatsappInput}
-              onChangeText={(txt) => setWhatsappInput(sanitizeWhatsappPhone(txt))}
-              placeholder="Ej. 526421362078 (código de país + 10 dígitos)"
-              placeholderTextColor={colors.inkMuted}
-              keyboardType="phone-pad"
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
+              onChange={setWhatsappInput}
             />
             <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
               A este número llegan los pedidos armados desde el menú web y el
-              botón de WhatsApp. Incluye código de país (ej. 52 en México).
+              botón de WhatsApp.
             </Text>
           </View>
 
@@ -2463,194 +2585,471 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 3: Clean Menu Activation Modal (support overrides collapsed) */}
+      {/* SUB-MODAL 3: Guided 3-Step Activation & Setup Wizard */}
       {renderModalShell(
         activeModal === 'CONNECTION',
-        'Activar menú digital',
-        'Ingresa tu código de activación para publicar tu carta y recibir pedidos.',
+        wizardStep === 1
+          ? 'Paso 1 · Código de activación'
+          : wizardStep === 2
+            ? 'Paso 2 · Tu enlace y WhatsApp'
+            : 'Paso 3 · Estilo y publicar',
+        'Configura lo esencial en un minuto para que tu menú funcione desde la primera publicación.',
         <View style={styles.modalStack}>
-          <View
-            style={[
-              styles.activationBanner,
-              hasLicense
-                ? {
-                    backgroundColor: colors.successSoft,
-                    borderColor: colors.successBorder,
-                  }
-                : {
-                    backgroundColor: colors.primarySoft,
-                    borderColor: colors.primaryBorder,
-                  },
-            ]}>
-            {hasLicense ? (
-              <CheckCircle2 size={18} color={colors.success} />
-            ) : (
-              <KeyRound size={18} color={colors.primary} />
-            )}
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text
-                style={[
-                  styles.activationBannerTitle,
-                  { color: hasLicense ? colors.success : colors.primary },
-                ]}>
-                {hasLicense ? 'Menú digital activado' : 'Listo para activar'}
-              </Text>
-              <Text style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
-                {hasLicense
-                  ? 'Ya puedes editar precios, fotos y promociones y tocar «Publicar cambios».'
-                  : 'Pega el código que recibiste por WhatsApp al contratar tu menú digital.'}
-              </Text>
-            </View>
+          {/* Wizard Step Indicator */}
+          <View style={styles.wizardStepsRow}>
+            {(
+              [
+                { step: 1 as const, label: '1. Código' },
+                { step: 2 as const, label: '2. WhatsApp' },
+                { step: 3 as const, label: '3. Estilo' },
+              ] as const
+            ).map((entry) => {
+              const active = wizardStep === entry.step;
+              const completed = wizardStep > entry.step;
+              return (
+                <Pressable
+                  key={entry.step}
+                  onPress={() => setWizardStep(entry.step)}
+                  style={[
+                    styles.wizardStepChip,
+                    {
+                      backgroundColor: active
+                        ? colors.primary
+                        : completed
+                          ? colors.successSoft
+                          : colors.surfaceSubtle,
+                      borderColor: active
+                        ? colors.primary
+                        : completed
+                          ? colors.successBorder
+                          : colors.border,
+                    },
+                  ]}>
+                  {completed ? <Check size={12} color={colors.success} /> : null}
+                  <Text
+                    style={[
+                      styles.wizardStepText,
+                      {
+                        color: active
+                          ? '#FFFFFF'
+                          : completed
+                            ? colors.success
+                            : colors.inkSecondary,
+                      },
+                    ]}>
+                    {entry.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Código de activación
-            </Text>
-            <TextInput
-              value={licenseKeyInput}
-              onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
-              placeholder="Ej. COCINA-TAQUERIA-2026"
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="characters"
-              autoCorrect={false}
+          {wizardStep === 1 ? (
+            <View style={{ gap: 12 }}>
+              <View
+                style={[
+                  styles.activationBanner,
+                  hasLicense
+                    ? {
+                        backgroundColor: colors.successSoft,
+                        borderColor: colors.successBorder,
+                      }
+                    : {
+                        backgroundColor: colors.primarySoft,
+                        borderColor: colors.primaryBorder,
+                      },
+                ]}>
+                {hasLicense ? (
+                  <CheckCircle2 size={18} color={colors.success} />
+                ) : (
+                  <KeyRound size={18} color={colors.primary} />
+                )}
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={[
+                      styles.activationBannerTitle,
+                      { color: hasLicense ? colors.success : colors.primary },
+                    ]}>
+                    {hasLicense ? 'Menú activado' : 'Pega tu código de activación'}
+                  </Text>
+                  <Text
+                    style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
+                    {hasLicense
+                      ? 'Puedes continuar para revisar tu WhatsApp, horario y estilo antes de publicar.'
+                      : 'Es el código que recibiste por WhatsApp al activar tu menú digital.'}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Código de activación
+                </Text>
+                <TextInput
+                  value={licenseKeyInput}
+                  onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
+                  placeholder="Ej. COCINA-TAQUERIA-2026"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    styles.codeInput,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              {/* Discreet collapsible section strictly for technical support */}
+              <Pressable
+                onPress={() => setShowAdvancedServer((prev) => !prev)}
+                style={styles.advancedToggle}>
+                <Text style={[styles.advancedToggleText, { color: colors.inkMuted }]}>
+                  {showAdvancedServer
+                    ? 'Ocultar configuración avanzada'
+                    : 'Configuración avanzada (soporte)'}
+                </Text>
+              </Pressable>
+
+              {showAdvancedServer ? (
+                <View
+                  style={[
+                    styles.advancedBox,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.border,
+                    },
+                  ]}>
+                  <View style={styles.field}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Dominio público del menú
+                    </Text>
+                    <TextInput
+                      value={publicBaseUrlInput}
+                      onChangeText={setPublicBaseUrlInput}
+                      placeholder={resolveDefaultOnlineMenuBaseUrl()}
+                      placeholderTextColor={colors.inkMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      style={[
+                        styles.input,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.field}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Servidor API de publicación
+                    </Text>
+                    <TextInput
+                      value={publishEndpointInput}
+                      onChangeText={setPublishEndpointInput}
+                      placeholder={resolveDefaultOnlineMenuApiUrl()}
+                      placeholderTextColor={colors.inkMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="url"
+                      style={[
+                        styles.input,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.optionRow}>
+                    <Pressable
+                      onPress={() => {
+                        setPublicBaseUrlInput(resolveDefaultOnlineMenuBaseUrl());
+                        setPublishEndpointInput(resolveDefaultOnlineMenuApiUrl());
+                        onToast('Servidor predeterminado restaurado');
+                      }}
+                      style={[
+                        styles.outlineBtn,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.outlineBtnText,
+                          { color: colors.inkSecondary },
+                        ]}>
+                        Restaurar predeterminado
+                      </Text>
+                    </Pressable>
+                    {__DEV__ ? (
+                      <Pressable
+                        onPress={() => {
+                          setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
+                          setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
+                          onToast(`Servidor local (${detectedLocalHost}) aplicado`);
+                        }}
+                        style={[
+                          styles.outlineBtn,
+                          {
+                            borderColor: colors.primaryBorder,
+                            backgroundColor: colors.primarySoft,
+                          },
+                        ]}>
+                        <Text
+                          style={[styles.outlineBtnText, { color: colors.primary }]}>
+                          Pruebas locales
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : wizardStep === 2 ? (
+            <View style={{ gap: 12 }}>
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Enlace de tu negocio (slug)
+                </Text>
+                <TextInput
+                  value={slugInput}
+                  onChangeText={setSlugInput}
+                  onBlur={() => {
+                    const clean = sanitizeMenuSlug(slugInput);
+                    if (clean) setSlugInput(clean);
+                  }}
+                  placeholder="taqueria-el-buen-sabor"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <Text style={[styles.fieldHint, { color: colors.primary }]}>
+                  {buildPublicMenuUrl(
+                    effectivePublicBaseUrl,
+                    sanitizeMenuSlug(slugInput) || 'mi-negocio'
+                  )}
+                </Text>
+              </View>
+
+              <View style={styles.field}>
+                <View style={styles.urlHeaderRow}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    WhatsApp para recibir pedidos
+                  </Text>
+                  {storeProfile.phone.trim().length > 0 ? (
+                    <Pressable
+                      onPress={() => {
+                        const digits = sanitizeWhatsappPhone(storeProfile.phone);
+                        if (digits) {
+                          setWhatsappInput(digits);
+                          onToast('Teléfono de la tienda copiado');
+                        }
+                      }}
+                      style={[
+                        styles.tpvSyncChip,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.borderStrong,
+                        },
+                      ]}>
+                      <Text
+                        style={[styles.tpvSyncChipText, { color: colors.primary }]}>
+                        Usar tel. de tienda
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <WhatsappPhoneInput
+                  value={whatsappInput}
+                  onChange={setWhatsappInput}
+                />
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Horarios de atención (opcional)
+                </Text>
+                <TextInput
+                  value={businessHoursInput}
+                  onChangeText={setBusinessHoursInput}
+                  placeholder="Ej. Mar a Dom · 12:00 PM - 11:00 PM"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surfaceSubtle,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : (
+            <View style={{ gap: 12 }}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Elige el estilo inicial de tu carta
+              </Text>
+              <View style={styles.themeGrid}>
+                {ONLINE_MENU_THEME_PRESETS.map((preset) => {
+                  const active = themePresetDraft === preset.id;
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => setThemePresetDraft(preset.id)}
+                      style={[
+                        styles.themeOptionCard,
+                        {
+                          backgroundColor: active
+                            ? colors.primarySoft
+                            : colors.surfaceSubtle,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}>
+                      <View style={styles.themeSwatchesRow}>
+                        <View
+                          style={[
+                            styles.themeSwatchCircle,
+                            {
+                              backgroundColor: preset.bgColor,
+                              borderColor: colors.borderStrong,
+                            },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.themeSwatchCircle,
+                            { backgroundColor: preset.primaryColor },
+                          ]}
+                        />
+                        <View
+                          style={[
+                            styles.themeSwatchCircle,
+                            { backgroundColor: preset.accentColor },
+                          ]}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.themeOptionTitle,
+                          { color: active ? colors.primary : colors.ink },
+                        ]}>
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View
+                style={[
+                  styles.summaryChecklist,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.fieldHint, { color: colors.ink }]}>
+                  • Código: <Text style={{ fontWeight: '800' }}>{licenseKeyInput.trim() || 'Pendiente'}</Text>
+                </Text>
+                <Text style={[styles.fieldHint, { color: colors.ink }]}>
+                  • Enlace: <Text style={{ fontWeight: '800' }}>/{sanitizeMenuSlug(slugInput) || 'mi-negocio'}</Text>
+                </Text>
+                <Text style={[styles.fieldHint, { color: colors.ink }]}>
+                  • WhatsApp: <Text style={{ fontWeight: '800' }}>{whatsappInput ? `+${whatsappInput}` : 'Sin configurar'}</Text>
+                </Text>
+              </View>
+            </View>
+          )}
+        </View>,
+        <View style={styles.wizardFooterRow}>
+          {wizardStep > 1 ? (
+            <Pressable
+              onPress={() =>
+                setWizardStep((prev) => (prev === 3 ? 2 : 1))
+              }
               style={[
-                styles.input,
-                styles.codeInput,
+                styles.outlineBtn,
                 {
                   borderColor: colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
-              Este código queda ligado únicamente al enlace{' '}
-              <Text style={{ fontWeight: '800', color: colors.ink }}>
-                /{sanitizeMenuSlug(config.slug) || 'mi-negocio'}
-              </Text>
-              .
-            </Text>
-          </View>
-
-          {/* Discreet collapsible section strictly for technical support */}
-          <Pressable
-            onPress={() => setShowAdvancedServer((prev) => !prev)}
-            style={styles.advancedToggle}>
-            <Text style={[styles.advancedToggleText, { color: colors.inkMuted }]}>
-              {showAdvancedServer
-                ? 'Ocultar configuración avanzada'
-                : 'Configuración avanzada (soporte)'}
-            </Text>
-          </Pressable>
-
-          {showAdvancedServer ? (
-            <View
-              style={[
-                styles.advancedBox,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.border,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  paddingVertical: 12,
+                  paddingHorizontal: 14,
                 },
               ]}>
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Dominio público del menú
-                </Text>
-                <TextInput
-                  value={publicBaseUrlInput}
-                  onChangeText={setPublicBaseUrlInput}
-                  placeholder={resolveDefaultOnlineMenuBaseUrl()}
-                  placeholderTextColor={colors.inkMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  style={[
-                    styles.input,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surface,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Servidor API de publicación
-                </Text>
-                <TextInput
-                  value={publishEndpointInput}
-                  onChangeText={setPublishEndpointInput}
-                  placeholder={resolveDefaultOnlineMenuApiUrl()}
-                  placeholderTextColor={colors.inkMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                  style={[
-                    styles.input,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surface,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={styles.optionRow}>
-                <Pressable
-                  onPress={() => {
-                    setPublicBaseUrlInput(resolveDefaultOnlineMenuBaseUrl());
-                    setPublishEndpointInput(resolveDefaultOnlineMenuApiUrl());
-                    onToast('Servidor predeterminado restaurado');
-                  }}
-                  style={[
-                    styles.outlineBtn,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surface,
-                    },
-                  ]}>
-                  <Text
-                    style={[styles.outlineBtnText, { color: colors.inkSecondary }]}>
-                    Restaurar predeterminado
-                  </Text>
-                </Pressable>
-                {__DEV__ ? (
-                  <Pressable
-                    onPress={() => {
-                      setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
-                      setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
-                      onToast(`Servidor local (${detectedLocalHost}) aplicado`);
-                    }}
-                    style={[
-                      styles.outlineBtn,
-                      {
-                        borderColor: colors.primaryBorder,
-                        backgroundColor: colors.primarySoft,
-                      },
-                    ]}>
-                    <Text
-                      style={[styles.outlineBtnText, { color: colors.primary }]}>
-                      Pruebas locales
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
+              <ArrowLeft size={15} color={colors.ink} />
+              <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
+                Atrás
+              </Text>
+            </Pressable>
           ) : null}
-        </View>,
-        <Pressable
-          onPress={handleSaveConnectionModal}
-          style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
-          <Save size={16} color="#FFFFFF" />
-          <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-            Guardar código
-          </Text>
-        </Pressable>
+
+          {wizardStep < 3 ? (
+            <Pressable
+              onPress={() => {
+                if (wizardStep === 1 && !licenseKeyInput.trim()) {
+                  onToast('Ingresa tu código de activación para continuar.');
+                  return;
+                }
+                if (wizardStep === 2 && !sanitizeMenuSlug(slugInput)) {
+                  onToast('Escribe un enlace (slug) válido para tu negocio.');
+                  return;
+                }
+                setWizardStep((prev) => (prev === 1 ? 2 : 3));
+              }}
+              style={[
+                styles.primaryBtn,
+                { flex: 1, backgroundColor: colors.primary },
+              ]}>
+              <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+                Siguiente
+              </Text>
+              <ArrowRight size={16} color="#FFFFFF" />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void handleSaveConnectionModal(Boolean(licenseKeyInput.trim()))}
+              style={[
+                styles.primaryBtn,
+                { flex: 1, backgroundColor: colors.primary },
+              ]}>
+              <CloudUpload size={16} color="#FFFFFF" />
+              <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+                {licenseKeyInput.trim()
+                  ? 'Guardar y publicar ahora'
+                  : 'Guardar configuración'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       )}
+
+      <OnlineMenuTourModal
+        visible={tourVisible}
+        onClose={() => setTourVisible(false)}
+      />
     </View>
   );
 }
@@ -3400,5 +3799,75 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
     gap: 12,
+  },
+  headerRightPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  guidePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  guidePillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  quickActionsBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  quickActionBtn: {
+    flex: 1,
+    minWidth: 100,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 11,
+    borderWidth: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  quickActionText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  wizardStepsRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  wizardStepChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  wizardStepText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  wizardFooterRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  summaryChecklist: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 5,
   },
 });

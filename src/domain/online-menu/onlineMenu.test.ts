@@ -7,6 +7,8 @@ import {
   buildPublicMenuUrl,
   buildWhatsappOrderMessage,
   buildWhatsappOrderUrl,
+  isLegacyPlaceholderMenuUrl,
+  joinWhatsappPhone,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuConfig,
@@ -18,6 +20,7 @@ import {
   resolveReceiptQrPayload,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
+  splitWhatsappPhone,
 } from './onlineMenu';
 
 describe('onlineMenu domain helpers', () => {
@@ -43,6 +46,21 @@ describe('onlineMenu domain helpers', () => {
     it('keeps digits only and caps at 15 digits', () => {
       expect(sanitizeWhatsappPhone('+52 (642) 136-2078')).toBe('526421362078');
       expect(sanitizeWhatsappPhone('52-662-123-4567-999999')).toBe('526621234567999');
+    });
+
+    it('splits and joins country dial codes cleanly without duplicating prefixes', () => {
+      const mx = splitWhatsappPhone('526421359965');
+      expect(mx.country.iso).toBe('MX');
+      expect(mx.localNumber).toBe('6421359965');
+
+      const co = splitWhatsappPhone('573001234567');
+      expect(co.country.iso).toBe('CO');
+      expect(co.localNumber).toBe('3001234567');
+
+      expect(joinWhatsappPhone('52', '642 135 9965')).toBe('526421359965');
+      expect(joinWhatsappPhone('52', '526421359965')).toBe('526421359965');
+      expect(joinWhatsappPhone('52', '')).toBe('');
+      expect(isLegacyPlaceholderMenuUrl('https://cocinapos-menu.pages.dev')).toBe(true);
     });
   });
 

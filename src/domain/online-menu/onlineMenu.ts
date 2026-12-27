@@ -444,8 +444,77 @@ export function sanitizeMenuSlug(raw: string): string {
   return normalized;
 }
 
+export interface WhatsappCountryOption {
+  iso: string;
+  name: string;
+  dialCode: string;
+  flag: string;
+}
+
+export const WHATSAPP_COUNTRIES: readonly WhatsappCountryOption[] = [
+  { iso: 'MX', name: 'México', dialCode: '52', flag: '🇲🇽' },
+  { iso: 'US', name: 'Estados Unidos', dialCode: '1', flag: '🇺🇸' },
+  { iso: 'CO', name: 'Colombia', dialCode: '57', flag: '🇨🇴' },
+  { iso: 'ES', name: 'España', dialCode: '34', flag: '🇪🇸' },
+  { iso: 'AR', name: 'Argentina', dialCode: '54', flag: '🇦🇷' },
+  { iso: 'CL', name: 'Chile', dialCode: '56', flag: '🇨🇱' },
+  { iso: 'PE', name: 'Perú', dialCode: '51', flag: '🇵🇪' },
+  { iso: 'EC', name: 'Ecuador', dialCode: '593', flag: '🇪🇨' },
+  { iso: 'GT', name: 'Guatemala', dialCode: '502', flag: '🇬🇹' },
+  { iso: 'HN', name: 'Honduras', dialCode: '504', flag: '🇭🇳' },
+  { iso: 'SV', name: 'El Salvador', dialCode: '503', flag: '🇸🇻' },
+  { iso: 'CR', name: 'Costa Rica', dialCode: '506', flag: '🇨🇷' },
+  { iso: 'PA', name: 'Panamá', dialCode: '507', flag: '🇵🇦' },
+  { iso: 'DO', name: 'Rep. Dominicana', dialCode: '1809', flag: '🇩🇴' },
+] as const;
+
 export function sanitizeWhatsappPhone(raw: string): string {
   return raw.replace(/\D/g, '').slice(0, 15);
+}
+
+/**
+ * Splits a stored E.164-like digits string (e.g. "526421359965") into its matched
+ * country option and local subscriber number. Defaults to Mexico (+52).
+ */
+export function splitWhatsappPhone(
+  raw: string | null | undefined,
+  fallbackIso = 'MX'
+): { country: WhatsappCountryOption; localNumber: string } {
+  const digits = sanitizeWhatsappPhone(raw ?? '');
+  const fallback =
+    WHATSAPP_COUNTRIES.find((c) => c.iso === fallbackIso) ?? WHATSAPP_COUNTRIES[0];
+  if (!digits) {
+    return { country: fallback, localNumber: '' };
+  }
+
+  // Try longest dial codes first (e.g. 1809 before 1, 593 before 5x)
+  const byLongest = [...WHATSAPP_COUNTRIES].sort(
+    (a, b) => b.dialCode.length - a.dialCode.length
+  );
+  for (const country of byLongest) {
+    if (
+      digits.startsWith(country.dialCode) &&
+      digits.length > country.dialCode.length + 6
+    ) {
+      return {
+        country,
+        localNumber: digits.slice(country.dialCode.length),
+      };
+    }
+  }
+
+  return { country: fallback, localNumber: digits };
+}
+
+export function joinWhatsappPhone(dialCode: string, localRaw: string): string {
+  const localDigits = localRaw.replace(/\D/g, '');
+  if (!localDigits) return '';
+  const cleanDial = dialCode.replace(/\D/g, '');
+  // Guard against pasting the full number with country code already prefixed
+  if (localDigits.startsWith(cleanDial) && localDigits.length >= cleanDial.length + 10) {
+    return localDigits.slice(0, 15);
+  }
+  return `${cleanDial}${localDigits}`.slice(0, 15);
 }
 
 export function normalizeSocialUrl(
