@@ -3,6 +3,7 @@ import {
   Clock,
   History,
   Layers,
+  Map as MapIcon,
   Package,
   ReceiptText,
   RefreshCw,
@@ -20,6 +21,7 @@ import { useAppTheme } from '@/ui/useAppTheme';
 
 export type SidebarDestination =
   | 'SALES'
+  | 'TABLES'
   | 'OPEN_TICKETS'
   | 'RECEIPTS'
   | 'SHIFT'
@@ -34,6 +36,11 @@ interface PosSidebarProps {
   storeName: string;
   organizationName: string;
   logoUrl?: string | null;
+  isWaiterMode?: boolean;
+  activeDestination?: 'SALES' | 'TABLES';
+  hasTables?: boolean;
+  occupiedTablesCount?: number;
+  staffSubtitle?: string | null;
   isShiftOpen?: boolean;
   openTicketsCount: number;
   readyAlertsCount: number;
@@ -51,6 +58,11 @@ export function PosSidebar({
   storeName,
   organizationName,
   logoUrl = null,
+  isWaiterMode = false,
+  activeDestination = 'SALES',
+  hasTables = false,
+  occupiedTablesCount = 0,
+  staffSubtitle = null,
   isShiftOpen = false,
   openTicketsCount,
   readyAlertsCount,
@@ -91,7 +103,52 @@ export function PosSidebar({
     badge?: string;
     badgeTone?: 'brand' | 'success' | 'neutral';
   }[] = [
-    { id: 'SALES', label: 'Ventas', icon: ShoppingBag, active: true },
+    ...(hasTables && isWaiterMode
+      ? [
+          {
+            id: 'TABLES' as const,
+            label: 'Mesas / Croquis',
+            icon: MapIcon,
+            active: activeDestination === 'TABLES',
+            badge:
+              readyAlertsCount > 0
+                ? `${readyAlertsCount} listo`
+                : occupiedTablesCount > 0
+                  ? `${occupiedTablesCount} ocup.`
+                  : undefined,
+            badgeTone: (readyAlertsCount > 0 ? 'success' : 'brand') as
+              | 'brand'
+              | 'success'
+              | 'neutral',
+          },
+        ]
+      : []),
+    {
+      id: 'SALES',
+      label: isWaiterMode ? 'Comanda / Menú' : 'Ventas',
+      icon: ShoppingBag,
+      active: activeDestination === 'SALES',
+    },
+    ...(hasTables && !isWaiterMode
+      ? [
+          {
+            id: 'TABLES' as const,
+            label: 'Mesas / Croquis',
+            icon: MapIcon,
+            active: activeDestination === 'TABLES',
+            badge:
+              readyAlertsCount > 0
+                ? `${readyAlertsCount} listo`
+                : occupiedTablesCount > 0
+                  ? `${occupiedTablesCount} ocup.`
+                  : undefined,
+            badgeTone: (readyAlertsCount > 0 ? 'success' : 'neutral') as
+              | 'brand'
+              | 'success'
+              | 'neutral',
+          },
+        ]
+      : []),
     {
       id: 'OPEN_TICKETS',
       label: 'Tickets abiertos',
@@ -104,23 +161,27 @@ export function PosSidebar({
             : undefined,
       badgeTone: readyAlertsCount > 0 ? 'success' : 'neutral',
     },
-    {
-      id: 'RECEIPTS',
-      label: 'Recibos',
-      icon: ReceiptText,
-      badge: paidReceiptsCount > 0 ? String(paidReceiptsCount) : undefined,
-      badgeTone: 'neutral',
-    },
-    {
-      id: 'SHIFT',
-      label: 'Turno y caja',
-      icon: Clock,
-      badge: isShiftOpen ? 'Abierto' : 'Cerrado',
-      badgeTone: isShiftOpen ? 'success' : 'neutral',
-    },
-    { id: 'REPORTS', label: 'Reportes de ventas', icon: History },
-    { id: 'ITEMS', label: 'Artículos y combos', icon: Package },
-    { id: 'CUSTOMERS', label: 'Clientes', icon: Users },
+    ...(!isWaiterMode
+      ? [
+          {
+            id: 'RECEIPTS' as const,
+            label: 'Recibos',
+            icon: ReceiptText,
+            badge: paidReceiptsCount > 0 ? String(paidReceiptsCount) : undefined,
+            badgeTone: 'neutral' as const,
+          },
+          {
+            id: 'SHIFT' as const,
+            label: 'Turno y caja',
+            icon: Clock,
+            badge: isShiftOpen ? 'Abierto' : 'Cerrado',
+            badgeTone: (isShiftOpen ? 'success' : 'neutral') as 'success' | 'neutral',
+          },
+          { id: 'REPORTS' as const, label: 'Reportes de ventas', icon: History },
+          { id: 'ITEMS' as const, label: 'Artículos y combos', icon: Package },
+          { id: 'CUSTOMERS' as const, label: 'Clientes', icon: Users },
+        ]
+      : []),
   ];
 
   const configItems: {
@@ -129,12 +190,16 @@ export function PosSidebar({
     icon: typeof Settings;
     subtitle?: string;
   }[] = [
-    {
-      id: 'APPEARANCE',
-      label: 'Configuración',
-      icon: Settings,
-      subtitle: 'Tienda, impresoras, red local y apariencia',
-    },
+    ...(!isWaiterMode
+      ? [
+          {
+            id: 'APPEARANCE' as const,
+            label: 'Configuración',
+            icon: Settings,
+            subtitle: 'Tienda, impresoras, red local y apariencia',
+          },
+        ]
+      : []),
     {
       id: 'SWITCH_MODE',
       label: 'Cambiar estación',
@@ -181,7 +246,7 @@ export function PosSidebar({
             </View>
             <Text style={styles.orgName}>{organizationName}</Text>
             <Text style={styles.storeName}>
-              {storeName} · {APP_BRAND_NAME}
+              {staffSubtitle ? `${storeName} · ${staffSubtitle}` : `${storeName} · ${APP_BRAND_NAME}`}
             </Text>
           </View>
 

@@ -36,6 +36,7 @@ interface OpenOrdersModalProps {
   tables: readonly SeedDiningTable[];
   activeOrderId: string | null;
   showTableZoneAndCapacity?: boolean;
+  isStandaloneNoKds?: boolean;
   onClose: () => void;
   onSelectOrder: (orderId: string) => void;
   onSelectTable: (tableId: string | null) => void;
@@ -73,6 +74,7 @@ export function OpenOrdersModal({
   tables,
   activeOrderId,
   showTableZoneAndCapacity = false,
+  isStandaloneNoKds = false,
   onClose,
   onSelectOrder,
   onSelectTable,
@@ -92,6 +94,7 @@ export function OpenOrdersModal({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [merging, setMerging] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [confirmMergeOpen, setConfirmMergeOpen] = useState(false);
 
   if (!visible) return null;
 
@@ -163,12 +166,21 @@ export function OpenOrdersModal({
   const sortLabel =
     sortMode === 'RECENT' ? 'Recientes' : sortMode === 'NAME' ? 'Nombre' : 'Monto';
 
-  const handleMerge = async () => {
+  const selectedOrdersToMerge = openOrders.filter((o) =>
+    activeSelectedIds.includes(o.id)
+  );
+  const mergeTotalCents = selectedOrdersToMerge.reduce(
+    (sum, o) => sum + o.totalCents,
+    0
+  );
+
+  const handleConfirmMerge = async () => {
     if (!onMergeOrders || activeSelectedIds.length < 2 || merging) return;
     setMerging(true);
     try {
       await onMergeOrders(activeSelectedIds);
       setSelectedIds([]);
+      setConfirmMergeOpen(false);
       setConfirmCancelOpen(false);
     } finally {
       setMerging(false);
@@ -232,7 +244,9 @@ export function OpenOrdersModal({
             {(
               [
                 { id: 'ALL', label: `Todos (${openOrders.length})` },
-                { id: 'READY', label: `Listos (${readyCount})` },
+                ...(!isStandaloneNoKds || readyCount > 0
+                  ? [{ id: 'READY' as const, label: `Listos (${readyCount})` }]
+                  : []),
                 { id: 'TABLES', label: `Mesas (${tables.length})` },
               ] as const
             ).map((tab) => {
@@ -324,7 +338,7 @@ export function OpenOrdersModal({
                     {activeSelectedIds.length >= 2 && onMergeOrders ? (
                       <Pressable
                         disabled={merging}
-                        onPress={() => void handleMerge()}
+                        onPress={() => setConfirmMergeOpen(true)}
                         style={[
                           styles.mergeBtn,
                           { backgroundColor: colors.primary },
@@ -401,44 +415,6 @@ export function OpenOrdersModal({
                   </View>
                 </>
               )}
-            </View>
-          ) : null}
-
-          {confirmCancelOpen && activeSelectedIds.length > 0 ? (
-            <View
-              style={[
-                styles.confirmDangerBar,
-                {
-                  backgroundColor: colors.dangerSoft,
-                  borderBottomColor: colors.dangerBorder,
-                },
-              ]}>
-              <Text style={[styles.confirmDangerText, { color: colors.danger }]}>
-                ¿Eliminar {activeSelectedIds.length}{' '}
-                {activeSelectedIds.length === 1 ? 'ticket abierto' : 'tickets abiertos'}?
-              </Text>
-              <View style={styles.confirmDangerBtns}>
-                <Pressable
-                  onPress={() => setConfirmCancelOpen(false)}
-                  style={[
-                    styles.confirmNoBtn,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.borderStrong,
-                    },
-                  ]}>
-                  <Text style={[styles.confirmNoText, { color: colors.ink }]}>No</Text>
-                </Pressable>
-                <Pressable
-                  disabled={merging}
-                  onPress={() => void handleConfirmCancelSelected()}
-                  style={[
-                    styles.confirmYesBtn,
-                    { backgroundColor: colors.danger },
-                  ]}>
-                  <Text style={styles.confirmYesText}>Sí, eliminar</Text>
-                </Pressable>
-              </View>
             </View>
           ) : null}
 
@@ -621,8 +597,16 @@ export function OpenOrdersModal({
                             Entregado
                           </Text>
                         ) : isCooking ? (
-                          <Text style={[styles.cookingLabel, { color: colors.warning }]}>
-                            En cocina
+                          <Text
+                            style={[
+                              styles.cookingLabel,
+                              {
+                                color: isStandaloneNoKds
+                                  ? colors.inkSecondary
+                                  : colors.warning,
+                              },
+                            ]}>
+                            {isStandaloneNoKds ? 'Guardado' : 'En cocina'}
                           </Text>
                         ) : null}
                       </View>
@@ -632,6 +616,114 @@ export function OpenOrdersModal({
               </View>
             )}
           </ScrollView>
+          {confirmMergeOpen && activeSelectedIds.length >= 2 ? (
+            <View style={styles.confirmOverlay}>
+              <View
+                style={[
+                  styles.confirmDialogCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.confirmDialogTitle, { color: colors.ink }]}>
+                  ¿Unir {activeSelectedIds.length} tickets en una sola cuenta?
+                </Text>
+                <Text
+                  style={[
+                    styles.confirmDialogBody,
+                    { color: colors.inkSecondary },
+                  ]}>
+                  {selectedOrdersToMerge
+                    .map(
+                      (o) =>
+                        `${getTicketPrimaryTitle(o)} (${formatCurrencyCents(o.totalCents)})`
+                    )
+                    .join(' + ')}
+                  {`\n\nTotal combinado: ${formatCurrencyCents(mergeTotalCents)}. Se liberarán las demás mesas. Esta acción no se puede deshacer.`}
+                </Text>
+                <View style={styles.confirmDialogActions}>
+                  <Pressable
+                    disabled={merging}
+                    onPress={() => setConfirmMergeOpen(false)}
+                    style={[
+                      styles.confirmNoBtn,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}>
+                    <Text style={[styles.confirmNoText, { color: colors.ink }]}>
+                      Cancelar
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={merging}
+                    onPress={() => void handleConfirmMerge()}
+                    style={[
+                      styles.confirmYesBtn,
+                      { backgroundColor: colors.primary },
+                    ]}>
+                    <Text style={styles.confirmYesText}>
+                      {merging ? 'Uniendo...' : 'Sí, unir'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {confirmCancelOpen && activeSelectedIds.length > 0 ? (
+            <View style={styles.confirmOverlay}>
+              <View
+                style={[
+                  styles.confirmDialogCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.confirmDialogTitle, { color: colors.ink }]}>
+                  ¿Eliminar {activeSelectedIds.length}{' '}
+                  {activeSelectedIds.length === 1 ? 'ticket abierto' : 'tickets abiertos'}?
+                </Text>
+                <Text
+                  style={[
+                    styles.confirmDialogBody,
+                    { color: colors.inkSecondary },
+                  ]}>
+                  Se cancelará la selección y se liberarán las mesas asignadas. Esta acción no se puede deshacer.
+                </Text>
+                <View style={styles.confirmDialogActions}>
+                  <Pressable
+                    disabled={merging}
+                    onPress={() => setConfirmCancelOpen(false)}
+                    style={[
+                      styles.confirmNoBtn,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}>
+                    <Text style={[styles.confirmNoText, { color: colors.ink }]}>
+                      Cancelar
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={merging}
+                    onPress={() => void handleConfirmCancelSelected()}
+                    style={[
+                      styles.confirmYesBtn,
+                      { backgroundColor: colors.danger },
+                    ]}>
+                    <Text style={styles.confirmYesText}>
+                      {merging ? 'Eliminando...' : 'Sí, eliminar'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
       </ModalSafeBackdrop>
     </Modal>
@@ -783,6 +875,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  confirmOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 30, 0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 20,
+  },
+  confirmDialogCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+  },
+  confirmDialogTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  confirmDialogBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  confirmDialogActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
   },
   confirmNoBtn: {
     paddingVertical: 6,

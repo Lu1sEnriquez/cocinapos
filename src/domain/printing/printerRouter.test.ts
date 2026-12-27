@@ -518,4 +518,108 @@ describe('printerRouter and ESC/POS binary encoding', () => {
     expect(merged.find((p) => p.id === 'pr-local-belt')?.ownerDeviceCode).toBe('M1');
     expect(merged.find((p) => p.id === 'pr-shared-new')?.printerScope).toBe('SHARED');
   });
+
+  it('prints FULL_SEPARATED kitchen ticket with new round on top and previous items under YA ENVIADO', () => {
+    const orderTwoRounds: PersistedOrderRecord = {
+      ...BASE_ORDER,
+      batches: [
+        {
+          id: 'b1',
+          orderId: 'o1',
+          batchNumber: 1,
+          sentBy: 'u1',
+          sentAt: '2026-12-14T10:00:00.000Z',
+          recallCount: 0,
+        },
+        {
+          id: 'b2',
+          orderId: 'o1',
+          batchNumber: 2,
+          sentBy: 'u1',
+          sentAt: '2026-12-14T10:05:00.000Z',
+          recallCount: 0,
+        },
+      ],
+    };
+
+    const printers: PrinterConfig[] = [
+      {
+        id: 'pr-plancha',
+        name: 'Tiquetera Plancha',
+        connectionType: 'TCP_LAN',
+        address: '192.168.1.201',
+        port: 9100,
+        paperWidthMm: 80,
+        printsReceipts: false,
+        printsKitchen: true,
+        opensCashDrawer: false,
+        stationIds: ['st-plancha'],
+        isEnabled: true,
+      },
+    ];
+
+    const jobs = buildKitchenPrintJobs({
+      printers,
+      order: orderTwoRounds,
+      stations: [{ id: 'st-plancha', name: 'Plancha' }],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: 'b2',
+      roundPrintMode: 'FULL_SEPARATED',
+    });
+
+    expect(jobs).toHaveLength(1);
+    const text = jobs[0]!.lines.join('\n');
+    expect(text).toContain('AGREGADO / RONDA #2');
+    expect(text).toContain('*** NUEVO (RONDA #2) ***');
+    expect(text).toContain('--- YA ENVIADO ---');
+    expect(text.indexOf('Gringa de Asada')).toBeLessThan(text.indexOf('--- YA ENVIADO ---'));
+    expect(text.indexOf('Taco al Pastor')).toBeGreaterThan(text.indexOf('--- YA ENVIADO ---'));
+  });
+
+  it('marks manual full kitchen reprints with REIMPRESION COMPLETA header', () => {
+    const printers: PrinterConfig[] = [
+      {
+        id: 'pr-plancha',
+        name: 'Tiquetera Plancha',
+        connectionType: 'TCP_LAN',
+        address: '192.168.1.201',
+        port: 9100,
+        paperWidthMm: 80,
+        printsReceipts: false,
+        printsKitchen: true,
+        opensCashDrawer: false,
+        stationIds: ['st-plancha'],
+        isEnabled: true,
+      },
+    ];
+
+    const jobs = buildKitchenPrintJobs({
+      printers,
+      order: BASE_ORDER,
+      stations: [{ id: 'st-plancha', name: 'Plancha' }],
+      store: {
+        organizationName: 'Taqueria',
+        storeName: 'Centro',
+        logoUrl: null,
+        phone: '',
+        address: '',
+        receiptFooter: '',
+      },
+      batchId: null,
+      isReprint: true,
+    });
+
+    expect(jobs).toHaveLength(1);
+    const text = jobs[0]!.lines.join('\n');
+    expect(text).toContain('REIMPRESION COMPLETA');
+    expect(text).toContain('Taco al Pastor');
+    expect(text).toContain('Gringa de Asada');
+  });
 });

@@ -5,6 +5,7 @@ import { decodeBase64ToBytes, type ThermalLogoRaster } from './thermalLogo';
 
 export type ThermalPaperWidth = 58 | 80;
 export type ThermalTicketKind = 'RECEIPT' | 'PREBILL' | 'KITCHEN';
+export type KitchenRoundPrintMode = 'NEW_ONLY' | 'FULL_SEPARATED';
 
 export const ESC_POS_CASH_DRAWER_KICK = '\x1B\x70\x00\x19\xFA';
 
@@ -107,30 +108,12 @@ function leftRight(left: string, right: string, width: number): string {
   return `${clippedLeft}${' '.repeat(spaces)}${right}`;
 }
 
-function formatKitchenTicketLines(params: {
-  order: PersistedOrderRecord;
-  paperWidth: ThermalPaperWidth;
-  diningOptionName?: string;
-  headerTitle: string;
-  dateStr: string;
-  printableItems: PersistedOrderRecord['items'];
-}): string[] {
-  const { order, paperWidth, diningOptionName, headerTitle, dateStr, printableItems } =
-    params;
-  const w = getCharsPerLine(paperWidth);
-  const lines: string[] = [];
-
-  lines.push(centerText(headerTitle, w));
-  lines.push(centerText(order.orderName ?? `#${order.displayNumber}`, w));
-  lines.push(
-    centerText(
-      `#${order.displayNumber} · ${diningOptionName ?? 'Aquí'} · ${dateStr}`,
-      w
-    )
-  );
-  lines.push(divider(w, '='));
-
-  const seats = Array.from(new Set(printableItems.map((i) => i.seatNumber))).sort(
+function appendKitchenItemLines(
+  lines: string[],
+  items: PersistedOrderRecord['items'],
+  w: number
+): void {
+  const seats = Array.from(new Set(items.map((i) => i.seatNumber))).sort(
     (a, b) => {
       if (a === 0) return 1;
       if (b === 0) return -1;
@@ -141,9 +124,7 @@ function formatKitchenTicketLines(params: {
 
   for (const seat of groupByPlate ? seats : [null]) {
     const subset =
-      seat === null
-        ? printableItems
-        : printableItems.filter((i) => i.seatNumber === seat);
+      seat === null ? items : items.filter((i) => i.seatNumber === seat);
 
     if (seat !== null) {
       lines.push(
@@ -174,6 +155,57 @@ function formatKitchenTicketLines(params: {
         lines.push(`  NOTA: ${item.notes}`);
       }
     }
+  }
+}
+
+function formatKitchenTicketLines(params: {
+  order: PersistedOrderRecord;
+  paperWidth: ThermalPaperWidth;
+  diningOptionName?: string;
+  headerTitle: string;
+  headerSubtitle?: string | null;
+  newSectionLabel?: string | null;
+  dateStr: string;
+  printableItems: PersistedOrderRecord['items'];
+  previousItems?: PersistedOrderRecord['items'];
+}): string[] {
+  const {
+    order,
+    paperWidth,
+    diningOptionName,
+    headerTitle,
+    headerSubtitle = null,
+    newSectionLabel = null,
+    dateStr,
+    printableItems,
+    previousItems = [],
+  } = params;
+  const w = getCharsPerLine(paperWidth);
+  const lines: string[] = [];
+
+  lines.push(centerText(headerTitle, w));
+  if (headerSubtitle) {
+    lines.push(centerText(headerSubtitle, w));
+  }
+  lines.push(centerText(order.orderName ?? `#${order.displayNumber}`, w));
+  lines.push(
+    centerText(
+      `#${order.displayNumber} · ${diningOptionName ?? 'Aquí'} · ${dateStr}`,
+      w
+    )
+  );
+  lines.push(divider(w, '='));
+
+  if (previousItems.length > 0 && newSectionLabel) {
+    lines.push(centerText(newSectionLabel, w));
+  }
+
+  appendKitchenItemLines(lines, printableItems, w);
+
+  if (previousItems.length > 0) {
+    lines.push(divider(w));
+    lines.push(centerText('--- YA ENVIADO ---', w));
+    appendKitchenItemLines(lines, previousItems, w);
   }
 
   if (order.notes) {
@@ -224,6 +256,8 @@ export function buildStationKitchenTickets(params: {
   batchId?: string | null;
   singleItemPerTicket?: boolean;
   groupIdenticalItems?: boolean;
+  roundPrintMode?: KitchenRoundPrintMode;
+  isReprint?: boolean;
 }): string[][] {
   const {
     order,
@@ -235,6 +269,8 @@ export function buildStationKitchenTickets(params: {
     batchId = null,
     singleItemPerTicket = false,
     groupIdenticalItems = false,
+    roundPrintMode = 'NEW_ONLY',
+    isReprint = false,
   } = params;
 
   const targetStationIds =
@@ -250,18 +286,39 @@ export function buildStationKitchenTickets(params: {
       .filter((id): id is string => Boolean(id))
   );
 
-  const printableItems = order.items.filter((i) => {
+  const matchesStationAndActive = (i: PersistedOrderRecord['items'][number]) => {
     if (comboParentIds.has(i.id) || i.prepStatus === 'VOIDED') return false;
-    if (batchId && i.kitchenBatchId !== batchId) return false;
     if (targetStationIds.length > 0) {
       if (!i.stationId || !targetStationIds.includes(i.stationId)) return false;
     }
+    return true;
+  };
+
+  const printableItems = order.items.filter((i) => {
+    if (!matchesStationAndActive(i)) return false;
+    if (batchId && i.kitchenBatchId !== batchId) return false;
     return true;
   });
 
   if (printableItems.length === 0) {
     return [];
   }
+
+  const batchNumber = batchId
+    ? (order.batches.find((b) => b.id === batchId)?.batchNumber ?? null)
+    : null;
+
+  const includePreviousSeparated =
+    Boolean(batchId) && roundPrintMode === 'FULL_SEPARATED' && !singleItemPerTicket;
+
+  const rawPreviousItems = includePreviousSeparated
+    ? order.items.filter(
+        (i) =>
+          matchesStationAndActive(i) &&
+          i.kitchenBatchId !== batchId &&
+          i.prepStatus !== 'DRAFT'
+      )
+    : [];
 
   const dateStr = new Date(order.updatedAt).toLocaleString([], {
     day: '2-digit',
@@ -275,6 +332,33 @@ export function buildStationKitchenTickets(params: {
     ? `*** COMANDA ${stationName.toUpperCase()} ***`
     : '*** COMANDA COCINA ***';
 
+  const headerSubtitle = isReprint
+    ? 'REIMPRESION COMPLETA'
+    : batchNumber && batchNumber > 1
+      ? `AGREGADO / RONDA #${batchNumber}`
+      : batchNumber === 1
+        ? 'RONDA #1'
+        : null;
+
+  const newSectionLabel =
+    rawPreviousItems.length > 0
+      ? batchNumber
+        ? `*** NUEVO (RONDA #${batchNumber}) ***`
+        : '*** NUEVO ***'
+      : null;
+
+  const maybeGroupItems = (list: PersistedOrderRecord['items']) =>
+    groupIdenticalItems
+      ? (() => {
+          const seats = Array.from(new Set(list.map((i) => i.seatNumber))).sort(
+            (a, b) => a - b
+          );
+          return seats.flatMap((seat) =>
+            groupIdenticalKitchenSubset(list.filter((i) => i.seatNumber === seat))
+          );
+        })()
+      : list;
+
   if (singleItemPerTicket) {
     const tickets: string[][] = [];
     for (const item of printableItems) {
@@ -286,6 +370,7 @@ export function buildStationKitchenTickets(params: {
             paperWidth,
             diningOptionName,
             headerTitle,
+            headerSubtitle,
             dateStr,
             printableItems: [{ ...item, quantity: 1 }],
           })
@@ -295,27 +380,17 @@ export function buildStationKitchenTickets(params: {
     return tickets;
   }
 
-  const finalItems = groupIdenticalItems
-    ? (() => {
-        const seats = Array.from(new Set(printableItems.map((i) => i.seatNumber))).sort(
-          (a, b) => a - b
-        );
-        return seats.flatMap((seat) =>
-          groupIdenticalKitchenSubset(
-            printableItems.filter((i) => i.seatNumber === seat)
-          )
-        );
-      })()
-    : printableItems;
-
   return [
     formatKitchenTicketLines({
       order,
       paperWidth,
       diningOptionName,
       headerTitle,
+      headerSubtitle,
+      newSectionLabel,
       dateStr,
-      printableItems: finalItems,
+      printableItems: maybeGroupItems(printableItems),
+      previousItems: maybeGroupItems(rawPreviousItems),
     }),
   ];
 }

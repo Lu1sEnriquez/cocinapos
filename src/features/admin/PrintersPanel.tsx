@@ -40,7 +40,10 @@ import type {
   LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
 import type { SeedStation } from '@/data/seed/taqueriaSeed';
-import type { ThermalPaperWidth } from '@/domain/printing/escpos';
+import type {
+  KitchenRoundPrintMode,
+  ThermalPaperWidth,
+} from '@/domain/printing/escpos';
 import {
   buildSamplePrinterPreviewOrder,
   findPrinterModelProfile,
@@ -61,8 +64,10 @@ interface PrintersPanelProps {
   storeId: string;
   defaultPaperWidthMm: ThermalPaperWidth;
   autoPrintKitchenOnSend: boolean;
+  kitchenRoundPrintMode?: KitchenRoundPrintMode;
   onChangeDefaultPaperWidth: (width: ThermalPaperWidth) => void;
   onToggleAutoPrintKitchen: (enabled: boolean) => void;
+  onChangeKitchenRoundPrintMode?: (mode: KitchenRoundPrintMode) => void;
   onAddPrinter: (input: Omit<PrinterConfig, 'id'>) => PrinterConfig;
   onUpdatePrinter: (id: string, patch: Partial<PrinterConfig>) => void;
   onDeletePrinter: (id: string) => void;
@@ -212,8 +217,10 @@ export function PrintersPanel({
   storeId,
   defaultPaperWidthMm,
   autoPrintKitchenOnSend,
+  kitchenRoundPrintMode = 'NEW_ONLY',
   onChangeDefaultPaperWidth,
   onToggleAutoPrintKitchen,
+  onChangeKitchenRoundPrintMode,
   onAddPrinter,
   onUpdatePrinter,
   onDeletePrinter,
@@ -541,7 +548,7 @@ export function PrintersPanel({
         <View style={styles.switchRow}>
           <View style={styles.switchInfo}>
             <Text style={[styles.switchTitle, { color: colors.ink }]}>
-              Imprimir comandas automáticamente al enviar a cocina
+              Imprimir comandas automáticamente al guardar
             </Text>
             <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
               Cada impresora de cocina recibirá únicamente los platillos de sus estaciones.
@@ -560,6 +567,63 @@ export function PrintersPanel({
             color={colors.primary}
           />
         </View>
+
+        {autoPrintKitchenOnSend && onChangeKitchenRoundPrintMode ? (
+          <>
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+            <View style={styles.defaultWidthRow}>
+              <View style={styles.switchInfo}>
+                <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                  Al agregar más a una cuenta abierta
+                </Text>
+                <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                  {kitchenRoundPrintMode === 'FULL_SEPARATED'
+                    ? 'Imprime toda la cuenta: los nuevos arriba y lo anterior bajo YA ENVIADO.'
+                    : 'Imprime solo los artículos nuevos de la ronda (evita duplicados).'}
+                </Text>
+              </View>
+              <View style={styles.pillRow}>
+                {(
+                  [
+                    { id: 'NEW_ONLY', label: 'Solo nuevos' },
+                    { id: 'FULL_SEPARATED', label: 'Completa separada' },
+                  ] as const
+                ).map((opt) => {
+                  const active = kitchenRoundPrintMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => {
+                        onChangeKitchenRoundPrintMode(opt.id);
+                        onToast(
+                          opt.id === 'FULL_SEPARATED'
+                            ? 'Comanda: completa separada'
+                            : 'Comanda: solo artículos nuevos'
+                        );
+                      }}
+                      style={[
+                        styles.miniPill,
+                        {
+                          borderColor: active ? colors.primary : colors.borderStrong,
+                          backgroundColor: active
+                            ? colors.primary
+                            : colors.surfaceSubtle,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.miniPillText,
+                          { color: active ? '#FFFFFF' : colors.ink },
+                        ]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </>
+        ) : null}
 
         <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 

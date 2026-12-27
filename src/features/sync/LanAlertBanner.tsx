@@ -6,8 +6,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  formatStaleDevicesBannerMessage,
+  getStaleConnectedDevices,
+} from '@/domain/sync/lanAlerts';
 import { usePosStore } from '@/store/usePosStore';
 import { useAppTheme } from '@/ui/useAppTheme';
 
@@ -27,15 +31,30 @@ export function LanAlertBanner({ onOpenStatusSheet }: LanAlertBannerProps) {
     lanConnectionState,
     lanPendingCount,
     lanLiveAlert,
+    connectedDevices,
     dismissLanLiveAlert,
     reconnectLanHub,
     triggerManualSync,
   } = usePosStore();
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const currentRole =
     lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE');
   const isClientOffline =
     currentRole === 'CLIENT' && lanConnectionState !== 'CONNECTED';
+  const shouldWatchDevices =
+    currentRole === 'HOST' && connectedDevices.length > 0;
+
+  useEffect(() => {
+    if (!shouldWatchDevices) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, [shouldWatchDevices]);
+
+  const staleDevices = shouldWatchDevices
+    ? getStaleConnectedDevices(connectedDevices, nowMs)
+    : [];
 
   useEffect(() => {
     if (!lanLiveAlert) return;
@@ -86,6 +105,36 @@ export function LanAlertBanner({ onOpenStatusSheet }: LanAlertBannerProps) {
           <Text style={[styles.retryText, { color: colors.danger }]}>
             Reintentar
           </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (staleDevices.length > 0) {
+    const hasStaleKds = staleDevices.some((d) => d.role === 'KDS');
+    const bg = hasStaleKds ? colors.dangerSoft : colors.warningSoft;
+    const border = hasStaleKds ? colors.dangerBorder : colors.warningBorder;
+    const fg = hasStaleKds ? colors.danger : colors.warning;
+    return (
+      <View
+        style={[
+          styles.banner,
+          { backgroundColor: bg, borderBottomColor: border },
+        ]}>
+        <Pressable onPress={onOpenStatusSheet} style={styles.leftRow}>
+          <WifiOff size={15} color={fg} />
+          <Text style={[styles.text, { color: fg }]} numberOfLines={2}>
+            {formatStaleDevicesBannerMessage(staleDevices, nowMs)}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onOpenStatusSheet}
+          style={[
+            styles.retryBtn,
+            { backgroundColor: colors.surface, borderColor: border },
+          ]}>
+          <Text style={[styles.retryText, { color: fg }]}>Ver red</Text>
         </Pressable>
       </View>
     );

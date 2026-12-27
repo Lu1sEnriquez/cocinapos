@@ -293,7 +293,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
     (lanConfig.networkRole ?? (lanConfig.enabled ? 'CLIENT' : 'STANDALONE')) ===
     'STANDALONE';
   const hasKitchenPrinter = printers.some((p) => p.isEnabled && p.printsKitchen);
-  const canCharge = !isWaiterMode;
+  const canCharge = !isWaiterMode || Boolean(posLayoutPrefs.allowWaiterCheckout);
   const staffSubtitle = activeStaff
     ? `${activeStaff.name} · ${ROLE_LABELS_ES[activeStaff.role]}`
     : isWaiterMode
@@ -1943,8 +1943,23 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
               titleStyle={{ color: colors.danger }}
               onPress={() => {
                 closeMenu();
-                void clearDraftItems();
-                setSnackMsg('Borrador despejado');
+                showAppAlert({
+                  title: '¿Despejar borrador?',
+                  message: `Se quitarán los ${draftItemsCount} ${
+                    draftItemsCount === 1 ? 'artículo' : 'artículos'
+                  } sin guardar de este ticket.`,
+                  buttons: [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                      text: 'Despejar',
+                      style: 'destructive',
+                      onPress: () => {
+                        void clearDraftItems();
+                        setSnackMsg('Borrador despejado');
+                      },
+                    },
+                  ],
+                });
               }}
               title="Despejar borrador"
             />
@@ -3763,6 +3778,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         tables={catalog.tables}
         activeOrderId={activeOrderId}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        isStandaloneNoKds={isStandaloneNoKds}
         onClose={() => setOpenOrdersOpen(false)}
         onSelectOrder={handleSelectOrderFromMap}
         onSelectTable={(tableId) => {

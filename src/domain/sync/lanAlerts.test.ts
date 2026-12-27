@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEVICE_STALE_THRESHOLD_MS,
   evaluateDeviceJoinAlert,
   evaluateLanStatusTransitionAlert,
+  formatStaleDevicesBannerMessage,
+  getStaleConnectedDevices,
 } from './lanAlerts';
 import type { ConnectedLanDevice } from './localHost';
 
@@ -74,5 +77,31 @@ describe('lanAlerts', () => {
       nextPending: 0,
     });
     expect(standalone).toBeNull();
+  });
+
+  it('detects stale devices after missed heartbeats and formats Host banner warning', () => {
+    const nowMs = Date.parse('2026-12-26T18:02:00.000Z');
+    const freshKds = makeDevice({
+      senderId: 'kds-1',
+      deviceCode: 'K1',
+      deviceName: 'Plancha',
+      role: 'KDS',
+      lastSeenAt: new Date(nowMs - 10_000).toISOString(),
+    });
+    const staleKds = makeDevice({
+      senderId: 'kds-2',
+      deviceCode: 'K2',
+      deviceName: 'Barra',
+      role: 'KDS',
+      lastSeenAt: new Date(nowMs - (DEVICE_STALE_THRESHOLD_MS + 12_000)).toISOString(),
+    });
+
+    const stale = getStaleConnectedDevices([freshKds, staleKds], nowMs);
+    expect(stale.map((d) => d.senderId)).toEqual(['kds-2']);
+
+    const msg = formatStaleDevicesBannerMessage(stale, nowMs);
+    expect(msg).toContain('K2 · Barra');
+    expect(msg).toContain('Cocina (KDS)');
+    expect(msg).toContain('sin señal');
   });
 });

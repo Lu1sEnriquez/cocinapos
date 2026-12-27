@@ -10,9 +10,68 @@ export interface LanLiveAlert {
   createdAt: string;
 }
 
+export const DEVICE_STALE_THRESHOLD_MS = 38_000;
+
+const DEVICE_ROLE_SHORT_LABEL: Record<ConnectedLanDevice['role'], string> = {
+  POS: 'Caja',
+  WAITER: 'Mesero',
+  KDS: 'Cocina (KDS)',
+  DELIVERY: 'Entrega',
+  ADMIN: 'Admin',
+};
+
+/**
+ * Returns connected devices that have stopped sending heartbeats for longer than
+ * `thresholdMs` (default 38s — ~3 missed 12s client heartbeats).
+ */
+export function getStaleConnectedDevices(
+  devices: readonly ConnectedLanDevice[],
+  nowMs: number = Date.now(),
+  thresholdMs: number = DEVICE_STALE_THRESHOLD_MS
+): ConnectedLanDevice[] {
+  return devices.filter((device) => {
+    const lastSeenMs = Date.parse(device.lastSeenAt);
+    if (!Number.isFinite(lastSeenMs)) return false;
+    return nowMs - lastSeenMs >= thresholdMs;
+  });
+}
+
+/**
+ * Formats a concise persistent Host banner message when one or more LAN devices go silent.
+ */
+export function formatStaleDevicesBannerMessage(
+  staleDevices: readonly ConnectedLanDevice[],
+  nowMs: number = Date.now()
+): string {
+  if (staleDevices.length === 0) return '';
+  if (staleDevices.length === 1) {
+    const dev = staleDevices[0]!;
+    const roleLabel = DEVICE_ROLE_SHORT_LABEL[dev.role] ?? dev.role;
+    const elapsedSec = Math.max(
+      1,
+      Math.round((nowMs - Date.parse(dev.lastSeenAt)) / 1000)
+    );
+    const agoLabel =
+      elapsedSec < 90
+        ? `hace ${elapsedSec} s`
+        : `hace ${Math.max(1, Math.round(elapsedSec / 60))} min`;
+    const base = `${dev.deviceCode} · ${dev.deviceName} (${roleLabel}) sin señal ${agoLabel}`;
+    return dev.role === 'KDS' ? `${base} · revisa la tablet` : base;
+  }
+  const hasKds = staleDevices.some((d) => d.role === 'KDS');
+  const names = staleDevices
+    .slice(0, 2)
+    .map((d) => `${d.deviceCode} · ${DEVICE_ROLE_SHORT_LABEL[d.role] ?? d.deviceName}`)
+    .join(', ');
+  const extra = staleDevices.length > 2 ? ` (+${staleDevices.length - 2})` : '';
+  return `${staleDevices.length} equipos sin señal: ${names}${extra}${
+    hasKds ? ' · revisa Cocina' : ''
+  }`;
+}
+
 /**
  * Produces a concise user-facing alert when a remote device joins the LAN
- * for the first time or comes back after being unseen for > 90 seconds.
+ * for the first time or comes back after being unseen past the stale threshold.
  */
 export function evaluateDeviceJoinAlert(params: {
   previousDevices: readonly ConnectedLanDevice[];
@@ -34,7 +93,7 @@ export function evaluateDeviceJoinAlert(params: {
   }
 
   const prevMs = Date.parse(prev.lastSeenAt);
-  if (Number.isFinite(prevMs) && nowMs - prevMs >= 90_000) {
+  if (Number.isFinite(prevMs) && nowMs - prevMs >= DEVICE_STALE_THRESHOLD_MS) {
     return {
       id: `rejoin-${incomingDevice.senderId}-${nowMs}`,
       tone: 'success',

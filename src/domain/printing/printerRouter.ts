@@ -5,6 +5,7 @@ import {
   buildEscPosPayload,
   buildStationKitchenTickets,
   encodeEscPosPayloadBase64,
+  type KitchenRoundPrintMode,
 } from './escpos';
 
 export interface KitchenPrintJob {
@@ -125,6 +126,8 @@ export function buildKitchenPrintJobs(params: {
   diningOptionName?: string;
   batchId?: string | null;
   currentDeviceCode?: string;
+  roundPrintMode?: KitchenRoundPrintMode;
+  isReprint?: boolean;
 }): KitchenPrintJob[] {
   const {
     printers,
@@ -134,6 +137,8 @@ export function buildKitchenPrintJobs(params: {
     diningOptionName,
     batchId = null,
     currentDeviceCode,
+    roundPrintMode = 'NEW_ONLY',
+    isReprint = false,
   } = params;
   const stationNameById = new Map(stations.map((s) => [s.id, s.name]));
   const eligiblePrinters =
@@ -164,6 +169,8 @@ export function buildKitchenPrintJobs(params: {
         batchId,
         singleItemPerTicket: printer.printSingleItemPerTicket === true,
         groupIdenticalItems: printer.groupIdenticalKitchenItems === true,
+        roundPrintMode,
+        isReprint,
       });
 
       for (const lines of tickets) {

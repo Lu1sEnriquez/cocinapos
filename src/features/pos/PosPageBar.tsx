@@ -7,6 +7,7 @@ interface PosPageBarProps {
   pages: readonly PosPageConfig[];
   activePageId: string;
   isEditingLayout: boolean;
+  allowManagePages?: boolean;
   onSelectPage: (pageId: string) => void;
   onToggleEditLayout: () => void;
   onCreatePage: () => void;
@@ -16,6 +17,7 @@ export function PosPageBar({
   pages,
   activePageId,
   isEditingLayout,
+  allowManagePages = true,
   onSelectPage,
   onToggleEditLayout,
   onCreatePage,
@@ -84,21 +86,23 @@ export function PosPageBar({
           );
         })}
 
-        <Pressable
-          onPress={onCreatePage}
-          style={({ pressed }) => [
-            styles.addTab,
-            { borderColor: colors.borderStrong },
-            pressed && { backgroundColor: colors.surfaceMuted },
-          ]}>
-          <Plus size={15} color={colors.inkSecondary} />
-          <Text style={[styles.addTabText, { color: colors.inkSecondary }]}>
-            Página
-          </Text>
-        </Pressable>
+        {allowManagePages ? (
+          <Pressable
+            onPress={onCreatePage}
+            style={({ pressed }) => [
+              styles.addTab,
+              { borderColor: colors.borderStrong },
+              pressed && { backgroundColor: colors.surfaceMuted },
+            ]}>
+            <Plus size={15} color={colors.inkSecondary} />
+            <Text style={[styles.addTabText, { color: colors.inkSecondary }]}>
+              Página
+            </Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
-      {isCustomPage && isEditingLayout ? (
+      {allowManagePages && isCustomPage && isEditingLayout ? (
         <Pressable
           onPress={onToggleEditLayout}
           style={({ pressed }) => [

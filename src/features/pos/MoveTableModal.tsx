@@ -43,6 +43,12 @@ export function MoveTableModal({
     null
   );
   const [busy, setBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    kind: 'MERGE' | 'SWAP';
+    targetOrderId: string;
+    targetTableName: string;
+    targetDisplayNumber: string;
+  } | null>(null);
 
   if (!visible || !order) return null;
 
@@ -55,6 +61,7 @@ export function MoveTableModal({
 
   const handleClose = () => {
     setSelectedOccupiedTableId(null);
+    setPendingConfirm(null);
     onClose();
   };
 
@@ -203,7 +210,12 @@ export function MoveTableModal({
                         <Pressable
                           disabled={busy}
                           onPress={() =>
-                            void runAction(() => onMergeIntoOccupied(occupant.id))
+                            setPendingConfirm({
+                              kind: 'MERGE',
+                              targetOrderId: occupant.id,
+                              targetTableName: tbl.name,
+                              targetDisplayNumber: occupant.displayNumber,
+                            })
                           }
                           style={[
                             styles.occupiedActionBtn,
@@ -220,7 +232,12 @@ export function MoveTableModal({
                         <Pressable
                           disabled={busy}
                           onPress={() =>
-                            void runAction(() => onSwapWithOccupied(occupant.id))
+                            setPendingConfirm({
+                              kind: 'SWAP',
+                              targetOrderId: occupant.id,
+                              targetTableName: tbl.name,
+                              targetDisplayNumber: occupant.displayNumber,
+                            })
                           }
                           style={[
                             styles.occupiedActionBtn,
@@ -246,6 +263,67 @@ export function MoveTableModal({
               );
             })}
           </ScrollView>
+
+          {pendingConfirm ? (
+            <View style={styles.confirmOverlay}>
+              <View
+                style={[
+                  styles.confirmCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.confirmTitle, { color: colors.ink }]}>
+                  {pendingConfirm.kind === 'MERGE'
+                    ? `¿Unir cuentas en ${pendingConfirm.targetTableName}?`
+                    : `¿Intercambiar con ${pendingConfirm.targetTableName}?`}
+                </Text>
+                <Text style={[styles.confirmBody, { color: colors.inkSecondary }]}>
+                  {pendingConfirm.kind === 'MERGE'
+                    ? `Todos los artículos de #${order.displayNumber} pasarán a #${pendingConfirm.targetDisplayNumber} (${pendingConfirm.targetTableName}). Esta acción no se puede deshacer.`
+                    : `Se cambiarán de lugar las cuentas #${order.displayNumber} y #${pendingConfirm.targetDisplayNumber} (${pendingConfirm.targetTableName}).`}
+                </Text>
+                <View style={styles.confirmActions}>
+                  <Pressable
+                    disabled={busy}
+                    onPress={() => setPendingConfirm(null)}
+                    style={[
+                      styles.confirmCancelBtn,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}>
+                    <Text style={[styles.confirmCancelText, { color: colors.ink }]}>
+                      Cancelar
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={busy}
+                    onPress={() => {
+                      const snap = pendingConfirm;
+                      setPendingConfirm(null);
+                      if (snap.kind === 'MERGE' && onMergeIntoOccupied) {
+                        void runAction(() => onMergeIntoOccupied(snap.targetOrderId));
+                      } else if (snap.kind === 'SWAP' && onSwapWithOccupied) {
+                        void runAction(() => onSwapWithOccupied(snap.targetOrderId));
+                      }
+                    }}
+                    style={[
+                      styles.confirmOkBtn,
+                      { backgroundColor: colors.primary },
+                    ]}>
+                    <Text style={styles.confirmOkText}>
+                      {pendingConfirm.kind === 'MERGE'
+                        ? 'Sí, unir'
+                        : 'Sí, intercambiar'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
       </ModalSafeBackdrop>
     </Modal>
@@ -368,5 +446,55 @@ const styles = StyleSheet.create({
   occupiedActionSecondaryText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  confirmOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 30, 0.52)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    zIndex: 20,
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+  },
+  confirmTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  confirmBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmCancelBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  confirmCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  confirmOkBtn: {
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
+  confirmOkText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

@@ -353,6 +353,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const isGeneralDirty =
     draftLayout.operationMode !== posLayoutPrefs.operationMode ||
     draftLayout.enableWaiterMode !== posLayoutPrefs.enableWaiterMode ||
+    Boolean(draftLayout.allowWaiterCheckout) !== Boolean(posLayoutPrefs.allowWaiterCheckout) ||
     draftLayout.enableDeliveryBoard !== posLayoutPrefs.enableDeliveryBoard ||
     draftLayout.enableSeatSelection !== posLayoutPrefs.enableSeatSelection ||
     draftLayout.enableCardTips !== posLayoutPrefs.enableCardTips ||
@@ -472,6 +473,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
       updatePosLayoutPrefs({
         operationMode: draftLayout.operationMode,
         enableWaiterMode: draftLayout.enableWaiterMode,
+        allowWaiterCheckout: Boolean(draftLayout.allowWaiterCheckout),
         enableDeliveryBoard: draftLayout.enableDeliveryBoard,
         enableSeatSelection: draftLayout.enableSeatSelection,
         enableCardTips: draftLayout.enableCardTips,
@@ -526,6 +528,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         patchDraftLayout({
           operationMode: DEFAULT_POS_LAYOUT_PREFS.operationMode,
           enableWaiterMode: DEFAULT_POS_LAYOUT_PREFS.enableWaiterMode,
+          allowWaiterCheckout: DEFAULT_POS_LAYOUT_PREFS.allowWaiterCheckout,
           enableDeliveryBoard: DEFAULT_POS_LAYOUT_PREFS.enableDeliveryBoard,
           enableSeatSelection: DEFAULT_POS_LAYOUT_PREFS.enableSeatSelection,
           enableCardTips: DEFAULT_POS_LAYOUT_PREFS.enableCardTips,
@@ -1851,6 +1854,30 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 />
               </View>
 
+              {draftLayout.enableWaiterMode ? (
+                <>
+                  <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchInfo}>
+                      <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                        Permitir cobrar en modo Mesero
+                      </Text>
+                      <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                        Habilita el botón «Cobrar» en la estación Mesero para cerrar mesas
+                        sin pasar por caja. Déjalo apagado si solo Caja cobra.
+                      </Text>
+                    </View>
+                    <Switch
+                      value={Boolean(draftLayout.allowWaiterCheckout)}
+                      onValueChange={(v) =>
+                        patchDraftLayout({ allowWaiterCheckout: v })
+                      }
+                      color={colors.primary}
+                    />
+                  </View>
+                </>
+              ) : null}
+
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
               <View style={styles.switchRow}>
@@ -2106,27 +2133,31 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 />
               </View>
 
-              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+              {posLayoutPrefs.enableFloorMap ? (
+                <>
+                  <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Dibujar sillas alrededor (opcional)
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Apagado por defecto para que las mesas sean más amplias y fáciles de
-                    leer en celular.
-                  </Text>
-                </View>
-                <Switch
-                  value={posLayoutPrefs.showFloorChairs}
-                  onValueChange={(v) => {
-                    updatePosLayoutPrefs({ showFloorChairs: v });
-                    patchDraftLayout({ showFloorChairs: v });
-                  }}
-                  color={colors.primary}
-                />
-              </View>
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchInfo}>
+                      <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                        Dibujar sillas alrededor (opcional)
+                      </Text>
+                      <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                        Apagado por defecto para que las mesas sean más amplias y fáciles de
+                        leer en celular.
+                      </Text>
+                    </View>
+                    <Switch
+                      value={posLayoutPrefs.showFloorChairs}
+                      onValueChange={(v) => {
+                        updatePosLayoutPrefs({ showFloorChairs: v });
+                        patchDraftLayout({ showFloorChairs: v });
+                      }}
+                      color={colors.primary}
+                    />
+                  </View>
+                </>
+              ) : null}
             </View>
 
             <View
@@ -2134,12 +2165,29 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 styles.panel,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
-              <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                Mesas configuradas ({catalog.tables.length})
-              </Text>
+              <View style={styles.switchInfo}>
+                <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                  Mesas configuradas ({catalog.tables.length})
+                </Text>
+                <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                  {posLayoutPrefs.enableFloorMap
+                    ? 'Lista rápida para editar o eliminar mesas. Para acomodarlas visualmente usa «Ver y editar croquis».'
+                    : 'Usa las flechas para ordenar cómo aparecen las tarjetas en Mesas y TPV.'}
+                </Text>
+              </View>
+
+              {catalog.tables.length === 0 ? (
+                <Text style={[styles.prodMeta, { color: colors.inkMuted }]}>
+                  Aún no hay mesas. Toca «Nueva mesa» para agregar la primera.
+                </Text>
+              ) : null}
+
               {catalog.tables.map((tbl, tblIdx) => {
                 const tblAccent = tbl.color ?? colors.primary;
                 const isRound = tbl.shape === 'ROUND' || tbl.shape === 'OVAL';
+                const roomName =
+                  floorRooms.find((r) => r.id === tbl.roomId)?.name ??
+                  (tbl.zone || 'Sala');
                 const shapeLabel =
                   tbl.shape === 'ROUND'
                     ? 'Redonda'
@@ -2177,31 +2225,39 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         <Text
                           style={[styles.prodMeta, { color: colors.inkSecondary }]}
                           numberOfLines={1}>
-                          {tbl.zone || 'Sala'} · {shapeLabel}
+                          {roomName} · {shapeLabel}
                         </Text>
                       </View>
                     </View>
                     <View style={styles.tableRowActions}>
-                      <Pressable
-                        disabled={tblIdx === 0}
-                        onPress={() => moveTableOrder(tbl.id, 'UP')}
-                        style={[
-                          styles.orderBtn,
-                          { borderColor: colors.borderStrong },
-                          tblIdx === 0 && { opacity: 0.35 },
-                        ]}>
-                        <ChevronUp size={15} color={colors.inkSecondary} />
-                      </Pressable>
-                      <Pressable
-                        disabled={tblIdx === catalog.tables.length - 1}
-                        onPress={() => moveTableOrder(tbl.id, 'DOWN')}
-                        style={[
-                          styles.orderBtn,
-                          { borderColor: colors.borderStrong },
-                          tblIdx === catalog.tables.length - 1 && { opacity: 0.35 },
-                        ]}>
-                        <ChevronDown size={15} color={colors.inkSecondary} />
-                      </Pressable>
+                      {!posLayoutPrefs.enableFloorMap ? (
+                        <>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Subir ${tbl.name}`}
+                            disabled={tblIdx === 0}
+                            onPress={() => moveTableOrder(tbl.id, 'UP')}
+                            style={[
+                              styles.orderBtn,
+                              { borderColor: colors.borderStrong },
+                              tblIdx === 0 && { opacity: 0.35 },
+                            ]}>
+                            <ChevronUp size={15} color={colors.inkSecondary} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Bajar ${tbl.name}`}
+                            disabled={tblIdx === catalog.tables.length - 1}
+                            onPress={() => moveTableOrder(tbl.id, 'DOWN')}
+                            style={[
+                              styles.orderBtn,
+                              { borderColor: colors.borderStrong },
+                              tblIdx === catalog.tables.length - 1 && { opacity: 0.35 },
+                            ]}>
+                            <ChevronDown size={15} color={colors.inkSecondary} />
+                          </Pressable>
+                        </>
+                      ) : null}
                       <Pressable
                         onPress={() => {
                           setEditingTableId(tbl.id);
@@ -2216,17 +2272,33 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         </Text>
                       </Pressable>
                       <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Eliminar ${tbl.name}`}
                         onPress={() => {
-                          try {
-                            deleteTable(tbl.id);
-                            setToast('Mesa eliminada');
-                          } catch (err) {
-                            setToast(
-                              err instanceof Error
-                                ? err.message
-                                : 'No se pudo eliminar la mesa'
-                            );
-                          }
+                          showAppAlert({
+                            title: `¿Eliminar «${tbl.name}»?`,
+                            message:
+                              'Se quitará de su sala y del croquis. No se puede eliminar si tiene una cuenta abierta.',
+                            buttons: [
+                              { text: 'Cancelar', style: 'cancel' },
+                              {
+                                text: 'Eliminar',
+                                style: 'destructive',
+                                onPress: () => {
+                                  try {
+                                    deleteTable(tbl.id);
+                                    setToast(`Mesa «${tbl.name}» eliminada`);
+                                  } catch (err) {
+                                    setToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'No se pudo eliminar la mesa'
+                                    );
+                                  }
+                                },
+                              },
+                            ],
+                          });
                         }}
                         style={[
                           styles.deleteIconBtn,
@@ -2420,7 +2492,12 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               patchDraftLayout({ thermalPaperWidth: w });
             }}
             autoPrintKitchenOnSend={autoPrintKitchenOnSend}
+            kitchenRoundPrintMode={posLayoutPrefs.kitchenRoundPrintMode ?? 'NEW_ONLY'}
             onToggleAutoPrintKitchen={setAutoPrintKitchenOnSend}
+            onChangeKitchenRoundPrintMode={(mode) => {
+              updatePosLayoutPrefs({ kitchenRoundPrintMode: mode });
+              patchDraftLayout({ kitchenRoundPrintMode: mode });
+            }}
             onAddPrinter={addPrinter}
             onUpdatePrinter={updatePrinter}
             onDeletePrinter={deletePrinter}

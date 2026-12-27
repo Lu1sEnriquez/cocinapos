@@ -2,7 +2,11 @@ import type { PrinterConfig } from '@/data/device-config/schemas';
 import type { PinSecuritySettings, StaffMember } from '@/domain/auth/pinAuth';
 import type { OnlineMenuConfig } from '@/domain/online-menu/onlineMenu';
 import type { TaxChargeRule } from '@/domain/pricing/taxCharges';
-import type { ThermalPaperWidth, ThermalTicketPaymentInfo } from '@/domain/printing/escpos';
+import type {
+  KitchenRoundPrintMode,
+  ThermalPaperWidth,
+  ThermalTicketPaymentInfo,
+} from '@/domain/printing/escpos';
 import type {
   ThermalLogoMode,
   ThermalLogoRaster,
@@ -84,6 +88,7 @@ export interface PosLayoutPrefs {
   enableSeatSelection: boolean;
   enableCourses: boolean;
   enableWaiterMode: boolean;
+  allowWaiterCheckout?: boolean;
   enableDeliveryBoard: boolean;
   enableCardTips: boolean;
   enableSounds: boolean;
@@ -92,6 +97,7 @@ export interface PosLayoutPrefs {
   floorMapCols: number;
   floorMapRows: number;
   thermalPaperWidth: ThermalPaperWidth;
+  kitchenRoundPrintMode?: KitchenRoundPrintMode;
 }
 
 export interface PersistedOrderRecord {
