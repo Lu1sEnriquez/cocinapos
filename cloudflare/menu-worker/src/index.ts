@@ -25,6 +25,9 @@ export interface OnlineMenuStore {
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders?: boolean;
+  themePreset?: 'BISTRO_LIGHT' | 'TAQUERIA_WARM' | 'FRESH_BOTANICAL' | 'NOCTURNE_DARK';
+  layoutMode?: 'LIST' | 'GRID';
+  promoBannerText?: string;
 }
 
 export interface OnlineMenuCategory {
@@ -60,6 +63,9 @@ export interface OnlineMenuModifierOption {
   name: string;
   priceDeltaCents: number;
   triggersGroupId?: string;
+  iconName?: string | null;
+  isAllergy?: boolean;
+  isDefault?: boolean;
 }
 
 export interface OnlineMenuModifierGroup {

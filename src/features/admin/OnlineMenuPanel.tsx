@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,12 +9,15 @@ import {
   ExternalLink,
   Globe,
   KeyRound,
+  LayoutGrid,
+  List,
   MessageSquare,
   Palette,
   Printer,
   QrCode,
   Save,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -44,15 +48,22 @@ import {
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuQrStyle,
+  normalizeOnlineMenuLayoutMode,
+  normalizeOnlineMenuThemePreset,
+  ONLINE_MENU_THEME_PRESETS,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
+  type OnlineMenuLayoutMode,
   type OnlineMenuQrStyle,
+  type OnlineMenuThemePreset,
   type QrDotStyle,
   type QrEyeStyle,
 } from '@/domain/online-menu/onlineMenu';
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
+import { formatCurrencyCents } from '@/utils/format';
+import { resolveProductImageSource } from '@/utils/productImage';
 import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
 import { StyledQrCode } from './StyledQrCode';
 
@@ -77,7 +88,7 @@ const QR_COLOR_PRESETS: { color: string; label: string }[] = [
   { color: '#4338CA', label: 'Índigo' },
 ];
 
-type ActiveSubModal = 'NONE' | 'DATA' | 'QR' | 'CONNECTION';
+type ActiveSubModal = 'NONE' | 'APPEARANCE' | 'DATA' | 'QR' | 'CONNECTION';
 
 interface OnlineMenuPanelProps {
   config: OnlineMenuConfig;
@@ -148,6 +159,17 @@ export function OnlineMenuPanel({
 
   const [activeModal, setActiveModal] = useState<ActiveSubModal>('NONE');
   const [publishing, setPublishing] = useState(false);
+
+  // Sub-modal 0: Appearance, Promos & Live Preview draft
+  const [themePresetDraft, setThemePresetDraft] = useState<OnlineMenuThemePreset>(() =>
+    normalizeOnlineMenuThemePreset(config.themePreset)
+  );
+  const [layoutModeDraft, setLayoutModeDraft] = useState<OnlineMenuLayoutMode>(() =>
+    normalizeOnlineMenuLayoutMode(config.layoutMode)
+  );
+  const [promoBannerDraft, setPromoBannerDraft] = useState(
+    config.promoBannerText ?? ''
+  );
 
   // Sub-modal 1: Public data & WhatsApp channels draft
   const [slugInput, setSlugInput] = useState(config.slug);
@@ -233,6 +255,43 @@ export function OnlineMenuPanel({
   const canPublish = hasLicense && hasValidSlug && snapshotPreview.ok && !publishing;
   const sizeKb = Math.max(1, Math.ceil(snapshotPreview.bytes / 1024));
   const maxKb = Math.floor(MAX_ONLINE_MENU_BYTES / 1000);
+
+  const savedThemePreset = normalizeOnlineMenuThemePreset(config.themePreset);
+  const savedLayoutMode = normalizeOnlineMenuLayoutMode(config.layoutMode);
+  const savedThemeMeta =
+    ONLINE_MENU_THEME_PRESETS.find((t) => t.id === savedThemePreset) ??
+    ONLINE_MENU_THEME_PRESETS[0];
+
+  const previewThemeMeta =
+    ONLINE_MENU_THEME_PRESETS.find((t) => t.id === themePresetDraft) ??
+    ONLINE_MENU_THEME_PRESETS[0];
+
+  const previewSampleProducts = useMemo(() => {
+    if (!snapshotPreview.ok) return [];
+    return snapshotPreview.snapshot.products.slice(0, 4);
+  }, [snapshotPreview]);
+
+  const previewCategories = useMemo(() => {
+    if (!snapshotPreview.ok) return [];
+    return snapshotPreview.snapshot.categories.slice(0, 4);
+  }, [snapshotPreview]);
+
+  const openAppearanceModal = () => {
+    setThemePresetDraft(savedThemePreset);
+    setLayoutModeDraft(savedLayoutMode);
+    setPromoBannerDraft(config.promoBannerText ?? '');
+    setActiveModal('APPEARANCE');
+  };
+
+  const handleSaveAppearanceModal = () => {
+    onSaveConfig({
+      themePreset: themePresetDraft,
+      layoutMode: layoutModeDraft,
+      promoBannerText: promoBannerDraft.trim().slice(0, 160),
+    });
+    setActiveModal('NONE');
+    onToast('Estilo y promoción guardados (recuerda publicar cambios)');
+  };
 
   const openDataModal = () => {
     setSlugInput(config.slug);
@@ -668,6 +727,29 @@ export function OnlineMenuPanel({
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}>
         <Pressable
+          onPress={openAppearanceModal}
+          style={({ pressed }) => [
+            styles.menuRow,
+            pressed && { backgroundColor: colors.surfaceSubtle },
+          ]}>
+          <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+            <Sparkles size={18} color={colors.primary} />
+          </View>
+          <View style={styles.menuRowBody}>
+            <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+              Estilo, promos y vista previa
+            </Text>
+            <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
+              {savedThemeMeta.label} · {savedLayoutMode === 'GRID' ? 'Cuadrícula' : 'Lista'}
+              {config.promoBannerText?.trim() ? ' · Con cintillo promo' : ''}
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.inkMuted} />
+        </Pressable>
+
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+        <Pressable
           onPress={openDataModal}
           style={({ pressed }) => [
             styles.menuRow,
@@ -737,6 +819,403 @@ export function OnlineMenuPanel({
           <ChevronRight size={18} color={colors.inkMuted} />
         </Pressable>
       </View>
+
+      {/* SUB-MODAL 0: Style, Promo Banner & Live Preview */}
+      {renderModalShell(
+        activeModal === 'APPEARANCE',
+        'Estilo, promos y vista previa',
+        'Elige cómo verán tus clientes la carta digital antes de publicarla.',
+        <View style={styles.modalStack}>
+          {/* Live Interactive Phone Mockup */}
+          <View
+            style={[
+              styles.phoneFrame,
+              {
+                backgroundColor: previewThemeMeta.bgColor,
+                borderColor: colors.borderStrong,
+              },
+            ]}>
+            <View
+              style={[
+                styles.phoneCover,
+                { backgroundColor: previewThemeMeta.primaryColor },
+              ]}>
+              {previewSampleProducts[0]?.imageUrl ? (
+                <Image
+                  source={resolveProductImageSource(previewSampleProducts[0].imageUrl)}
+                  style={styles.phoneCoverImg}
+                  contentFit="cover"
+                />
+              ) : null}
+              <View style={styles.phoneCoverOverlay} />
+            </View>
+
+            <View
+              style={[
+                styles.phoneHeroCard,
+                {
+                  backgroundColor: previewThemeMeta.surfaceColor,
+                  borderColor: previewThemeMeta.isDark
+                    ? 'rgba(255,255,255,0.12)'
+                    : 'rgba(0,0,0,0.08)',
+                },
+              ]}>
+              <Text
+                style={[styles.phoneStoreName, { color: previewThemeMeta.inkColor }]}
+                numberOfLines={1}>
+                {storeProfile.organizationName}
+              </Text>
+              <Text
+                style={[styles.phoneStoreSub, { color: previewThemeMeta.primaryColor }]}
+                numberOfLines={1}>
+                {storeProfile.storeName} ·{' '}
+                {config.businessHours || 'Abierto hoy'}
+              </Text>
+
+              {promoBannerDraft.trim().length > 0 ? (
+                <View
+                  style={[
+                    styles.phonePromoRibbon,
+                    { backgroundColor: `${previewThemeMeta.accentColor}22` },
+                  ]}>
+                  <View
+                    style={[
+                      styles.phonePromoBadge,
+                      { backgroundColor: previewThemeMeta.accentColor },
+                    ]}>
+                    <Text style={styles.phonePromoBadgeText}>PROMO</Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.phonePromoText,
+                      { color: previewThemeMeta.inkColor },
+                    ]}
+                    numberOfLines={2}>
+                    {promoBannerDraft.trim()}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.phoneCtaRow}>
+                {config.enableWhatsappCart ? (
+                  <View style={styles.phoneWaPill}>
+                    <Text style={styles.phoneWaPillText}>Pedir por WhatsApp</Text>
+                  </View>
+                ) : null}
+                <View
+                  style={[
+                    styles.phoneCatPillActive,
+                    { backgroundColor: previewThemeMeta.primaryColor },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.phoneCatPillText,
+                      { color: previewThemeMeta.isDark ? '#111113' : '#FFFFFF' },
+                    ]}>
+                    Todos
+                  </Text>
+                </View>
+                {previewCategories.slice(0, 2).map((cat) => (
+                  <View
+                    key={cat.id}
+                    style={[
+                      styles.phoneCatPill,
+                      {
+                        borderColor: previewThemeMeta.isDark
+                          ? 'rgba(255,255,255,0.16)'
+                          : 'rgba(0,0,0,0.1)',
+                      },
+                    ]}>
+                    <View
+                      style={[styles.phoneCatDot, { backgroundColor: cat.color }]}
+                    />
+                    <Text
+                      style={[
+                        styles.phoneCatPillText,
+                        { color: previewThemeMeta.mutedColor },
+                      ]}
+                      numberOfLines={1}>
+                      {cat.name}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            <View
+              style={
+                layoutModeDraft === 'GRID'
+                  ? styles.phoneGridWrap
+                  : styles.phoneListWrap
+              }>
+              {previewSampleProducts.slice(0, layoutModeDraft === 'GRID' ? 4 : 3).map((item) => {
+                const imgSource = resolveProductImageSource(item.imageUrl);
+                const priceCents = item.variants[0]?.priceCents ?? 0;
+                const hasMods = item.modifierGroupIds.length > 0;
+                return layoutModeDraft === 'GRID' ? (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.phoneGridCard,
+                      {
+                        backgroundColor: previewThemeMeta.surfaceColor,
+                        borderColor: previewThemeMeta.isDark
+                          ? 'rgba(255,255,255,0.12)'
+                          : 'rgba(0,0,0,0.08)',
+                      },
+                    ]}>
+                    {imgSource ? (
+                      <Image
+                        source={imgSource}
+                        style={styles.phoneGridImg}
+                        contentFit="cover"
+                      />
+                    ) : null}
+                    <View style={styles.phoneGridBody}>
+                      <Text
+                        style={[
+                          styles.phoneItemTitle,
+                          { color: previewThemeMeta.inkColor },
+                        ]}
+                        numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.phoneItemPrice,
+                          { color: previewThemeMeta.primaryColor },
+                        ]}>
+                        {formatCurrencyCents(priceCents)}
+                      </Text>
+                    </View>
+                  </View>
+                ) : (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.phoneListRow,
+                      {
+                        backgroundColor: previewThemeMeta.surfaceColor,
+                        borderColor: previewThemeMeta.isDark
+                          ? 'rgba(255,255,255,0.12)'
+                          : 'rgba(0,0,0,0.08)',
+                      },
+                    ]}>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <Text
+                          style={[
+                            styles.phoneItemTitle,
+                            { color: previewThemeMeta.inkColor },
+                          ]}
+                          numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        {item.productType === 'COMBO' ? (
+                          <View
+                            style={[
+                              styles.phoneMiniCombo,
+                              { backgroundColor: `${previewThemeMeta.accentColor}22` },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.phoneMiniComboText,
+                                { color: previewThemeMeta.accentColor },
+                              ]}>
+                              COMBO
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {hasMods ? (
+                        <View style={styles.phoneModTagsRow}>
+                          <View style={[styles.phoneModTag, { backgroundColor: '#EA580C1F' }]}>
+                            <Text style={[styles.phoneModTagText, { color: '#C2410C' }]}>
+                              Personalizable
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.phoneItemPrice,
+                          { color: previewThemeMeta.inkColor },
+                        ]}>
+                        {formatCurrencyCents(priceCents)}
+                      </Text>
+                    </View>
+                    {imgSource ? (
+                      <Image
+                        source={imgSource}
+                        style={styles.phoneListThumb}
+                        contentFit="cover"
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Theme Presets */}
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Paleta y estilo del menú
+            </Text>
+            <View style={styles.themeGrid}>
+              {ONLINE_MENU_THEME_PRESETS.map((preset) => {
+                const active = themePresetDraft === preset.id;
+                return (
+                  <Pressable
+                    key={preset.id}
+                    onPress={() => setThemePresetDraft(preset.id)}
+                    style={[
+                      styles.themeOptionCard,
+                      {
+                        backgroundColor: active
+                          ? colors.primarySoft
+                          : colors.surfaceSubtle,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}>
+                    <View style={styles.themeSwatchesRow}>
+                      <View
+                        style={[
+                          styles.themeSwatchCircle,
+                          {
+                            backgroundColor: preset.bgColor,
+                            borderColor: colors.borderStrong,
+                          },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.themeSwatchCircle,
+                          { backgroundColor: preset.primaryColor },
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.themeSwatchCircle,
+                          { backgroundColor: preset.accentColor },
+                        ]}
+                      />
+                    </View>
+                    <Text
+                      style={[
+                        styles.themeOptionTitle,
+                        { color: active ? colors.primary : colors.ink },
+                      ]}>
+                      {preset.label}
+                    </Text>
+                    <Text
+                      style={[styles.themeOptionSub, { color: colors.inkSecondary }]}
+                      numberOfLines={2}>
+                      {preset.description}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Layout Mode */}
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Formato inicial del catálogo
+            </Text>
+            <View style={styles.optionRow}>
+              <Pressable
+                onPress={() => setLayoutModeDraft('LIST')}
+                style={[
+                  styles.layoutChoiceBtn,
+                  {
+                    backgroundColor:
+                      layoutModeDraft === 'LIST'
+                        ? colors.primary
+                        : colors.surfaceSubtle,
+                    borderColor:
+                      layoutModeDraft === 'LIST'
+                        ? colors.primary
+                        : colors.borderStrong,
+                  },
+                ]}>
+                <List
+                  size={15}
+                  color={layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink}
+                />
+                <Text
+                  style={[
+                    styles.layoutChoiceText,
+                    { color: layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink },
+                  ]}>
+                  Lista (Recomendado)
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setLayoutModeDraft('GRID')}
+                style={[
+                  styles.layoutChoiceBtn,
+                  {
+                    backgroundColor:
+                      layoutModeDraft === 'GRID'
+                        ? colors.primary
+                        : colors.surfaceSubtle,
+                    borderColor:
+                      layoutModeDraft === 'GRID'
+                        ? colors.primary
+                        : colors.borderStrong,
+                  },
+                ]}>
+                <LayoutGrid
+                  size={15}
+                  color={layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink}
+                />
+                <Text
+                  style={[
+                    styles.layoutChoiceText,
+                    { color: layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink },
+                  ]}>
+                  Cuadrícula
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Promo Ribbon Text */}
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Cintillo de promoción (opcional)
+            </Text>
+            <TextInput
+              value={promoBannerDraft}
+              onChangeText={setPromoBannerDraft}
+              maxLength={160}
+              placeholder="Ej. 🔥 Combo 3 Tacos + Agua por $120 · Pide por WhatsApp"
+              placeholderTextColor={colors.inkMuted}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
+              Aparece destacado arriba de la carta. Déjalo vacío para ocultarlo.
+            </Text>
+          </View>
+        </View>,
+        <Pressable
+          onPress={handleSaveAppearanceModal}
+          style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
+          <Save size={16} color="#FFFFFF" />
+          <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+            Guardar estilo y promos
+          </Text>
+        </Pressable>
+      )}
 
       {/* SUB-MODAL 1: Public Store Data & WhatsApp */}
       {renderModalShell(
@@ -1899,6 +2378,230 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   actionBtnTextDark: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  phoneFrame: {
+    borderRadius: 18,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+    paddingBottom: 12,
+  },
+  phoneCover: {
+    height: 62,
+    width: '100%',
+    position: 'relative',
+  },
+  phoneCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  phoneCoverOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  phoneHeroCard: {
+    marginHorizontal: 10,
+    marginTop: -22,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 5,
+  },
+  phoneStoreName: {
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  phoneStoreSub: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  phonePromoRibbon: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginTop: 2,
+  },
+  phonePromoBadge: {
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+  },
+  phonePromoBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 8.5,
+    fontWeight: '900',
+  },
+  phonePromoText: {
+    flex: 1,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  phoneCtaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
+  phoneWaPill: {
+    backgroundColor: '#16A34A',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  phoneWaPillText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  phoneCatPillActive: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  phoneCatPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    maxWidth: 96,
+  },
+  phoneCatDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+  },
+  phoneCatPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  phoneListWrap: {
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    gap: 7,
+  },
+  phoneListRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+    padding: 8,
+  },
+  phoneListThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+  },
+  phoneGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+  },
+  phoneGridCard: {
+    width: '48%',
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  phoneGridImg: {
+    width: '100%',
+    height: 54,
+  },
+  phoneGridBody: {
+    padding: 7,
+    gap: 2,
+  },
+  phoneItemTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  phoneItemPrice: {
+    fontSize: 11.5,
+    fontWeight: '900',
+  },
+  phoneMiniCombo: {
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  phoneMiniComboText: {
+    fontSize: 8.5,
+    fontWeight: '900',
+  },
+  phoneModTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  phoneModTag: {
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  phoneModTagText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  themeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  themeOptionCard: {
+    width: '48%',
+    minWidth: 140,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    padding: 10,
+    gap: 4,
+  },
+  themeSwatchesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 2,
+  },
+  themeSwatchCircle: {
+    width: 14,
+    height: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  themeOptionTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  themeOptionSub: {
+    fontSize: 11,
+    lineHeight: 14.5,
+  },
+  layoutChoiceBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+  },
+  layoutChoiceText: {
     fontSize: 12.5,
     fontWeight: '800',
   },

@@ -14,6 +14,98 @@ export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por W
 export type QrDotStyle = 'SQUARE' | 'ROUNDED' | 'DOTS';
 export type QrEyeStyle = 'SQUARE' | 'ROUNDED' | 'CIRCLE';
 
+export type OnlineMenuThemePreset =
+  | 'BISTRO_LIGHT'
+  | 'TAQUERIA_WARM'
+  | 'FRESH_BOTANICAL'
+  | 'NOCTURNE_DARK';
+
+export type OnlineMenuLayoutMode = 'LIST' | 'GRID';
+
+export interface OnlineMenuThemeMeta {
+  id: OnlineMenuThemePreset;
+  label: string;
+  description: string;
+  isDark: boolean;
+  bgColor: string;
+  surfaceColor: string;
+  inkColor: string;
+  mutedColor: string;
+  primaryColor: string;
+  accentColor: string;
+}
+
+export const ONLINE_MENU_THEME_PRESETS: readonly OnlineMenuThemeMeta[] = [
+  {
+    id: 'BISTRO_LIGHT',
+    label: 'Bistró Claro',
+    description: 'Blanco limpio tipo Uber Eats que resalta las fotos',
+    isDark: false,
+    bgColor: '#FAF9F6',
+    surfaceColor: '#FFFFFF',
+    inkColor: '#18181B',
+    mutedColor: '#71717A',
+    primaryColor: '#0F4C5C',
+    accentColor: '#EA580C',
+  },
+  {
+    id: 'TAQUERIA_WARM',
+    label: 'Taquería Cálida',
+    description: 'Crema artesanal con acentos fuego y terracota',
+    isDark: false,
+    bgColor: '#FFF8F1',
+    surfaceColor: '#FFFFFF',
+    inkColor: '#231710',
+    mutedColor: '#7C5D4B',
+    primaryColor: '#C2410C',
+    accentColor: '#D97706',
+  },
+  {
+    id: 'FRESH_BOTANICAL',
+    label: 'Fresco & Café',
+    description: 'Verde salvia moderno ideal para cafés y bowls',
+    isDark: false,
+    bgColor: '#F5FAF7',
+    surfaceColor: '#FFFFFF',
+    inkColor: '#12261E',
+    mutedColor: '#4E6B5E',
+    primaryColor: '#15803D',
+    accentColor: '#0D9488',
+  },
+  {
+    id: 'NOCTURNE_DARK',
+    label: 'Nocturno Bar',
+    description: 'Carbón elegante con acentos ámbar para bares y grill',
+    isDark: true,
+    bgColor: '#111113',
+    surfaceColor: '#1B1B1F',
+    inkColor: '#F7F7F5',
+    mutedColor: '#A1A1AA',
+    primaryColor: '#F59E0B',
+    accentColor: '#EA580C',
+  },
+] as const;
+
+export function normalizeOnlineMenuThemePreset(
+  raw?: string | null
+): OnlineMenuThemePreset {
+  if (
+    raw === 'BISTRO_LIGHT' ||
+    raw === 'TAQUERIA_WARM' ||
+    raw === 'FRESH_BOTANICAL' ||
+    raw === 'NOCTURNE_DARK'
+  ) {
+    return raw;
+  }
+  return 'BISTRO_LIGHT';
+}
+
+export function normalizeOnlineMenuLayoutMode(
+  raw?: string | null
+): OnlineMenuLayoutMode {
+  return raw === 'GRID' ? 'GRID' : 'LIST';
+}
+
 export interface OnlineMenuQrStyle {
   dotStyle: QrDotStyle;
   eyeStyle: QrEyeStyle;
@@ -48,6 +140,9 @@ export interface OnlineMenuConfig {
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders?: boolean;
+  themePreset?: OnlineMenuThemePreset;
+  layoutMode?: OnlineMenuLayoutMode;
+  promoBannerText?: string;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
   qrStyle?: OnlineMenuQrStyle;
@@ -65,6 +160,9 @@ export interface OnlineMenuStoreInfo {
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
   allowTableWhatsappOrders: boolean;
+  themePreset: OnlineMenuThemePreset;
+  layoutMode: OnlineMenuLayoutMode;
+  promoBannerText: string;
 }
 
 export interface OnlineMenuCategory {
@@ -100,6 +198,9 @@ export interface OnlineMenuModifierOption {
   name: string;
   priceDeltaCents: number;
   triggersGroupId: string | null;
+  iconName?: string | null;
+  isAllergy?: boolean;
+  isDefault?: boolean;
 }
 
 export interface OnlineMenuModifierGroup {
@@ -206,8 +307,12 @@ function sanitizeImageForPublicWeb(rawUrl: string | null | undefined): {
     return { url: null, skipped: true };
   }
 
-  // Bundled native/app asset URIs (e.g. asset://taco-asada) cannot be loaded by public browsers.
+  // Bundled app catalog asset keys (e.g. asset://taco-asada) resolve to hosted demo assets on the web menu.
   if (lower.startsWith('asset://')) {
+    const assetSlug = trimmed.slice('asset://'.length).trim().toLowerCase();
+    if (/^[a-z0-9-]+$/.test(assetSlug)) {
+      return { url: `asset://${assetSlug}`, skipped: false };
+    }
     return { url: null, skipped: false };
   }
 
@@ -289,6 +394,9 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     enableWhatsappCart: true,
     allowDeliveryOrders: true,
     allowTableWhatsappOrders: false,
+    themePreset: 'BISTRO_LIGHT',
+    layoutMode: 'LIST',
+    promoBannerText: '',
     lastPublishedAt: null,
     lastPublishedUrl: null,
     qrStyle: { ...DEFAULT_ONLINE_MENU_QR_STYLE },
@@ -341,6 +449,12 @@ export function mergeOnlineMenuConfig(
       partial.allowDeliveryOrders ?? defaults.allowDeliveryOrders,
     allowTableWhatsappOrders:
       partial.allowTableWhatsappOrders ?? false,
+    themePreset: normalizeOnlineMenuThemePreset(partial.themePreset),
+    layoutMode: normalizeOnlineMenuLayoutMode(partial.layoutMode),
+    promoBannerText:
+      typeof partial.promoBannerText === 'string'
+        ? partial.promoBannerText.slice(0, 160)
+        : defaults.promoBannerText ?? '',
     lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
     lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
     qrStyle: mergeOnlineMenuQrStyle(partial.qrStyle),
@@ -664,6 +778,9 @@ export function buildOnlineMenuSnapshot(params: {
           name: mod.name,
           priceDeltaCents: mod.priceDeltaCents,
           triggersGroupId: mod.triggersGroupId ?? null,
+          iconName: mod.iconName ?? null,
+          isAllergy: Boolean(mod.isAllergy),
+          isDefault: Boolean(mod.isDefault),
         }));
 
       return {
@@ -705,6 +822,9 @@ export function buildOnlineMenuSnapshot(params: {
       enableWhatsappCart: Boolean(config.enableWhatsappCart),
       allowDeliveryOrders: Boolean(config.allowDeliveryOrders),
       allowTableWhatsappOrders: Boolean(config.allowTableWhatsappOrders),
+      themePreset: normalizeOnlineMenuThemePreset(config.themePreset),
+      layoutMode: normalizeOnlineMenuLayoutMode(config.layoutMode),
+      promoBannerText: (config.promoBannerText ?? '').trim().slice(0, 160),
     },
     categories,
     products,

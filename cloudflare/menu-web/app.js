@@ -11,185 +11,304 @@
     window.COCINA_MENU_CONFIG || {},
   );
 
-  // Built-in demo snapshot conforming to COCINA_WEB_MENU_V1 for instant local or Pages preview.
+  // Authentic Taquería demo snapshot with real product photos & nested modifiers.
   var DEMO_SNAPSHOT = {
     protocol: 'COCINA_WEB_MENU_V1',
-    slug: 'demo-bistro',
+    slug: 'taqueria-el-buen-sabor',
     publishedAt: new Date().toISOString(),
     store: {
-      name: 'Bistró La Brasa',
+      name: 'Taquería El Buen Sabor',
       branchName: 'Sucursal Centro',
-      address: 'Av. Reforma 240, Col. Centro',
-      phone: '+52 55 1234 5678',
-      whatsappPhone: '5215512345678',
-      businessHours: 'Lun–Dom 12:00 – 22:30',
+      address: 'Av. Reforma #214, Col. Centro',
+      phone: '+52 642 136 2078',
+      whatsappPhone: '526421362078',
+      businessHours: 'Jue a Lun · 12:00 PM – 12:00 AM',
       googleReviewsUrl: 'https://maps.google.com/',
       enableWhatsappCart: true,
       allowDeliveryOrders: true,
+      allowTableWhatsappOrders: false,
+      themePreset: 'TAQUERIA_WARM',
+      layoutMode: 'LIST',
+      promoBannerText:
+        'Combo 3 Tacos + Agua Fresca por $120 · Pide por WhatsApp y recoge sin fila',
     },
     categories: [
-      { id: 'cat-entradas', name: 'Entradas', color: '#E36414', sortOrder: 1 },
-      { id: 'cat-fuertes', name: 'Platos fuertes', color: '#0F4C5C', sortOrder: 2 },
-      { id: 'cat-bebidas', name: 'Bebidas', color: '#2A9D8F', sortOrder: 3 },
-      { id: 'cat-postres', name: 'Postres', color: '#9A031E', sortOrder: 4 },
+      { id: 'cat-combos', name: 'Combos', color: '#16A34A', sortOrder: 1 },
+      { id: 'cat-tacos', name: 'Tacos y Plancha', color: '#EA580C', sortOrder: 2 },
+      { id: 'cat-burros', name: 'Burros', color: '#B45309', sortOrder: 3 },
+      { id: 'cat-snacks', name: 'Papas y Snacks', color: '#D97706', sortOrder: 4 },
+      { id: 'cat-hamburguesas', name: 'Hamburguesas', color: '#DC2626', sortOrder: 5 },
+      { id: 'cat-bebidas', name: 'Bebidas', color: '#2563EB', sortOrder: 6 },
     ],
     modifierGroups: [
       {
-        id: 'mg-termino',
-        name: 'Término de la carne',
+        id: 'mg-tortilla',
+        name: 'Tortilla',
         minSelect: 1,
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-medio', name: 'Término medio', priceDeltaCents: 0 },
-          { id: 'opt-tres-cuartos', name: 'Tres cuartos', priceDeltaCents: 0 },
-          { id: 'opt-bien-cocido', name: 'Bien cocido', priceDeltaCents: 0 },
+          { id: 'opt-maiz', name: 'Maíz', priceDeltaCents: 0, isDefault: true },
+          { id: 'opt-maiz-dorado', name: 'Maíz dorado', priceDeltaCents: 0 },
+          { id: 'opt-harina', name: 'Harina', priceDeltaCents: 0 },
         ],
       },
       {
-        id: 'mg-guarnicion',
-        name: 'Guarnición',
+        id: 'mg-carne',
+        name: 'Carne al carbón',
         minSelect: 1,
         maxSelect: 1,
         isRequired: true,
         options: [
-          { id: 'opt-papas', name: 'Papas a la francesa', priceDeltaCents: 0 },
-          { id: 'opt-ensalada', name: 'Ensalada fresca', priceDeltaCents: 0 },
+          { id: 'opt-asada', name: 'Asada', priceDeltaCents: 0, isDefault: true },
+          { id: 'opt-adobada', name: 'Adobada', priceDeltaCents: 0 },
           {
-            id: 'opt-papas-salsa',
-            name: 'Papas bravas con salsa artesanal',
-            priceDeltaCents: 2500,
-            triggersGroupId: 'mg-salsa',
+            id: 'opt-mixta',
+            name: 'Mixta (elige 2)',
+            priceDeltaCents: 500,
+            triggersGroupId: 'mg-carnes-mixtas',
           },
+          { id: 'opt-tripa', name: 'Tripa doradita', priceDeltaCents: 1500 },
+          { id: 'opt-cabeza', name: 'Cabeza', priceDeltaCents: 0 },
         ],
       },
       {
-        id: 'mg-salsa',
-        name: 'Elige tu salsa artesanal',
-        minSelect: 1,
-        maxSelect: 1,
+        id: 'mg-carnes-mixtas',
+        name: 'Elige tus 2 carnes',
+        minSelect: 2,
+        maxSelect: 2,
         isRequired: true,
         options: [
-          { id: 'opt-chipotle', name: 'Alioli de chipotle (suave)', priceDeltaCents: 0 },
-          { id: 'opt-habanero', name: 'Salsa de habanero asado (picante)', priceDeltaCents: 0 },
-          { id: 'opt-ajo', name: 'Ajo rostizado y hierbas', priceDeltaCents: 0 },
+          { id: 'opt-mix-asada', name: 'Asada', priceDeltaCents: 0 },
+          { id: 'opt-mix-adobada', name: 'Adobada', priceDeltaCents: 0 },
+          { id: 'opt-mix-cabeza', name: 'Cabeza', priceDeltaCents: 0 },
+          { id: 'opt-mix-tripa', name: 'Tripa', priceDeltaCents: 1000 },
         ],
       },
       {
         id: 'mg-extras',
-        name: 'Extras',
+        name: 'Extras opcionales',
         minSelect: 0,
         maxSelect: 3,
         isRequired: false,
         options: [
-          { id: 'opt-tocino', name: 'Tocino crujiente', priceDeltaCents: 3000 },
-          { id: 'opt-queso', name: 'Queso cheddar extra', priceDeltaCents: 2200 },
-          { id: 'opt-aguacate', name: 'Aguacate fresco', priceDeltaCents: 2500 },
+          { id: 'opt-queso', name: 'Extra queso fundido', priceDeltaCents: 1500 },
+          { id: 'opt-guac', name: 'Guacamole fresco', priceDeltaCents: 2000 },
+          { id: 'opt-tocino', name: 'Tocino crujiente', priceDeltaCents: 1500 },
+        ],
+      },
+      {
+        id: 'mg-papas',
+        name: 'Guarnición de papas',
+        minSelect: 1,
+        maxSelect: 1,
+        isRequired: true,
+        options: [
+          { id: 'opt-papas-fr', name: 'Papas a la francesa', priceDeltaCents: 0, isDefault: true },
+          { id: 'opt-papas-sz', name: 'Papas sazonadas', priceDeltaCents: 1500 },
+          { id: 'opt-sin-papas', name: 'Sin papas', priceDeltaCents: -1500 },
+        ],
+      },
+      {
+        id: 'mg-sabor-agua',
+        name: 'Sabor del día',
+        minSelect: 1,
+        maxSelect: 1,
+        isRequired: true,
+        options: [
+          { id: 'opt-horchata', name: 'Horchata artesanal', priceDeltaCents: 0, isDefault: true },
+          { id: 'opt-jamaica', name: 'Jamaica natural', priceDeltaCents: 0 },
+          { id: 'opt-cebada', name: 'Cebada fresca', priceDeltaCents: 0 },
+          { id: 'opt-limon', name: 'Limón con chía', priceDeltaCents: 0 },
         ],
       },
       {
         id: 'mg-hielo',
-        name: 'Preparación',
+        name: 'Hielo',
         minSelect: 0,
-        maxSelect: 2,
+        maxSelect: 1,
         isRequired: false,
         options: [
+          { id: 'opt-con-hielo', name: 'Con hielo', priceDeltaCents: 0, isDefault: true },
           { id: 'opt-sin-hielo', name: 'Sin hielo', priceDeltaCents: 0 },
-          { id: 'opt-mineral', name: 'Con agua mineral', priceDeltaCents: 1000 },
         ],
       },
     ],
     products: [
       {
-        id: 'prod-guacamole',
-        categoryId: 'cat-entradas',
-        name: 'Guacamole de la Casa',
-        description: 'Preparado al momento con aguacate Hass, tomate, cilantro y totopos horneados.',
-        productType: 'FOOD',
-        tileColor: '#2A9D8F',
+        id: 'prod-combo-3-tacos',
+        categoryId: 'cat-combos',
+        name: 'Combo 3 Tacos + Agua',
+        description:
+          '3 tacos de asada o adobada recién salidos de la parrilla + agua fresca mediana.',
+        productType: 'COMBO',
+        imageUrl: 'asset://combo-3-tacos',
+        tileColor: '#16A34A',
+        variants: [{ id: 'v-c3t', name: 'Estándar', priceCents: 12000, isDefault: true }],
+        modifierGroupIds: ['mg-tortilla', 'mg-carne', 'mg-sabor-agua'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-combo-burro',
+        categoryId: 'cat-combos',
+        name: 'Combo Burro + Bebida',
+        description:
+          'Burro tradicional de harina con carne al carbón acompañado de bebida fría.',
+        productType: 'COMBO',
+        imageUrl: 'asset://burro-tradicional',
+        tileColor: '#15803D',
+        variants: [{ id: 'v-cb', name: 'Estándar', priceCents: 10500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-sabor-agua'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-taco',
+        categoryId: 'cat-tacos',
+        name: 'Taco al Carbón',
+        description:
+          'Tortilla recién calentada con carne asada al mezquite, cebolla asada y barra de salsas.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://taco-asada',
+        tileColor: '#EA580C',
+        variants: [{ id: 'v-taco', name: 'Estándar', priceCents: 3000, isDefault: true }],
+        modifierGroupIds: ['mg-tortilla', 'mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-orden-tacos',
+        categoryId: 'cat-tacos',
+        name: 'Orden de Tacos (4 pzas)',
+        description:
+          'Cuatro tacos generosos con tu carne favorita y guarnición de cebollitas y limones.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://orden-tacos',
+        tileColor: '#EA580C',
+        variants: [{ id: 'v-ord', name: 'Estándar', priceCents: 11000, isDefault: true }],
+        modifierGroupIds: ['mg-tortilla', 'mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-quesadilla',
+        categoryId: 'cat-tacos',
+        name: 'Quesadilla con Carne',
+        description: 'Queso chihuahua gratinado al comal con carne al carbón bien doradita.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://quesadilla',
+        tileColor: '#D97706',
+        variants: [{ id: 'v-qsd', name: 'Estándar', priceCents: 4500, isDefault: true }],
+        modifierGroupIds: ['mg-tortilla', 'mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-caramelo',
+        categoryId: 'cat-tacos',
+        name: 'Caramelo Sonorense',
+        description: 'Doble tortilla de harina tostada con queso fundido y carne asada.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://caramelo',
+        tileColor: '#C2410C',
+        variants: [{ id: 'v-crm', name: 'Estándar', priceCents: 6500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-vampiro',
+        categoryId: 'cat-tacos',
+        name: 'Vampiro Crujiente',
+        description: 'Tostada al carbón con costra de queso dorado y carne jugosa.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://vampiro',
+        tileColor: '#B45309',
+        variants: [{ id: 'v-vmp', name: 'Estándar', priceCents: 5500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-burro-esp',
+        categoryId: 'cat-burros',
+        name: 'Burro Especial Percherón',
+        description:
+          'Tortilla sobaquera gigante con doble porción de carne, queso fundido, aguacate y frijoles.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://burro-especial',
+        tileColor: '#B45309',
+        variants: [{ id: 'v-besp', name: 'Estándar', priceCents: 11500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-papa-asada',
+        categoryId: 'cat-snacks',
+        name: 'Papa Asada al Carbón',
+        description: 'Papa horneada con mantequilla, crema, queso gratinado y carne al gusto.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://papa-asada',
+        tileColor: '#D97706',
+        variants: [{ id: 'v-papa', name: 'Estándar', priceCents: 10500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-nachos',
+        categoryId: 'cat-snacks',
+        name: 'Nachos con Carne Asada',
+        description: 'Totopos crujientes bañados en queso amarillo, jalapeños y carne al carbón.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://nachos',
+        tileColor: '#CA8A04',
+        variants: [{ id: 'v-nac', name: 'Estándar', priceCents: 9500, isDefault: true }],
+        modifierGroupIds: ['mg-carne', 'mg-extras'],
+        isAvailable: true,
+      },
+      {
+        id: 'prod-hamburguesa',
+        categoryId: 'cat-hamburguesas',
+        name: 'Hamburguesa al Carbón',
+        description: 'Carne de res 100% a la parrilla, queso americano, lechuga y tomate.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://hamburguesa',
+        tileColor: '#DC2626',
         variants: [
-          { id: 'v-guac-ind', name: 'Individual', priceCents: 9500, isDefault: true },
-          { id: 'v-guac-comp', name: 'Para compartir', priceCents: 15500, isDefault: false },
+          { id: 'v-ham-s', name: 'Sencilla', priceCents: 9500, isDefault: true },
+          { id: 'v-ham-d', name: 'Doble carne', priceCents: 13000, isDefault: false },
         ],
-        modifierGroupIds: [],
+        modifierGroupIds: ['mg-papas', 'mg-extras'],
         isAvailable: true,
       },
       {
-        id: 'prod-provoleta',
-        categoryId: 'cat-entradas',
-        name: 'Provoleta a la Parrilla',
-        description: 'Queso provolone fundido con orégano fresco, tomate confitado y pan artesanal.',
-        productType: 'FOOD',
-        tileColor: '#E36414',
-        variants: [{ id: 'v-prov-std', name: 'Estándar', priceCents: 13500, isDefault: true }],
-        modifierGroupIds: [],
-        isAvailable: true,
-      },
-      {
-        id: 'prod-burger',
-        categoryId: 'cat-fuertes',
-        name: 'Hamburguesa La Brasa',
-        description: 'Carne de res 100% a la parrilla en pan brioche con cebolla caramelizada y queso fundido.',
-        productType: 'FOOD',
-        tileColor: '#0F4C5C',
-        variants: [
-          { id: 'v-burg-senc', name: 'Sencilla (180 g)', priceCents: 16500, isDefault: true },
-          { id: 'v-burg-doble', name: 'Doble (320 g)', priceCents: 22500, isDefault: false },
-        ],
-        modifierGroupIds: ['mg-termino', 'mg-guarnicion', 'mg-extras'],
-        isAvailable: true,
-      },
-      {
-        id: 'prod-tacos-arrachera',
-        categoryId: 'cat-fuertes',
-        name: 'Tacos de Arrachera (Orden de 3)',
-        description: 'Tortillas recién hechas con arrachera marinada, cebolla asada y salsa de la casa.',
-        productType: 'FOOD',
-        tileColor: '#3B6E8C',
-        variants: [{ id: 'v-tacos-3', name: 'Orden de 3', priceCents: 17500, isDefault: true }],
-        modifierGroupIds: ['mg-termino', 'mg-extras'],
-        isAvailable: true,
-      },
-      {
-        id: 'prod-limonada',
+        id: 'prod-agua',
         categoryId: 'cat-bebidas',
-        name: 'Limonada con Hierbabuena',
-        description: 'Limón recién exprimido con hojas frescas de hierbabuena y toque ligero de jarabe natural.',
-        productType: 'DRINK',
-        tileColor: '#1E7A72',
+        name: 'Agua Fresca Natural',
+        description: 'Preparada todos los días con fruta fresca y recetas de la casa.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://agua-horchata',
+        tileColor: '#2563EB',
         variants: [
-          { id: 'v-lim-vaso', name: 'Vaso (450 ml)', priceCents: 5500, isDefault: true },
-          { id: 'v-lim-jarra', name: 'Jarra (1.5 L)', priceCents: 14500, isDefault: false },
+          { id: 'v-ag-m', name: 'Mediana 500 ml', priceCents: 3000, isDefault: true },
+          { id: 'v-ag-l', name: 'Litro 1 L', priceCents: 4500, isDefault: false },
         ],
-        modifierGroupIds: ['mg-hielo'],
+        modifierGroupIds: ['mg-sabor-agua', 'mg-hielo'],
         isAvailable: true,
       },
       {
-        id: 'prod-flan',
-        categoryId: 'cat-postres',
-        name: 'Flan de Vainilla y Caramelo',
-        description: 'Receta tradicional horneada a baño María con vaina de vainilla natural.',
-        productType: 'DESSERT',
-        tileColor: '#9A031E',
-        variants: [{ id: 'v-flan-std', name: 'Porción', priceCents: 8500, isDefault: true }],
+        id: 'prod-refresco',
+        categoryId: 'cat-bebidas',
+        name: 'Refresco Frío',
+        description: 'Coca-Cola, Sprite, Fanta o Mundet bien frío.',
+        productType: 'SINGLE',
+        imageUrl: 'asset://refresco-600',
+        tileColor: '#1D4ED8',
+        variants: [
+          { id: 'v-ref-lata', name: 'Lata 355 ml', priceCents: 2500, isDefault: false },
+          { id: 'v-ref-600', name: 'Botella 600 ml', priceCents: 3200, isDefault: true },
+        ],
         modifierGroupIds: [],
         isAvailable: true,
-      },
-      {
-        id: 'prod-coulant',
-        categoryId: 'cat-postres',
-        name: 'Volcán de Chocolate Semiamargo',
-        description: 'Bizcocho tibio con centro líquido acompañado de helado de vainilla.',
-        productType: 'DESSERT',
-        tileColor: '#5F0F40',
-        variants: [{ id: 'v-coul-std', name: 'Porción', priceCents: 11000, isDefault: true }],
-        modifierGroupIds: [],
-        isAvailable: false,
       },
     ],
     diningOptions: [
       { id: 'do-takeout', name: 'Para llevar', code: 'TAKEOUT' },
-      { id: 'do-delivery', name: 'A domicilio', code: 'DELIVERY' },
+      { id: 'do-delivery', name: 'Domicilio', code: 'DELIVERY' },
       { id: 'do-dinein', name: 'En mesa', code: 'DINE_IN' },
     ],
   };
@@ -202,6 +321,7 @@
     snapshot: null,
     modifierGroupMap: new Map(),
     selectedCategoryId: 'ALL',
+    layoutMode: 'LIST',
     searchQuery: '',
     cart: [],
     activeProduct: null,
@@ -217,9 +337,9 @@
     toastTimer: null,
   };
 
-  // Cached DOM references
   var els = {
     topbarTitle: document.getElementById('topbar-title'),
+    topbarMesaChip: document.getElementById('topbar-mesa-chip'),
     themeToggle: document.getElementById('theme-toggle'),
     demoBanner: document.getElementById('demo-banner'),
     loadingState: document.getElementById('loading-state'),
@@ -229,18 +349,24 @@
     retryBtn: document.getElementById('retry-btn'),
     openDemoBtn: document.getElementById('open-demo-btn'),
     appContent: document.getElementById('app-content'),
+    heroCover: document.getElementById('hero-cover'),
     storeLogoWrap: document.getElementById('store-logo-wrap'),
     storeName: document.getElementById('store-name'),
     mesaPill: document.getElementById('mesa-pill'),
     storeBranch: document.getElementById('store-branch'),
     storeMeta: document.getElementById('store-meta'),
+    promoBanner: document.getElementById('promo-banner'),
+    promoBannerText: document.getElementById('promo-banner-text'),
     tableReadonlyHint: document.getElementById('table-readonly-hint'),
     heroActions: document.getElementById('hero-actions'),
     whatsappCta: document.getElementById('whatsapp-cta'),
     reviewsCta: document.getElementById('reviews-cta'),
     searchInput: document.getElementById('search-input'),
     searchClear: document.getElementById('search-clear'),
+    layoutListBtn: document.getElementById('layout-list-btn'),
+    layoutGridBtn: document.getElementById('layout-grid-btn'),
     categoryBar: document.getElementById('category-bar'),
+    combosSpotlight: document.getElementById('combos-spotlight'),
     menuCatalog: document.getElementById('menu-catalog'),
     publishedAt: document.getElementById('published-at'),
     cartBar: document.getElementById('cart-bar'),
@@ -249,6 +375,7 @@
     cartBarTotal: document.getElementById('cart-bar-total'),
     productModal: document.getElementById('product-modal'),
     productModalTitle: document.getElementById('product-modal-title'),
+    productModalSubtitle: document.getElementById('product-modal-subtitle'),
     productModalBody: document.getElementById('product-modal-body'),
     productModalFooter: document.getElementById('product-modal-footer'),
     cartModal: document.getElementById('cart-modal'),
@@ -258,7 +385,7 @@
   };
 
   // =========================================================================
-  // Utilities
+  // Utilities & Smart Modifier Icon/Color Resolver
   // =========================================================================
 
   function escapeHtml(value) {
@@ -268,6 +395,29 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function sanitizeImageUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    var trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    // Map CocinaPOS bundled catalog asset keys (asset://taco-asada) to local/Pages demo photos.
+    if (/^asset:\/\/[a-z0-9-]+$/i.test(trimmed)) {
+      var slug = trimmed.slice('asset://'.length).toLowerCase();
+      return './assets/demo/' + slug + '.jpg';
+    }
+    if (trimmed.indexOf('data:image/') === 0) {
+      return trimmed;
+    }
+    try {
+      var parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.href;
+      }
+    } catch (_err) {
+      return '';
+    }
+    return '';
   }
 
   function sanitizeHttpUrl(rawUrl) {
@@ -320,6 +470,100 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
+  /**
+   * Returns a culinary emoji icon + soft color theme for modifier groups and options
+   * so options look appetizing and scannable at a glance.
+   */
+  function getModifierVisual(name, isAllergy) {
+    var text = String(name || '').toLowerCase();
+    if (isAllergy || /\b(sin |no |alerg)/i.test(text)) {
+      return {
+        icon: '🚫',
+        bg: 'rgba(220, 38, 38, 0.11)',
+        border: 'rgba(220, 38, 38, 0.25)',
+        ink: '#B91C1C',
+      };
+    }
+    if (/(salsa|picante|habanero|chipotle|chile|jalape)/.test(text)) {
+      return {
+        icon: '🌶️',
+        bg: 'rgba(239, 68, 68, 0.11)',
+        border: 'rgba(239, 68, 68, 0.25)',
+        ink: '#DC2626',
+      };
+    }
+    if (/(queso|cheddar|chihuahua|gratin)/.test(text)) {
+      return {
+        icon: '🧀',
+        bg: 'rgba(234, 179, 8, 0.15)',
+        border: 'rgba(234, 179, 8, 0.34)',
+        ink: '#A16207',
+      };
+    }
+    if (/(guacamole|aguacate|verdura|ensalada|cilantro|cebolla|lim[oó]n)/.test(text)) {
+      return {
+        icon: '🥑',
+        bg: 'rgba(22, 163, 74, 0.12)',
+        border: 'rgba(22, 163, 74, 0.26)',
+        ink: '#15803D',
+      };
+    }
+    if (/(tortilla|ma[ií]z|harina|pan)/.test(text)) {
+      return {
+        icon: '🫓',
+        bg: 'rgba(217, 119, 6, 0.13)',
+        border: 'rgba(217, 119, 6, 0.28)',
+        ink: '#B45309',
+      };
+    }
+    if (/(tocino|bacon)/.test(text)) {
+      return {
+        icon: '🥓',
+        bg: 'rgba(190, 18, 60, 0.11)',
+        border: 'rgba(190, 18, 60, 0.24)',
+        ink: '#BE123C',
+      };
+    }
+    if (/(carne|asada|adobada|tripa|cabeza|mixta|res|pollo|pastor|arrachera|t[eé]rmino)/.test(text)) {
+      return {
+        icon: '🔥',
+        bg: 'rgba(234, 88, 12, 0.12)',
+        border: 'rgba(234, 88, 12, 0.28)',
+        ink: '#C2410C',
+      };
+    }
+    if (/(papa|francesa|sazonada|guarnici)/.test(text)) {
+      return {
+        icon: '🍟',
+        bg: 'rgba(245, 158, 11, 0.14)',
+        border: 'rgba(245, 158, 11, 0.3)',
+        ink: '#B45309',
+      };
+    }
+    if (/(hielo|fr[ií]o)/.test(text)) {
+      return {
+        icon: '🧊',
+        bg: 'rgba(14, 165, 233, 0.12)',
+        border: 'rgba(14, 165, 233, 0.26)',
+        ink: '#0369A1',
+      };
+    }
+    if (/(agua|horchata|jamaica|cebada|pi[nñ]a|sabor|bebida|refresco|az[uú]car|endulz)/.test(text)) {
+      return {
+        icon: '🥤',
+        bg: 'rgba(37, 99, 235, 0.11)',
+        border: 'rgba(37, 99, 235, 0.24)',
+        ink: '#1D4ED8',
+      };
+    }
+    return {
+      icon: '✨',
+      bg: 'rgba(15, 76, 92, 0.1)',
+      border: 'rgba(15, 76, 92, 0.22)',
+      ink: '#0F4C5C',
+    };
+  }
+
   function showToast(message) {
     if (state.toastTimer) clearTimeout(state.toastTimer);
     els.toast.textContent = message;
@@ -359,7 +603,7 @@
     }
 
     if (params.get('demo') === '1') {
-      return { mode: 'demo', slug: 'demo-bistro' };
+      return { mode: 'demo', slug: 'taqueria-el-buen-sabor' };
     }
 
     var querySlug = (params.get('slug') || '').trim().toLowerCase();
@@ -367,17 +611,14 @@
       return { mode: 'remote', slug: querySlug };
     }
 
-    // Direct local file preview defaults cleanly to demo mode.
     if (window.location.protocol === 'file:') {
-      return { mode: 'demo', slug: 'demo-bistro' };
+      return { mode: 'demo', slug: 'taqueria-el-buen-sabor' };
     }
 
-    // Subdomain detection (<slug>.<rootDomain>, ignoring www and api).
     var rootDomain = String(CONFIG.rootDomain || '')
       .toLowerCase()
       .replace(/^https?:\/\//, '')
       .replace(/\/.*$/, '');
-    var hostname = window.location.hostname.toLowerCase();
     if (rootDomain && hostname.endsWith('.' + rootDomain)) {
       var subdomain = hostname.slice(0, hostname.length - rootDomain.length - 1);
       if (
@@ -390,23 +631,22 @@
       }
     }
 
-    // First URL path segment (/<slug>).
     var segments = window.location.pathname.split('/').filter(Boolean);
     if (segments.length > 0) {
       var firstSegment = segments[0].toLowerCase();
       if (firstSegment === 'demo') {
-        return { mode: 'demo', slug: 'demo-bistro' };
+        return { mode: 'demo', slug: 'taqueria-el-buen-sabor' };
       }
       if (firstSegment !== 'index.html' && SLUG_REGEX.test(firstSegment)) {
         return { mode: 'remote', slug: firstSegment };
       }
     }
 
-    return { mode: 'demo', slug: 'demo-bistro' };
+    return { mode: 'demo', slug: 'taqueria-el-buen-sabor' };
   }
 
   // =========================================================================
-  // Cart Persistence
+  // Cart Persistence & Feature Flags
   // =========================================================================
 
   function getCartStorageKey() {
@@ -428,14 +668,14 @@
     try {
       sessionStorage.setItem(getCartStorageKey(), JSON.stringify(state.cart));
     } catch (_err) {
-      // Ignore storage quota or private mode failures.
+      // Ignore private browsing quota errors.
     }
   }
 
   function isCartEnabled() {
     var store = state.snapshot && state.snapshot.store;
     if (!store || !store.enableWhatsappCart) return false;
-    // Table QR scans (?mesa=X) default to read-only menu unless store explicitly enables table WhatsApp orders
+    // Table QR scans (?mesa=X) stay read-only unless store enables table WhatsApp orders.
     if (state.mesa && store.allowTableWhatsappOrders !== true) {
       return false;
     }
@@ -443,7 +683,7 @@
   }
 
   // =========================================================================
-  // Snapshot Loading & Normalization
+  // Snapshot Loading & Preset Application
   // =========================================================================
 
   function getProductVariants(product) {
@@ -479,6 +719,37 @@
     };
   }
 
+  function applyThemeFromStore(store) {
+    var preset = store && store.themePreset ? store.themePreset : 'BISTRO_LIGHT';
+    document.documentElement.setAttribute('data-preset', preset);
+
+    // Respect explicit user override if saved; otherwise match store preset (dark only for NOCTURNE_DARK).
+    var saved = null;
+    try {
+      saved = localStorage.getItem('cocina_menu_theme');
+    } catch (_err) {
+      saved = null;
+    }
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.setAttribute('data-theme', saved);
+    } else {
+      document.documentElement.setAttribute(
+        'data-theme',
+        preset === 'NOCTURNE_DARK' ? 'dark' : 'light',
+      );
+    }
+  }
+
+  function setLayoutMode(mode) {
+    state.layoutMode = mode === 'GRID' ? 'GRID' : 'LIST';
+    if (els.layoutListBtn) {
+      els.layoutListBtn.classList.toggle('active', state.layoutMode === 'LIST');
+    }
+    if (els.layoutGridBtn) {
+      els.layoutGridBtn.classList.toggle('active', state.layoutMode === 'GRID');
+    }
+  }
+
   function applySnapshot(snapshot, isDemo) {
     state.snapshot = snapshot;
     state.mode = isDemo ? 'demo' : 'remote';
@@ -492,7 +763,9 @@
     els.searchClear.classList.add('hidden');
     state.cart = isCartEnabled() ? loadCartFromStorage() : [];
 
-    // Ensure checkout order type is valid for this store.
+    applyThemeFromStore(snapshot.store);
+    setLayoutMode(snapshot.store && snapshot.store.layoutMode ? snapshot.store.layoutMode : 'LIST');
+
     if (state.mesa) {
       state.checkoutForm.orderType = 'table';
       state.checkoutForm.tableNumber = state.mesa;
@@ -512,6 +785,7 @@
 
     renderHero();
     renderCategoryBar();
+    renderCombosSpotlight();
     renderCatalog();
     renderCartBar();
   }
@@ -583,8 +857,23 @@
   }
 
   // =========================================================================
-  // Rendering: Hero, Categories, Catalog
+  // Rendering: Hero, Combos Spotlight, Categories, Catalog
   // =========================================================================
+
+  function pickHeroCoverImage() {
+    var products = state.snapshot.products || [];
+    for (var i = 0; i < products.length; i += 1) {
+      if (products[i].productType === 'COMBO') {
+        var comboImg = sanitizeImageUrl(products[i].imageUrl);
+        if (comboImg) return comboImg;
+      }
+    }
+    for (var j = 0; j < products.length; j += 1) {
+      var prodImg = sanitizeImageUrl(products[j].imageUrl);
+      if (prodImg) return prodImg;
+    }
+    return '';
+  }
 
   function renderHero() {
     var store = state.snapshot.store;
@@ -592,6 +881,15 @@
     document.title = titleText + ' — Menú digital';
     els.topbarTitle.textContent = store.name;
     els.storeName.textContent = store.name;
+
+    var coverUrl = pickHeroCoverImage();
+    if (els.heroCover) {
+      if (coverUrl) {
+        els.heroCover.style.backgroundImage = 'url("' + coverUrl.replace(/"/g, '\\"') + '")';
+      } else {
+        els.heroCover.style.backgroundImage = '';
+      }
+    }
 
     if (store.branchName) {
       els.storeBranch.textContent = store.branchName;
@@ -603,11 +901,18 @@
     if (state.mesa) {
       els.mesaPill.textContent = 'Mesa: ' + state.mesa;
       els.mesaPill.classList.remove('hidden');
+      if (els.topbarMesaChip) {
+        els.topbarMesaChip.textContent = state.mesa;
+        els.topbarMesaChip.classList.remove('hidden');
+      }
     } else {
       els.mesaPill.classList.add('hidden');
+      if (els.topbarMesaChip) {
+        els.topbarMesaChip.classList.add('hidden');
+      }
     }
 
-    var safeLogo = sanitizeHttpUrl(store.logoUrl);
+    var safeLogo = sanitizeImageUrl(store.logoUrl);
     els.storeLogoWrap.innerHTML = '';
     if (safeLogo) {
       var img = document.createElement('img');
@@ -624,20 +929,20 @@
     var metaItems = [];
     if (store.businessHours) {
       metaItems.push(
-        '<span class="store-meta-item"><strong>Horario:</strong> ' +
+        '<span class="store-meta-item"><span class="status-dot" aria-hidden="true"></span>' +
           escapeHtml(store.businessHours) +
           '</span>',
       );
     }
     if (store.address) {
       metaItems.push(
-        '<span class="store-meta-item">' + escapeHtml(store.address) + '</span>',
+        '<span class="store-meta-item">📍 ' + escapeHtml(store.address) + '</span>',
       );
     }
     if (store.phone) {
       var telHref = 'tel:' + store.phone.replace(/[^+\d]/g, '');
       metaItems.push(
-        '<span class="store-meta-item"><a href="' +
+        '<span class="store-meta-item">📞 <a href="' +
           escapeHtml(telHref) +
           '">' +
           escapeHtml(store.phone) +
@@ -646,23 +951,29 @@
     }
     els.storeMeta.innerHTML = metaItems.join('');
 
+    var promoText = (store.promoBannerText || '').trim();
+    if (els.promoBanner && els.promoBannerText) {
+      if (promoText) {
+        els.promoBannerText.textContent = promoText;
+        els.promoBanner.classList.remove('hidden');
+      } else {
+        els.promoBanner.classList.add('hidden');
+      }
+    }
+
     var safeReviewsUrl = sanitizeHttpUrl(store.googleReviewsUrl);
     var waDigits = String(store.whatsappPhone || '').replace(/\D/g, '');
     var isReadonlyTable = Boolean(state.mesa && !isCartEnabled());
 
     if (els.tableReadonlyHint) {
-      if (isReadonlyTable) {
-        els.tableReadonlyHint.classList.remove('hidden');
-      } else {
-        els.tableReadonlyHint.classList.add('hidden');
-      }
+      els.tableReadonlyHint.classList.toggle('hidden', !isReadonlyTable);
     }
 
     var hasAnyHeroAction = false;
     if (els.whatsappCta) {
       if (waDigits && !isReadonlyTable) {
         var waMsg = encodeURIComponent(
-          'Hola ' + (store.name || '') + ', vi su menú digital y me gustaría hacer un pedido.'
+          'Hola ' + (store.name || '') + ', vi su menú digital y me gustaría hacer un pedido.',
         );
         els.whatsappCta.href = 'https://wa.me/' + waDigits + '?text=' + waMsg;
         els.whatsappCta.classList.remove('hidden');
@@ -680,11 +991,7 @@
       els.reviewsCta.classList.add('hidden');
     }
 
-    if (hasAnyHeroAction) {
-      els.heroActions.classList.remove('hidden');
-    } else {
-      els.heroActions.classList.add('hidden');
-    }
+    els.heroActions.classList.toggle('hidden', !hasAnyHeroAction);
 
     if (state.snapshot.publishedAt) {
       var date = new Date(state.snapshot.publishedAt);
@@ -720,7 +1027,9 @@
     var buttons = [
       '<button type="button" class="category-pill' +
         (state.selectedCategoryId === 'ALL' ? ' active' : '') +
-        '" data-category-id="ALL">Todos</button>',
+        '" data-category-id="ALL">Todos (' +
+        products.length +
+        ')</button>',
     ];
 
     categories.forEach(function (cat) {
@@ -753,62 +1062,227 @@
     return total;
   }
 
-  function renderProductCardHtml(product, categoryColor) {
+  function renderCombosSpotlight() {
+    if (!els.combosSpotlight) return;
+    if (state.selectedCategoryId !== 'ALL' || state.searchQuery.trim().length > 0) {
+      els.combosSpotlight.classList.add('hidden');
+      return;
+    }
+
+    var combos = (state.snapshot.products || []).filter(function (p) {
+      return p.productType === 'COMBO' && p.isAvailable !== false;
+    });
+
+    if (combos.length === 0) {
+      els.combosSpotlight.classList.add('hidden');
+      return;
+    }
+
+    var cartEnabled = isCartEnabled();
+    var cardsHtml = combos
+      .map(function (combo) {
+        var safeImg = sanitizeImageUrl(combo.imageUrl);
+        var priceInfo = getProductPriceSummary(combo);
+        var qtyInCart = cartEnabled ? getCartQuantityForProduct(combo.id) : 0;
+
+        return (
+          '<button type="button" class="combo-card" data-product-id="' +
+          escapeHtml(combo.id) +
+          '">' +
+          (safeImg
+            ? '<div class="combo-card-media">' +
+              '<img src="' +
+              escapeHtml(safeImg) +
+              '" alt="' +
+              escapeHtml(combo.name) +
+              '" loading="lazy" />' +
+              '<span class="combo-ribbon">COMBO</span>' +
+              '</div>'
+            : '') +
+          '<div class="combo-card-body">' +
+          '<h3 class="combo-card-name">' +
+          escapeHtml(combo.name) +
+          '</h3>' +
+          (combo.description
+            ? '<p class="combo-card-desc">' + escapeHtml(combo.description) + '</p>'
+            : '') +
+          '<div class="combo-card-footer">' +
+          '<span class="product-price">' +
+          escapeHtml(formatCents(priceInfo.priceCents)) +
+          '</span>' +
+          (cartEnabled
+            ? '<span class="inline-add-pill' +
+              (qtyInCart > 0 ? ' has-qty' : '') +
+              '">' +
+              (qtyInCart > 0 ? qtyInCart + ' en pedido' : '+ Pedir') +
+              '</span>'
+            : '<span class="product-cta-text">Ver detalle</span>') +
+          '</div>' +
+          '</div>' +
+          '</button>'
+        );
+      })
+      .join('');
+
+    els.combosSpotlight.innerHTML =
+      '<div class="spotlight-header">' +
+      '<h2 class="spotlight-title"><span>🔥 Combos y Promociones</span><span class="spotlight-badge">Destacados</span></h2>' +
+      '</div>' +
+      '<div class="combos-track">' +
+      cardsHtml +
+      '</div>';
+    els.combosSpotlight.classList.remove('hidden');
+  }
+
+  function renderModifierPreviewChips(product) {
+    var groupIds = Array.isArray(product.modifierGroupIds) ? product.modifierGroupIds : [];
+    if (groupIds.length === 0) return '';
+    var chips = [];
+    for (var i = 0; i < groupIds.length && chips.length < 3; i += 1) {
+      var group = state.modifierGroupMap.get(groupIds[i]);
+      if (!group) continue;
+      var visual = getModifierVisual(group.name, false);
+      chips.push(
+        '<span class="mod-preview-chip" style="--chip-bg:' +
+          visual.bg +
+          ';--chip-border:' +
+          visual.border +
+          ';--chip-ink:' +
+          visual.ink +
+          '">' +
+          visual.icon +
+          ' ' +
+          escapeHtml(group.name) +
+          '</span>',
+      );
+    }
+    if (chips.length === 0) return '';
+    return '<div class="mod-preview-chips">' + chips.join('') + '</div>';
+  }
+
+  function renderProductListCardHtml(product, categoryColor) {
     var priceInfo = getProductPriceSummary(product);
-    var safeImage = sanitizeHttpUrl(product.imageUrl);
-    var tileColor = sanitizeColor(product.tileColor || categoryColor, '#0F4C5C');
+    var safeImage = sanitizeImageUrl(product.imageUrl);
+    var accentColor = sanitizeColor(categoryColor || product.tileColor, '#0F4C5C');
     var available = product.isAvailable !== false;
     var cartEnabled = isCartEnabled();
     var qtyInCart = cartEnabled ? getCartQuantityForProduct(product.id) : 0;
+    var isCombo = product.productType === 'COMBO';
 
-    var mediaHtml = safeImage
-      ? '<img src="' +
+    var rightThumbHtml = '';
+    if (safeImage) {
+      rightThumbHtml =
+        '<div class="product-row-thumb">' +
+        '<img src="' +
         escapeHtml(safeImage) +
         '" alt="' +
         escapeHtml(product.name) +
-        '" loading="lazy" />'
-      : '<div class="product-media-tile" style="background:' +
-        escapeHtml(tileColor) +
-        '">' +
-        escapeHtml(getInitials(product.name)) +
+        '" loading="lazy" />' +
+        (!available
+          ? '<span class="product-badge">Agotado</span>'
+          : cartEnabled
+            ? '<span class="quick-add-fab' +
+              (qtyInCart > 0 ? ' has-qty' : '') +
+              '">' +
+              (qtyInCart > 0 ? qtyInCart : '+') +
+              '</span>'
+            : '') +
         '</div>';
-
-    var badgesHtml = '';
-    if (!available) {
-      badgesHtml += '<span class="product-badge">Agotado</span>';
-    }
-    if (qtyInCart > 0) {
-      badgesHtml +=
-        '<span class="product-badge product-badge-qty">' + qtyInCart + ' en pedido</span>';
     }
 
-    var actionHtml = '';
+    var inlineActionHtml = '';
     if (!available) {
-      actionHtml = '<span class="product-unavailable-tag">No disponible</span>';
-    } else if (cartEnabled) {
-      var needsOptions =
-        getProductVariants(product).length > 1 ||
-        (Array.isArray(product.modifierGroupIds) && product.modifierGroupIds.length > 0);
-      actionHtml =
-        '<span class="product-cta">' + (needsOptions ? 'Personalizar' : '+ Agregar') + '</span>';
+      inlineActionHtml = '<span class="product-unavailable-tag">Agotado</span>';
+    } else if (!safeImage && cartEnabled) {
+      inlineActionHtml =
+        '<span class="inline-add-pill' +
+        (qtyInCart > 0 ? ' has-qty' : '') +
+        '">' +
+        (qtyInCart > 0 ? qtyInCart + ' en pedido' : '+ Agregar') +
+        '</span>';
+    } else if (!cartEnabled && available) {
+      inlineActionHtml = '<span class="product-cta-text">Ver opciones →</span>';
     }
 
     return (
-      '<button type="button" class="product-card' +
+      '<button type="button" class="product-row-card' +
+      (safeImage ? '' : ' no-photo') +
       (available ? '' : ' unavailable') +
+      '" style="--card-accent:' +
+      escapeHtml(accentColor) +
       '" data-product-id="' +
       escapeHtml(product.id) +
       '"' +
       (available ? '' : ' aria-disabled="true"') +
       '>' +
-      '<div class="product-media">' +
-      mediaHtml +
-      badgesHtml +
-      '</div>' +
-      '<div class="product-body">' +
+      '<div class="product-row-info">' +
+      '<div class="product-title-line">' +
       '<h3 class="product-name">' +
       escapeHtml(product.name) +
       '</h3>' +
+      (isCombo ? '<span class="product-combo-tag">Combo</span>' : '') +
+      '</div>' +
+      (product.description
+        ? '<p class="product-desc">' + escapeHtml(product.description) + '</p>'
+        : '') +
+      renderModifierPreviewChips(product) +
+      '<div class="product-footer">' +
+      '<span class="product-price">' +
+      (priceInfo.fromPrefix ? '<span class="product-price-prefix">Desde</span>' : '') +
+      escapeHtml(formatCents(priceInfo.priceCents)) +
+      '</span>' +
+      inlineActionHtml +
+      '</div>' +
+      '</div>' +
+      rightThumbHtml +
+      '</button>'
+    );
+  }
+
+  function renderProductGridCardHtml(product, categoryColor) {
+    var priceInfo = getProductPriceSummary(product);
+    var safeImage = sanitizeImageUrl(product.imageUrl);
+    var accentColor = sanitizeColor(categoryColor || product.tileColor, '#0F4C5C');
+    var available = product.isAvailable !== false;
+    var cartEnabled = isCartEnabled();
+    var qtyInCart = cartEnabled ? getCartQuantityForProduct(product.id) : 0;
+    var isCombo = product.productType === 'COMBO';
+
+    return (
+      '<button type="button" class="product-grid-card' +
+      (safeImage ? '' : ' no-photo') +
+      (available ? '' : ' unavailable') +
+      '" style="--card-accent:' +
+      escapeHtml(accentColor) +
+      '" data-product-id="' +
+      escapeHtml(product.id) +
+      '"' +
+      (available ? '' : ' aria-disabled="true"') +
+      '>' +
+      (safeImage
+        ? '<div class="product-grid-media">' +
+          '<img src="' +
+          escapeHtml(safeImage) +
+          '" alt="' +
+          escapeHtml(product.name) +
+          '" loading="lazy" />' +
+          (!available ? '<span class="product-badge">Agotado</span>' : '') +
+          (available && cartEnabled
+            ? '<span class="quick-add-fab' +
+              (qtyInCart > 0 ? ' has-qty' : '') +
+              '">' +
+              (qtyInCart > 0 ? qtyInCart : '+') +
+              '</span>'
+            : '') +
+          '</div>'
+        : '') +
+      '<div class="product-grid-body">' +
+      '<div class="product-title-line">' +
+      '<h3 class="product-name">' +
+      escapeHtml(product.name) +
+      '</h3>' +
+      (isCombo ? '<span class="product-combo-tag">Combo</span>' : '') +
+      '</div>' +
       (product.description
         ? '<p class="product-desc">' + escapeHtml(product.description) + '</p>'
         : '') +
@@ -817,7 +1291,7 @@
       (priceInfo.fromPrefix ? '<span class="product-price-prefix">Desde</span>' : '') +
       escapeHtml(formatCents(priceInfo.priceCents)) +
       '</span>' +
-      actionHtml +
+      (!available ? '<span class="product-unavailable-tag">Agotado</span>' : '') +
       '</div>' +
       '</div>' +
       '</button>'
@@ -842,7 +1316,7 @@
       els.menuCatalog.innerHTML =
         '<div class="empty-state">' +
         '<h3>Sin resultados</h3>' +
-        '<p>No encontramos productos que coincidan con tu búsqueda.</p>' +
+        '<p>No encontramos platillos que coincidan con tu búsqueda.</p>' +
         '</div>';
       return;
     }
@@ -853,7 +1327,6 @@
       categoryMap.set(cat.id, cat);
     });
 
-    // Preserve category order and collect any uncategorized items safely.
     var grouped = new Map();
     categories.forEach(function (cat) {
       grouped.set(cat.id, []);
@@ -868,6 +1341,10 @@
       }
     });
 
+    var containerClass = state.layoutMode === 'GRID' ? 'product-grid' : 'product-list';
+    var renderCard =
+      state.layoutMode === 'GRID' ? renderProductGridCardHtml : renderProductListCardHtml;
+
     grouped.forEach(function (items, catId) {
       if (items.length === 0) return;
       var cat = categoryMap.get(catId);
@@ -881,14 +1358,16 @@
           '<span>' +
           escapeHtml(cat.name) +
           '</span>' +
-          '<span class="category-count">(' +
+          '<span class="category-count">' +
           items.length +
-          ')</span>' +
+          '</span>' +
           '</h2>' +
-          '<div class="product-grid">' +
+          '<div class="' +
+          containerClass +
+          '">' +
           items
             .map(function (item) {
-              return renderProductCardHtml(item, barColor);
+              return renderCard(item, barColor);
             })
             .join('') +
           '</div>' +
@@ -901,15 +1380,17 @@
         '<section class="category-section">' +
           '<h2 class="category-heading">' +
           '<span class="category-heading-bar"></span>' +
-          '<span>Otros productos</span>' +
-          '<span class="category-count">(' +
+          '<span>Otros platillos</span>' +
+          '<span class="category-count">' +
           uncategorized.length +
-          ')</span>' +
+          '</span>' +
           '</h2>' +
-          '<div class="product-grid">' +
+          '<div class="' +
+          containerClass +
+          '">' +
           uncategorized
             .map(function (item) {
-              return renderProductCardHtml(item, '#0F4C5C');
+              return renderCard(item, '#0F4C5C');
             })
             .join('') +
           '</div>' +
@@ -921,8 +1402,28 @@
   }
 
   // =========================================================================
-  // Product Detail & Modifier Modal (with recursive triggersGroupId support)
+  // Product Detail & Colored Modifier Modal
   // =========================================================================
+
+  function buildInitialSelections(product) {
+    var selections = {};
+    (product.modifierGroupIds || []).forEach(function (groupId) {
+      var group = state.modifierGroupMap.get(groupId);
+      if (!group || !Array.isArray(group.options)) return;
+      var defaults = group.options
+        .filter(function (opt) {
+          return opt.isDefault === true;
+        })
+        .map(function (opt) {
+          return opt.id;
+        });
+      if (defaults.length > 0) {
+        selections[groupId] =
+          Number(group.maxSelect) === 1 ? [defaults[0]] : defaults;
+      }
+    });
+    return selections;
+  }
 
   function openProductModal(productId) {
     var product = (state.snapshot.products || []).find(function (p) {
@@ -934,8 +1435,7 @@
     state.activeProduct = product;
     state.modalDraft = {
       variantId: defaultVariant.id,
-      // Map of groupId -> array of selected optionIds
-      selections: {},
+      selections: buildInitialSelections(product),
       quantity: 1,
       note: '',
       error: '',
@@ -954,10 +1454,6 @@
     state.modalDraft = null;
   }
 
-  /**
-   * Walks root modifier groups and recursively collects triggered sub-groups
-   * based on currently selected options, guarding against cycles.
-   */
   function getActiveModifierTree(product, selections) {
     var result = [];
     var visited = new Set();
@@ -1064,9 +1560,17 @@
 
     var cartEnabled = isCartEnabled();
     els.productModalTitle.textContent = product.name;
+    if (els.productModalSubtitle) {
+      if (product.productType === 'COMBO') {
+        els.productModalSubtitle.textContent = '🔥 Combo promocional';
+        els.productModalSubtitle.classList.remove('hidden');
+      } else {
+        els.productModalSubtitle.classList.add('hidden');
+      }
+    }
 
     var bodyParts = [];
-    var safeImg = sanitizeHttpUrl(product.imageUrl);
+    var safeImg = sanitizeImageUrl(product.imageUrl);
     if (safeImg) {
       bodyParts.push(
         '<img class="modal-hero-img" src="' +
@@ -1085,7 +1589,7 @@
       bodyParts.push(
         '<div class="option-group">' +
           '<div class="option-group-header">' +
-          '<h3 class="option-group-title">Tamaño o presentación</h3>' +
+          '<h3 class="option-group-title">📏 Tamaño o presentación</h3>' +
           '<span class="badge-required">Obligatorio</span>' +
           '</div>' +
           '<div class="option-list">' +
@@ -1121,6 +1625,7 @@
     var activeTree = getActiveModifierTree(product, draft.selections);
     activeTree.forEach(function (entry) {
       var group = entry.group;
+      var groupVisual = getModifierVisual(group.name, false);
       var isSingle = Number(group.maxSelect) === 1;
       var isReq = group.isRequired || (Number(group.minSelect) || 0) > 0;
       var nestedClass = entry.depth > 0 ? ' option-group-nested' : '';
@@ -1131,6 +1636,8 @@
           '">' +
           '<div class="option-group-header">' +
           '<h3 class="option-group-title">' +
+          groupVisual.icon +
+          ' ' +
           escapeHtml(group.name) +
           '</h3>' +
           '<span class="' +
@@ -1147,6 +1654,7 @@
             .map(function (opt) {
               var selected = entry.selectedIds.indexOf(opt.id) !== -1;
               var deltaText = formatDeltaCents(opt.priceDeltaCents);
+              var optVisual = getModifierVisual(opt.name + ' ' + group.name, Boolean(opt.isAllergy));
               return (
                 '<label class="option-row' +
                 (selected ? ' selected' : '') +
@@ -1163,8 +1671,20 @@
                 '"' +
                 (selected ? ' checked' : '') +
                 ' />' +
+                '<span class="mod-icon-badge" style="--mod-bg:' +
+                optVisual.bg +
+                ';--mod-border:' +
+                optVisual.border +
+                '">' +
+                optVisual.icon +
+                '</span>' +
+                '<span class="option-row-copy">' +
                 '<span class="option-row-name">' +
                 escapeHtml(opt.name) +
+                '</span>' +
+                (opt.isAllergy
+                  ? '<span class="option-allergy-tag">Alérgeno / restricción</span>'
+                  : '') +
                 '</span>' +
                 '</span>' +
                 (deltaText
@@ -1183,7 +1703,7 @@
       bodyParts.push(
         '<div class="field">' +
           '<label for="item-note-input">Instrucciones especiales (opcional)</label>' +
-          '<textarea id="item-note-input" maxlength="200" placeholder="Ej. Sin cebolla, aderezo aparte...">' +
+          '<textarea id="item-note-input" maxlength="200" placeholder="Ej. Sin cebolla, salsa aparte...">' +
           escapeHtml(draft.note) +
           '</textarea>' +
           '</div>',
@@ -1214,9 +1734,12 @@
         '</button>';
     } else {
       els.productModalFooter.innerHTML =
-        '<span class="product-price" style="font-size:1.1rem">' +
+        '<div>' +
+        '<div class="product-price" style="font-size:1.12rem">' +
         escapeHtml(formatCents(unitCents)) +
-        '</span>' +
+        '</div>' +
+        '<div class="readonly-modal-note">Pídelo directamente con tu mesero</div>' +
+        '</div>' +
         '<button type="button" class="btn btn-secondary" data-close-modal="product" style="margin-left:auto">' +
         'Cerrar' +
         '</button>';
@@ -1241,7 +1764,6 @@
         return v.id === draft.variantId;
       }) || variants[0];
 
-    // Collect only currently active modifiers (drops orphaned triggered groups cleanly).
     var activeTree = getActiveModifierTree(product, draft.selections);
     var selectedModifiers = [];
     activeTree.forEach(function (entry) {
@@ -1292,26 +1814,27 @@
 
     saveCartToStorage();
     closeModals();
-    renderCartBar();
+    renderCartBar(true);
+    renderCombosSpotlight();
     renderCatalog();
     showToast('Agregado: ' + product.name);
   }
 
   // =========================================================================
-  // Cart Bar & WhatsApp Checkout Sheet
+  // Cart Bar & WhatsApp Checkout Modal
   // =========================================================================
 
   function getCartTotals() {
     var count = 0;
     var totalCents = 0;
-    state.cart.forEach(function (item) {
-      count += item.quantity;
-      totalCents += item.unitPriceCents * item.quantity;
-    });
+    for (var i = 0; i < state.cart.length; i += 1) {
+      count += state.cart[i].quantity;
+      totalCents += state.cart[i].unitPriceCents * state.cart[i].quantity;
+    }
     return { count: count, totalCents: totalCents };
   }
 
-  function renderCartBar() {
+  function renderCartBar(shouldAnimate) {
     if (!isCartEnabled() || state.cart.length === 0) {
       els.cartBar.classList.add('hidden');
       return;
@@ -1320,6 +1843,12 @@
     els.cartBarCount.textContent = String(totals.count);
     els.cartBarTotal.textContent = formatCents(totals.totalCents);
     els.cartBar.classList.remove('hidden');
+
+    if (shouldAnimate && els.cartBarBtn) {
+      els.cartBarBtn.classList.remove('bump');
+      void els.cartBarBtn.offsetWidth;
+      els.cartBarBtn.classList.add('bump');
+    }
   }
 
   function openCartModal() {
@@ -1338,7 +1867,7 @@
       els.cartModalBody.innerHTML =
         '<div class="empty-state">' +
         '<h3>Tu pedido está vacío</h3>' +
-        '<p>Agrega platillos del menú para enviar tu orden por WhatsApp.</p>' +
+        '<p>Agrega platillos del menú para enviarlos por WhatsApp.</p>' +
         '</div>';
       els.cartModalFooter.innerHTML =
         '<button type="button" class="btn btn-secondary" data-close-modal="cart">Volver al menú</button>';
@@ -1347,434 +1876,446 @@
 
     var itemsHtml = state.cart
       .map(function (line) {
-        var modLines = line.modifiers.map(function (m) {
-          var delta = formatDeltaCents(m.priceDeltaCents);
-          return escapeHtml(m.optionName) + (delta ? ' (' + escapeHtml(delta) + ')' : '');
-        });
+        var modText = (line.modifiers || [])
+          .map(function (m) {
+            return m.optionName;
+          })
+          .join(', ');
+        var lineTotal = line.unitPriceCents * line.quantity;
 
         return (
-          '<div class="cart-item">' +
+          '<div class="cart-item" data-line-id="' +
+          escapeHtml(line.id) +
+          '">' +
           '<div class="cart-item-top">' +
           '<div>' +
-          '<div class="cart-item-title">' +
+          '<div class="cart-item-name">' +
           escapeHtml(line.productName) +
-          (line.variantName ? ' · ' + escapeHtml(line.variantName) : '') +
+          (line.variantName ? ' (' + escapeHtml(line.variantName) + ')' : '') +
           '</div>' +
-          (modLines.length > 0
-            ? '<p class="cart-item-sub">' + modLines.join(', ') + '</p>'
-            : '') +
-          (line.note
-            ? '<p class="cart-item-sub">Nota: ' + escapeHtml(line.note) + '</p>'
-            : '') +
+          (modText ? '<div class="cart-item-meta">+ ' + escapeHtml(modText) + '</div>' : '') +
+          (line.note ? '<div class="cart-item-meta">Nota: ' + escapeHtml(line.note) + '</div>' : '') +
           '</div>' +
+          '<span class="product-price">' +
+          escapeHtml(formatCents(lineTotal)) +
+          '</span>' +
+          '</div>' +
+          '<div class="cart-item-bottom">' +
           '<button type="button" class="cart-remove-btn" data-remove-line="' +
           escapeHtml(line.id) +
           '">Quitar</button>' +
-          '</div>' +
-          '<div class="cart-item-bottom">' +
-          '<div class="qty-stepper qty-stepper-sm">' +
-          '<button type="button" class="qty-btn" data-line-dec="' +
+          '<div class="qty-stepper">' +
+          '<button type="button" class="qty-btn" data-cart-dec="' +
           escapeHtml(line.id) +
           '" aria-label="Restar">&minus;</button>' +
           '<span class="qty-val">' +
           line.quantity +
           '</span>' +
-          '<button type="button" class="qty-btn" data-line-inc="' +
+          '<button type="button" class="qty-btn" data-cart-inc="' +
           escapeHtml(line.id) +
           '" aria-label="Sumar">+</button>' +
           '</div>' +
-          '<span class="cart-item-price">' +
-          escapeHtml(formatCents(line.unitPriceCents * line.quantity)) +
-          '</span>' +
           '</div>' +
           '</div>'
         );
       })
       .join('');
 
-    var orderTypes = [];
-    if (state.mesa) {
-      orderTypes.push({ id: 'table', label: 'En mesa (' + state.mesa + ')' });
-    }
-    orderTypes.push({ id: 'takeout', label: 'Para llevar' });
+    var orderTypes = [{ id: 'takeout', label: '🛍️ Para llevar' }];
     if (store.allowDeliveryOrders) {
-      orderTypes.push({ id: 'delivery', label: 'A domicilio' });
+      orderTypes.push({ id: 'delivery', label: '🛵 Domicilio' });
+    }
+    if (state.mesa && store.allowTableWhatsappOrders) {
+      orderTypes.unshift({ id: 'table', label: '🍽️ Mesa ' + state.mesa });
     }
 
-    var orderTypeHtml =
-      '<div class="field">' +
-      '<label>Tipo de pedido</label>' +
-      '<div class="order-type-grid">' +
+    var segmentsHtml =
+      '<div class="segment-group">' +
       orderTypes
-        .map(function (ot) {
-          var active = form.orderType === ot.id ? ' active' : '';
+        .map(function (opt) {
           return (
-            '<button type="button" class="order-type-btn' +
-            active +
+            '<button type="button" class="segment-btn' +
+            (form.orderType === opt.id ? ' active' : '') +
             '" data-order-type="' +
-            escapeHtml(ot.id) +
+            opt.id +
             '">' +
-            escapeHtml(ot.label) +
+            escapeHtml(opt.label) +
             '</button>'
           );
         })
         .join('') +
-      '</div>' +
       '</div>';
 
-    var formFieldsHtml =
+    var extraFieldsHtml = '';
+    if (form.orderType === 'delivery') {
+      extraFieldsHtml +=
+        '<div class="field">' +
+        '<label for="checkout-address">Dirección de entrega *</label>' +
+        '<input id="checkout-address" type="text" maxlength="180" placeholder="Calle, número, colonia y referencias" value="' +
+        escapeHtml(form.address) +
+        '" />' +
+        '</div>';
+    } else if (form.orderType === 'table') {
+      extraFieldsHtml +=
+        '<div class="field">' +
+        '<label for="checkout-table">Número de mesa *</label>' +
+        '<input id="checkout-table" type="text" maxlength="24" placeholder="Ej. Mesa 4" value="' +
+        escapeHtml(form.tableNumber) +
+        '" />' +
+        '</div>';
+    }
+
+    els.cartModalBody.innerHTML =
+      '<div class="cart-items">' +
+      itemsHtml +
+      '</div>' +
+      '<div class="field"><label>Tipo de pedido</label>' +
+      segmentsHtml +
+      '</div>' +
       '<div class="field">' +
       '<label for="checkout-name">Tu nombre *</label>' +
-      '<input id="checkout-name" type="text" maxlength="80" placeholder="Ej. María López" value="' +
+      '<input id="checkout-name" type="text" maxlength="80" placeholder="¿A nombre de quién?" value="' +
       escapeHtml(form.customerName) +
       '" />' +
       '</div>' +
-      (form.orderType === 'delivery'
-        ? '<div class="field">' +
-          '<label for="checkout-address">Dirección de entrega *</label>' +
-          '<input id="checkout-address" type="text" maxlength="200" placeholder="Calle, número, colonia y referencias" value="' +
-          escapeHtml(form.address) +
-          '" />' +
-          '</div>'
-        : '') +
+      extraFieldsHtml +
       '<div class="field">' +
-      '<label for="checkout-notes">Notas del pedido (opcional)</label>' +
-      '<textarea id="checkout-notes" maxlength="250" placeholder="Ej. Cubiertos, cambio de billete, timbre...">' +
+      '<label for="checkout-notes">Notas para el restaurante (opcional)</label>' +
+      '<textarea id="checkout-notes" maxlength="240" placeholder="Ej. Pago con billete de $500, cubiertos, salsa roja...">' +
       escapeHtml(form.notes) +
       '</textarea>' +
-      '</div>';
-
-    var errorHtml = form.error
-      ? '<div class="form-error">' + escapeHtml(form.error) + '</div>'
-      : '';
-
-    els.cartModalBody.innerHTML =
-      '<div class="cart-list">' +
-      itemsHtml +
       '</div>' +
-      orderTypeHtml +
-      formFieldsHtml +
-      errorHtml;
+      (form.error ? '<div class="form-error">' + escapeHtml(form.error) + '</div>' : '');
 
     var totals = getCartTotals();
     els.cartModalFooter.innerHTML =
-      '<div class="cart-total-row">' +
-      '<span>Total estimado</span>' +
-      '<span>' +
+      '<div class="summary-row"><span>Total estimado</span><span>' +
       escapeHtml(formatCents(totals.totalCents)) +
-      '</span>' +
-      '</div>' +
-      '<button type="button" id="whatsapp-submit-btn" class="btn btn-whatsapp">' +
-      '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">' +
-      '<path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.47 0 .1 5.37.1 11.96c0 2.11.55 4.17 1.6 5.99L0 24l6.22-1.63a11.9 11.9 0 0 0 5.84 1.5h.01c6.59 0 11.96-5.37 11.96-11.96 0-3.2-1.25-6.2-3.51-8.43zM12.06 21.86h-.01a9.87 9.87 0 0 1-5.04-1.38l-.36-.21-3.69.97.98-3.6-.23-.37a9.88 9.88 0 0 1-1.52-5.31c0-5.46 4.44-9.9 9.9-9.9 2.64 0 5.13 1.03 7 2.9a9.84 9.84 0 0 1 2.9 7c0 5.46-4.44 9.9-9.93 9.9zm5.43-7.42c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.22 3.08.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.72.23 1.37.2 1.88.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35z"></path>' +
-      '</svg>' +
-      '<span>Enviar pedido por WhatsApp</span>' +
-      '</button>';
+      '</span></div>' +
+      '<button type="button" class="btn btn-whatsapp" id="send-whatsapp-btn">Enviar pedido por WhatsApp</button>';
   }
 
-  function buildWhatsappOrderMessage() {
+  function handleSendWhatsapp() {
     var store = state.snapshot.store;
     var form = state.checkoutForm;
-    var totals = getCartTotals();
-
-    var orderTypeLabel = 'Para llevar';
-    if (form.orderType === 'table') {
-      orderTypeLabel = 'En mesa (Mesa ' + (form.tableNumber || state.mesa) + ')';
-    } else if (form.orderType === 'delivery') {
-      orderTypeLabel = 'A domicilio';
-    }
-
-    var lines = [
-      'Hola, me gustaría hacer el siguiente pedido en *' + store.name + '*:',
-      '',
-      '*Tipo de pedido:* ' + orderTypeLabel,
-      '*Cliente:* ' + form.customerName.trim(),
-    ];
-
-    if (form.orderType === 'delivery' && form.address.trim()) {
-      lines.push('*Dirección:* ' + form.address.trim());
-    }
-
-    lines.push('');
-    lines.push('*Detalle del pedido:*');
-
-    state.cart.forEach(function (item) {
-      var title =
-        item.quantity +
-        'x ' +
-        item.productName +
-        (item.variantName ? ' (' + item.variantName + ')' : '') +
-        ' — ' +
-        formatCents(item.unitPriceCents * item.quantity);
-      lines.push('• ' + title);
-
-      item.modifiers.forEach(function (mod) {
-        var delta = formatDeltaCents(mod.priceDeltaCents);
-        lines.push('  - ' + mod.groupName + ': ' + mod.optionName + (delta ? ' (' + delta + ')' : ''));
-      });
-
-      if (item.note) {
-        lines.push('  - Nota: ' + item.note);
-      }
-    });
-
-    lines.push('');
-    lines.push('*Total estimado:* ' + formatCents(totals.totalCents));
-
-    if (form.notes.trim()) {
-      lines.push('*Notas:* ' + form.notes.trim());
-    }
-
-    return lines.join('\n');
-  }
-
-  function handleWhatsappSubmit() {
-    var store = state.snapshot.store;
-    var form = state.checkoutForm;
-
-    var digits = String(store.whatsappPhone || store.phone || '').replace(/\D/g, '');
-    if (digits.length < 8) {
-      form.error = 'Este comercio no tiene un número de WhatsApp configurado todavía.';
-      renderCartModal();
-      return;
-    }
 
     if (!form.customerName.trim()) {
       form.error = 'Por favor escribe tu nombre para identificar el pedido.';
       renderCartModal();
       return;
     }
-
     if (form.orderType === 'delivery' && !form.address.trim()) {
-      form.error = 'Por favor ingresa la dirección de entrega.';
+      form.error = 'Por favor escribe la dirección de entrega.';
+      renderCartModal();
+      return;
+    }
+    if (form.orderType === 'table' && !form.tableNumber.trim()) {
+      form.error = 'Por favor indica el número de mesa.';
       renderCartModal();
       return;
     }
 
-    form.error = '';
-    var message = buildWhatsappOrderMessage();
-    var waUrl = 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message);
+    var waPhone = String(store.whatsappPhone || '').replace(/\D/g, '');
+    if (!waPhone) {
+      form.error = 'Este restaurante aún no configuró su número de WhatsApp.';
+      renderCartModal();
+      return;
+    }
+
+    var orderLabel =
+      form.orderType === 'delivery'
+        ? 'Domicilio'
+        : form.orderType === 'table'
+          ? 'En mesa (' + form.tableNumber.trim() + ')'
+          : 'Para llevar';
+
+    var lines = [];
+    lines.push('Hola *' + store.name + '*, quiero hacer este pedido:');
+    lines.push('');
+    lines.push('Tipo: ' + orderLabel);
+    lines.push('Nombre: ' + form.customerName.trim());
+    if (form.orderType === 'delivery') {
+      lines.push('Dirección: ' + form.address.trim());
+    }
+    lines.push('');
+
+    var totals = getCartTotals();
+    state.cart.forEach(function (item) {
+      var variantText = item.variantName ? ' (' + item.variantName + ')' : '';
+      lines.push(
+        '• ' +
+          item.quantity +
+          'x ' +
+          item.productName +
+          variantText +
+          ' — ' +
+          formatCents(item.unitPriceCents * item.quantity),
+      );
+      if (item.modifiers && item.modifiers.length > 0) {
+        lines.push(
+          '  + ' +
+            item.modifiers
+              .map(function (m) {
+                return m.optionName;
+              })
+              .join(', '),
+        );
+      }
+      if (item.note) {
+        lines.push('  Nota: ' + item.note);
+      }
+    });
+
+    if (form.notes.trim()) {
+      lines.push('');
+      lines.push('Notas generales: ' + form.notes.trim());
+    }
+
+    lines.push('');
+    lines.push('*Total estimado: ' + formatCents(totals.totalCents) + '*');
+
+    var waUrl = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(lines.join('\n'));
     window.open(waUrl, '_blank', 'noopener,noreferrer');
+    showToast('Abriendo WhatsApp con tu pedido...');
   }
 
   // =========================================================================
-  // Event Wiring
+  // Event Binding
   // =========================================================================
 
-  function toggleTheme() {
-    var current = document.documentElement.getAttribute('data-theme') || 'light';
-    var next = current === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try {
-      localStorage.setItem('cocina_menu_theme', next);
-    } catch (_err) {
-      // Ignore storage errors.
+  function bindEvents() {
+    els.themeToggle.addEventListener('click', function () {
+      var current = document.documentElement.getAttribute('data-theme');
+      var next = current === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try {
+        localStorage.setItem('cocina_menu_theme', next);
+      } catch (_err) {
+        // Ignore storage failures.
+      }
+    });
+
+    els.retryBtn.addEventListener('click', function () {
+      loadMenu();
+    });
+
+    els.openDemoBtn.addEventListener('click', function () {
+      state.mode = 'demo';
+      state.slug = 'taqueria-el-buen-sabor';
+      applySnapshot(DEMO_SNAPSHOT, true);
+    });
+
+    els.searchInput.addEventListener('input', function () {
+      state.searchQuery = els.searchInput.value;
+      els.searchClear.classList.toggle('hidden', state.searchQuery.length === 0);
+      renderCombosSpotlight();
+      renderCatalog();
+    });
+
+    els.searchClear.addEventListener('click', function () {
+      state.searchQuery = '';
+      els.searchInput.value = '';
+      els.searchClear.classList.add('hidden');
+      renderCombosSpotlight();
+      renderCatalog();
+      els.searchInput.focus();
+    });
+
+    if (els.layoutListBtn) {
+      els.layoutListBtn.addEventListener('click', function () {
+        setLayoutMode('LIST');
+        renderCatalog();
+      });
     }
-  }
-
-  els.themeToggle.addEventListener('click', toggleTheme);
-
-  els.retryBtn.addEventListener('click', function () {
-    loadMenu();
-  });
-
-  els.openDemoBtn.addEventListener('click', function () {
-    state.mode = 'demo';
-    state.slug = 'demo-bistro';
-    loadMenu();
-  });
-
-  els.searchInput.addEventListener('input', function (event) {
-    state.searchQuery = event.target.value;
-    els.searchClear.classList.toggle('hidden', state.searchQuery.length === 0);
-    renderCatalog();
-  });
-
-  els.searchClear.addEventListener('click', function () {
-    state.searchQuery = '';
-    els.searchInput.value = '';
-    els.searchClear.classList.add('hidden');
-    renderCatalog();
-    els.searchInput.focus();
-  });
-
-  els.categoryBar.addEventListener('click', function (event) {
-    var btn = event.target.closest('[data-category-id]');
-    if (!btn) return;
-    state.selectedCategoryId = btn.getAttribute('data-category-id') || 'ALL';
-    renderCategoryBar();
-    renderCatalog();
-  });
-
-  els.menuCatalog.addEventListener('click', function (event) {
-    var card = event.target.closest('[data-product-id]');
-    if (!card || card.classList.contains('unavailable')) return;
-    openProductModal(card.getAttribute('data-product-id'));
-  });
-
-  els.cartBarBtn.addEventListener('click', openCartModal);
-
-  // Close modals via close buttons or backdrop click
-  document.addEventListener('click', function (event) {
-    if (event.target.closest('[data-close-modal]')) {
-      closeModals();
-      return;
-    }
-    if (event.target === els.productModal || event.target === els.cartModal) {
-      closeModals();
-    }
-  });
-
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') {
-      closeModals();
-    }
-  });
-
-  // Product modal interactions
-  els.productModalBody.addEventListener('change', function (event) {
-    if (!state.activeProduct || !state.modalDraft) return;
-    var target = event.target;
-
-    if (target.name === 'variant-select') {
-      state.modalDraft.variantId = target.value;
-      state.modalDraft.error = '';
-      renderProductModal();
-      return;
+    if (els.layoutGridBtn) {
+      els.layoutGridBtn.addEventListener('click', function () {
+        setLayoutMode('GRID');
+        renderCatalog();
+      });
     }
 
-    var groupId = target.getAttribute('data-group-id');
-    var optionId = target.getAttribute('data-option-id');
-    if (!groupId || !optionId) return;
+    els.categoryBar.addEventListener('click', function (evt) {
+      var pill = evt.target.closest('[data-category-id]');
+      if (!pill) return;
+      state.selectedCategoryId = pill.getAttribute('data-category-id') || 'ALL';
+      renderCategoryBar();
+      renderCombosSpotlight();
+      renderCatalog();
+    });
 
-    var group = state.modifierGroupMap.get(groupId);
-    if (!group) return;
+    function handleProductClick(evt) {
+      var card = evt.target.closest('[data-product-id]');
+      if (!card || card.classList.contains('unavailable')) return;
+      openProductModal(card.getAttribute('data-product-id'));
+    }
 
-    var isSingle = Number(group.maxSelect) === 1;
-    var current = Array.isArray(state.modalDraft.selections[groupId])
-      ? state.modalDraft.selections[groupId].slice()
-      : [];
+    els.menuCatalog.addEventListener('click', handleProductClick);
+    if (els.combosSpotlight) {
+      els.combosSpotlight.addEventListener('click', handleProductClick);
+    }
 
-    if (isSingle) {
-      state.modalDraft.selections[groupId] = [optionId];
-    } else if (target.checked) {
-      var max = Number(group.maxSelect) || 0;
-      if (max > 0 && current.length >= max) {
-        target.checked = false;
-        showToast('Máximo ' + max + ' opciones en ' + group.name);
+    els.cartBarBtn.addEventListener('click', openCartModal);
+
+    // Close modals via close buttons or backdrop click
+    document.addEventListener('click', function (evt) {
+      var closeTrigger = evt.target.closest('[data-close-modal]');
+      if (closeTrigger) {
+        closeModals();
         return;
       }
-      if (current.indexOf(optionId) === -1) current.push(optionId);
-      state.modalDraft.selections[groupId] = current;
-    } else {
-      state.modalDraft.selections[groupId] = current.filter(function (id) {
-        return id !== optionId;
-      });
-    }
+      if (evt.target === els.productModal || evt.target === els.cartModal) {
+        closeModals();
+      }
+    });
 
-    state.modalDraft.error = '';
-    renderProductModal();
-  });
+    document.addEventListener('keydown', function (evt) {
+      if (evt.key === 'Escape') {
+        closeModals();
+      }
+    });
 
-  els.productModalBody.addEventListener('input', function (event) {
-    if (event.target.id === 'item-note-input' && state.modalDraft) {
-      state.modalDraft.note = event.target.value;
-    }
-  });
+    // Product modal interactions
+    els.productModalBody.addEventListener('change', function (evt) {
+      var target = evt.target;
+      if (!state.modalDraft) return;
+      state.modalDraft.error = '';
 
-  els.productModalFooter.addEventListener('click', function (event) {
-    if (!state.modalDraft) return;
-    if (event.target.closest('#draft-qty-dec')) {
-      state.modalDraft.quantity = Math.max(1, state.modalDraft.quantity - 1);
-      renderProductModal();
-      return;
-    }
-    if (event.target.closest('#draft-qty-inc')) {
-      state.modalDraft.quantity = Math.min(99, state.modalDraft.quantity + 1);
-      renderProductModal();
-      return;
-    }
-    if (event.target.closest('#add-to-cart-btn')) {
-      handleAddDraftToCart();
-    }
-  });
+      if (target.name === 'variant-select') {
+        state.modalDraft.variantId = target.value;
+        renderProductModal();
+        return;
+      }
 
-  // Cart modal interactions
-  els.cartModalBody.addEventListener('click', function (event) {
-    var decBtn = event.target.closest('[data-line-dec]');
-    if (decBtn) {
-      var decId = decBtn.getAttribute('data-line-dec');
-      var decLine = state.cart.find(function (l) {
-        return l.id === decId;
-      });
-      if (decLine) {
-        decLine.quantity -= 1;
-        if (decLine.quantity <= 0) {
-          state.cart = state.cart.filter(function (l) {
-            return l.id !== decId;
-          });
+      var groupId = target.getAttribute('data-group-id');
+      var optionId = target.getAttribute('data-option-id');
+      if (!groupId || !optionId) return;
+
+      var group = state.modifierGroupMap.get(groupId);
+      if (!group) return;
+
+      var isSingle = Number(group.maxSelect) === 1;
+      if (isSingle) {
+        state.modalDraft.selections[groupId] = target.checked ? [optionId] : [];
+      } else {
+        var current = Array.isArray(state.modalDraft.selections[groupId])
+          ? state.modalDraft.selections[groupId].slice()
+          : [];
+        var idx = current.indexOf(optionId);
+        if (target.checked && idx === -1) {
+          var max = Number(group.maxSelect) || 0;
+          if (max > 0 && current.length >= max) {
+            state.modalDraft.error =
+              'Puedes elegir máximo ' + max + ' opciones en "' + group.name + '".';
+            renderProductModal();
+            return;
+          }
+          current.push(optionId);
+        } else if (!target.checked && idx !== -1) {
+          current.splice(idx, 1);
         }
+        state.modalDraft.selections[groupId] = current;
+      }
+
+      renderProductModal();
+    });
+
+    els.productModalBody.addEventListener('input', function (evt) {
+      if (evt.target.id === 'item-note-input' && state.modalDraft) {
+        state.modalDraft.note = evt.target.value;
+      }
+    });
+
+    els.productModalFooter.addEventListener('click', function (evt) {
+      if (!state.modalDraft) return;
+      if (evt.target.id === 'draft-qty-dec') {
+        state.modalDraft.quantity = Math.max(1, state.modalDraft.quantity - 1);
+        renderProductModal();
+      } else if (evt.target.id === 'draft-qty-inc') {
+        state.modalDraft.quantity = Math.min(99, state.modalDraft.quantity + 1);
+        renderProductModal();
+      } else if (evt.target.id === 'add-to-cart-btn') {
+        handleAddDraftToCart();
+      }
+    });
+
+    // Cart modal interactions
+    els.cartModalBody.addEventListener('click', function (evt) {
+      var removeId = evt.target.getAttribute('data-remove-line');
+      if (removeId) {
+        state.cart = state.cart.filter(function (l) {
+          return l.id !== removeId;
+        });
         saveCartToStorage();
         renderCartModal();
         renderCartBar();
+        renderCombosSpotlight();
         renderCatalog();
+        return;
       }
-      return;
-    }
 
-    var incBtn = event.target.closest('[data-line-inc]');
-    if (incBtn) {
-      var incId = incBtn.getAttribute('data-line-inc');
-      var incLine = state.cart.find(function (l) {
-        return l.id === incId;
-      });
-      if (incLine) {
-        incLine.quantity = Math.min(99, incLine.quantity + 1);
-        saveCartToStorage();
+      var decId = evt.target.getAttribute('data-cart-dec');
+      if (decId) {
+        var decLine = state.cart.find(function (l) {
+          return l.id === decId;
+        });
+        if (decLine) {
+          decLine.quantity -= 1;
+          if (decLine.quantity <= 0) {
+            state.cart = state.cart.filter(function (l) {
+              return l.id !== decId;
+            });
+          }
+          saveCartToStorage();
+          renderCartModal();
+          renderCartBar();
+          renderCombosSpotlight();
+          renderCatalog();
+        }
+        return;
+      }
+
+      var incId = evt.target.getAttribute('data-cart-inc');
+      if (incId) {
+        var incLine = state.cart.find(function (l) {
+          return l.id === incId;
+        });
+        if (incLine) {
+          incLine.quantity = Math.min(99, incLine.quantity + 1);
+          saveCartToStorage();
+          renderCartModal();
+          renderCartBar();
+          renderCombosSpotlight();
+          renderCatalog();
+        }
+        return;
+      }
+
+      var orderTypeBtn = evt.target.closest('[data-order-type]');
+      if (orderTypeBtn) {
+        state.checkoutForm.orderType = orderTypeBtn.getAttribute('data-order-type');
+        state.checkoutForm.error = '';
         renderCartModal();
-        renderCartBar();
-        renderCatalog();
       }
-      return;
-    }
+    });
 
-    var remBtn = event.target.closest('[data-remove-line]');
-    if (remBtn) {
-      var remId = remBtn.getAttribute('data-remove-line');
-      state.cart = state.cart.filter(function (l) {
-        return l.id !== remId;
-      });
-      saveCartToStorage();
-      renderCartModal();
-      renderCartBar();
-      renderCatalog();
-      return;
-    }
+    els.cartModalBody.addEventListener('input', function (evt) {
+      if (evt.target.id === 'checkout-name') {
+        state.checkoutForm.customerName = evt.target.value;
+      } else if (evt.target.id === 'checkout-address') {
+        state.checkoutForm.address = evt.target.value;
+      } else if (evt.target.id === 'checkout-table') {
+        state.checkoutForm.tableNumber = evt.target.value;
+      } else if (evt.target.id === 'checkout-notes') {
+        state.checkoutForm.notes = evt.target.value;
+      }
+    });
 
-    var orderTypeBtn = event.target.closest('[data-order-type]');
-    if (orderTypeBtn) {
-      state.checkoutForm.orderType = orderTypeBtn.getAttribute('data-order-type');
-      state.checkoutForm.error = '';
-      renderCartModal();
-    }
-  });
-
-  els.cartModalBody.addEventListener('input', function (event) {
-    var target = event.target;
-    if (target.id === 'checkout-name') {
-      state.checkoutForm.customerName = target.value;
-    } else if (target.id === 'checkout-address') {
-      state.checkoutForm.address = target.value;
-    } else if (target.id === 'checkout-notes') {
-      state.checkoutForm.notes = target.value;
-    }
-  });
-
-  els.cartModalFooter.addEventListener('click', function (event) {
-    if (event.target.closest('#whatsapp-submit-btn')) {
-      handleWhatsappSubmit();
-    }
-  });
+    els.cartModalFooter.addEventListener('click', function (evt) {
+      if (evt.target.id === 'send-whatsapp-btn') {
+        handleSendWhatsapp();
+      }
+    });
+  }
 
   // =========================================================================
   // Bootstrap
@@ -1783,5 +2324,6 @@
   var resolved = resolveUrlParams();
   state.mode = resolved.mode;
   state.slug = resolved.slug;
+  bindEvents();
   loadMenu();
 })();

@@ -386,5 +386,29 @@ describe('onlineMenu domain helpers', () => {
       });
       expect(reviews?.url).toBe('https://g.page/r/tacosluis/review');
     });
+
+    it('serializes themePreset, layoutMode, promoBannerText, asset:// images, and modifier metadata', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería El Buen Sabor', 'Centro');
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        themePreset: 'TAQUERIA_WARM' as const,
+        layoutMode: 'LIST' as const,
+        promoBannerText: '  2x1 en Tacos los martes  ',
+      };
+
+      const result = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+
+      expect(result.snapshot.store.themePreset).toBe('TAQUERIA_WARM');
+      expect(result.snapshot.store.layoutMode).toBe('LIST');
+      expect(result.snapshot.store.promoBannerText).toBe('2x1 en Tacos los martes');
+      expect(result.snapshot.products[0]?.imageUrl).toBe('asset://taco-asada');
+      const tortillaGroup = result.snapshot.modifierGroups.find(
+        (g) => g.id === TAQUERIA_IDS.grpTortilla
+      );
+      expect(tortillaGroup?.options[0]?.isDefault).toBe(true);
+    });
   });
 });
