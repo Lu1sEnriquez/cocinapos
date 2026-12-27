@@ -496,6 +496,8 @@
       tableNumber: '',
       notes: '',
       error: '',
+      lastWaUrl: '',
+      lastWaMessage: '',
     },
     toastTimer: null,
   };
@@ -2146,6 +2148,7 @@
         signature: signature,
         productId: product.id,
         productName: product.name,
+        imageUrl: product.imageUrl || '',
         variantId: variant.id,
         variantName: variants.length > 1 ? variant.name : '',
         modifiers: selectedModifiers,
@@ -2155,9 +2158,12 @@
       });
     }
 
+    state.checkoutForm.lastWaUrl = '';
+    state.checkoutForm.lastWaMessage = '';
     saveCartToStorage();
     closeModals();
     renderCartBar(true);
+    renderFeaturedPromo();
     renderCombosSpotlight();
     renderCatalog();
     showToast('Agregado: ' + product.name);
@@ -2226,19 +2232,36 @@
           })
           .join(', ');
         var lineTotal = line.unitPriceCents * line.quantity;
+        var rawImg = line.imageUrl || '';
+        if (!rawImg && state.snapshot && Array.isArray(state.snapshot.products)) {
+          var matched = state.snapshot.products.find(function (p) {
+            return p.id === line.productId;
+          });
+          if (matched && matched.imageUrl) rawImg = matched.imageUrl;
+        }
+        var safeThumb = sanitizeImageUrl(rawImg);
 
         return (
           '<div class="cart-item" data-line-id="' +
           escapeHtml(line.id) +
           '">' +
           '<div class="cart-item-top">' +
-          '<div>' +
+          '<div class="cart-item-lead">' +
+          (safeThumb
+            ? '<div class="cart-item-thumb"><img src="' +
+              escapeHtml(safeThumb) +
+              '" alt="' +
+              escapeHtml(line.productName) +
+              '" loading="lazy" /></div>'
+            : '') +
+          '<div class="cart-item-copy">' +
           '<div class="cart-item-name">' +
           escapeHtml(line.productName) +
           (line.variantName ? ' (' + escapeHtml(line.variantName) + ')' : '') +
           '</div>' +
           (modText ? '<div class="cart-item-meta">+ ' + escapeHtml(modText) + '</div>' : '') +
           (line.note ? '<div class="cart-item-meta">Nota: ' + escapeHtml(line.note) + '</div>' : '') +
+          '</div>' +
           '</div>' +
           '<span class="product-price">' +
           escapeHtml(formatCents(lineTotal)) +
@@ -2315,6 +2338,24 @@
         '</div>';
     }
 
+    var waPhoneDigits = String(store.whatsappPhone || '').replace(/\D/g, '');
+    var waReadyHtml = form.lastWaUrl
+      ? '<div class="wa-ready-box" role="status">' +
+        '<div class="wa-ready-title">Pedido listo para enviar por WhatsApp</div>' +
+        '<div class="wa-ready-sub">Destino: +' +
+        escapeHtml(waPhoneDigits) +
+        ' · Si no se abrió automáticamente, usa el botón o copia el texto.</div>' +
+        '<div class="wa-ready-actions">' +
+        '<a class="btn btn-whatsapp-hero" href="' +
+        escapeHtml(form.lastWaUrl) +
+        '" target="_blank" rel="noopener noreferrer">' +
+        ICONS.whatsapp(16) +
+        '<span>Abrir WhatsApp</span></a>' +
+        '<button type="button" class="btn btn-secondary" id="copy-wa-message-btn">Copiar mensaje</button>' +
+        '</div>' +
+        '</div>'
+      : '';
+
     els.cartModalBody.innerHTML =
       '<div class="cart-items">' +
       itemsHtml +
@@ -2337,7 +2378,8 @@
       escapeHtml(form.notes) +
       '</textarea>' +
       '</div>' +
-      (form.error ? '<div class="form-error">' + escapeHtml(form.error) + '</div>' : '');
+      (form.error ? '<div class="form-error">' + escapeHtml(form.error) + '</div>' : '') +
+      waReadyHtml;
 
     var totals = getCartTotals();
     els.cartModalFooter.innerHTML =
@@ -2428,9 +2470,15 @@
     lines.push('');
     lines.push('*Total estimado: ' + formatCents(totals.totalCents) + '*');
 
-    var waUrl = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(lines.join('\n'));
+    var waMessage = lines.join('\n');
+    var waUrl = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(waMessage);
+    form.error = '';
+    form.lastWaUrl = waUrl;
+    form.lastWaMessage = waMessage;
+    renderCartModal();
+    els.cartModalBody.scrollTop = els.cartModalBody.scrollHeight;
     window.open(waUrl, '_blank', 'noopener,noreferrer');
-    showToast('Abriendo WhatsApp con tu pedido...');
+    showToast('Pedido listo — abriendo WhatsApp...');
   }
 
   // =========================================================================
@@ -2588,32 +2636,53 @@
 
     els.productModalFooter.addEventListener('click', function (evt) {
       if (!state.modalDraft) return;
-      if (evt.target.id === 'draft-qty-dec') {
+      if (evt.target.closest('#draft-qty-dec')) {
         state.modalDraft.quantity = Math.max(1, state.modalDraft.quantity - 1);
         renderProductModal();
-      } else if (evt.target.id === 'draft-qty-inc') {
+      } else if (evt.target.closest('#draft-qty-inc')) {
         state.modalDraft.quantity = Math.min(99, state.modalDraft.quantity + 1);
         renderProductModal();
-      } else if (evt.target.id === 'add-to-cart-btn') {
+      } else if (evt.target.closest('#add-to-cart-btn')) {
         handleAddDraftToCart();
       }
     });
 
     els.cartModalBody.addEventListener('click', function (evt) {
-      var removeId = evt.target.getAttribute('data-remove-line');
+      if (evt.target.closest('#copy-wa-message-btn')) {
+        if (state.checkoutForm.lastWaMessage && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard
+            .writeText(state.checkoutForm.lastWaMessage)
+            .then(function () {
+              showToast('Mensaje copiado al portapapeles');
+            })
+            .catch(function () {
+              showToast('No se pudo copiar automáticamente');
+            });
+        } else {
+          showToast('Usa el botón Abrir WhatsApp');
+        }
+        return;
+      }
+
+      var removeTrigger = evt.target.closest('[data-remove-line]');
+      var removeId = removeTrigger ? removeTrigger.getAttribute('data-remove-line') : null;
       if (removeId) {
         state.cart = state.cart.filter(function (l) {
           return l.id !== removeId;
         });
+        state.checkoutForm.lastWaUrl = '';
+        state.checkoutForm.lastWaMessage = '';
         saveCartToStorage();
         renderCartModal();
         renderCartBar();
+        renderFeaturedPromo();
         renderCombosSpotlight();
         renderCatalog();
         return;
       }
 
-      var decId = evt.target.getAttribute('data-cart-dec');
+      var decTrigger = evt.target.closest('[data-cart-dec]');
+      var decId = decTrigger ? decTrigger.getAttribute('data-cart-dec') : null;
       if (decId) {
         var decLine = state.cart.find(function (l) {
           return l.id === decId;
@@ -2625,25 +2694,32 @@
               return l.id !== decId;
             });
           }
+          state.checkoutForm.lastWaUrl = '';
+          state.checkoutForm.lastWaMessage = '';
           saveCartToStorage();
           renderCartModal();
           renderCartBar();
+          renderFeaturedPromo();
           renderCombosSpotlight();
           renderCatalog();
         }
         return;
       }
 
-      var incId = evt.target.getAttribute('data-cart-inc');
+      var incTrigger = evt.target.closest('[data-cart-inc]');
+      var incId = incTrigger ? incTrigger.getAttribute('data-cart-inc') : null;
       if (incId) {
         var incLine = state.cart.find(function (l) {
           return l.id === incId;
         });
         if (incLine) {
           incLine.quantity = Math.min(99, incLine.quantity + 1);
+          state.checkoutForm.lastWaUrl = '';
+          state.checkoutForm.lastWaMessage = '';
           saveCartToStorage();
           renderCartModal();
           renderCartBar();
+          renderFeaturedPromo();
           renderCombosSpotlight();
           renderCatalog();
         }
@@ -2654,6 +2730,8 @@
       if (orderTypeBtn) {
         state.checkoutForm.orderType = orderTypeBtn.getAttribute('data-order-type');
         state.checkoutForm.error = '';
+        state.checkoutForm.lastWaUrl = '';
+        state.checkoutForm.lastWaMessage = '';
         renderCartModal();
       }
     });
@@ -2668,10 +2746,12 @@
       } else if (evt.target.id === 'checkout-notes') {
         state.checkoutForm.notes = evt.target.value;
       }
+      state.checkoutForm.lastWaUrl = '';
+      state.checkoutForm.lastWaMessage = '';
     });
 
     els.cartModalFooter.addEventListener('click', function (evt) {
-      if (evt.target.id === 'send-whatsapp-btn') {
+      if (evt.target.closest('#send-whatsapp-btn')) {
         handleSendWhatsapp();
       }
     });
