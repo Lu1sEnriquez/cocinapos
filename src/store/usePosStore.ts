@@ -141,20 +141,33 @@ import {
 } from '@/domain/pricing/taxCharges';
 import {
   buildDuplicateTableName,
+  clampBackgroundOpacity,
+  clampCanvasAspectRatio,
   clampFloorGridConfig,
   DEFAULT_FLOOR_COLS,
   DEFAULT_FLOOR_ROWS,
   getDefaultElementSpan,
   getDefaultTableSpan,
+  hasFreeCanvasCoords,
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   MAX_TABLE_SPAN,
   MIN_TABLE_SPAN,
+  moveElementOnFreeCanvas,
   moveTableOnFloorGrid,
+  moveTableOnFreeCanvas,
+  normalizeBackgroundFit,
   recalculateRoomBounds,
   reconcileFloorRoomsAndTables,
+  resizeElementOnFreeCanvas,
   resizeTableOnFloorGrid,
+  resizeTableOnFreeCanvas,
+  rotateElementOnFreeCanvas,
   rotateTableOnFloorGrid,
+  rotateTableOnFreeCanvas,
+  setElementRotationOnFreeCanvas,
+  setTableRotationOnFreeCanvas,
+  type FloorBackgroundFit,
   type FloorElement,
   type FloorElementType,
   type FloorRoom,
@@ -632,10 +645,34 @@ interface PosStoreState {
   moveTableOnFloor: (tableId: string, gridX: number, gridY: number) => void;
   resizeTableOnFloor: (tableId: string, spanW: number, spanH: number) => void;
   rotateTableOnFloor: (tableId: string) => void;
+  moveTableOnCanvas: (
+    tableId: string,
+    canvasX: number,
+    canvasY: number,
+    options?: { snap?: boolean }
+  ) => void;
+  resizeTableOnCanvas: (
+    tableId: string,
+    canvasW: number,
+    canvasH: number,
+    options?: { snap?: boolean }
+  ) => void;
+  rotateTableOnCanvas: (tableId: string) => void;
+  setTableRotation: (tableId: string, rotationDeg: number) => void;
   duplicateTableOnFloor: (tableId: string) => SeedDiningTable | null;
   setFloorMapDimensions: (cols: number, rows: number) => void;
   addFloorRoom: (name: string) => FloorRoom | null;
   renameFloorRoom: (roomId: string, name: string) => void;
+  updateFloorRoomAppearance: (
+    roomId: string,
+    patch: {
+      backgroundColor?: string | null;
+      backgroundImageUri?: string | null;
+      backgroundOpacity?: number;
+      backgroundFit?: FloorBackgroundFit;
+      canvasAspectRatio?: number;
+    }
+  ) => void;
   deleteFloorRoom: (
     roomId: string,
     options?: { mode?: 'MOVE_TABLES' | 'DELETE_TABLES'; targetRoomId?: string }
@@ -662,6 +699,26 @@ interface PosStoreState {
     spanH: number
   ) => void;
   rotateFloorElement: (roomId: string, elementId: string) => void;
+  moveFloorElementOnCanvas: (
+    roomId: string,
+    elementId: string,
+    canvasX: number,
+    canvasY: number,
+    options?: { snap?: boolean }
+  ) => void;
+  resizeFloorElementOnCanvas: (
+    roomId: string,
+    elementId: string,
+    canvasW: number,
+    canvasH: number,
+    options?: { snap?: boolean }
+  ) => void;
+  rotateFloorElementOnCanvas: (roomId: string, elementId: string) => void;
+  setFloorElementRotation: (
+    roomId: string,
+    elementId: string,
+    rotationDeg: number
+  ) => void;
   deleteFloorElement: (roomId: string, elementId: string) => void;
   moveTableOrder: (tableId: string, direction: 'UP' | 'DOWN') => void;
   deleteTable: (tableId: string) => void;
@@ -754,13 +811,11 @@ const LAN_DEVICE_CONFIG_KEY = 'cocina_pos_lan_device_v1';
 const LAN_OUTBOX_STORAGE_KEY = 'cocina_lan_outbox_v1';
 
 function buildDefaultLanConfig(): LanDeviceConfig {
-  const host =
-    typeof window !== 'undefined' && window.location?.hostname
-      ? window.location.hostname
-      : 'localhost';
   return {
-    enabled: true,
-    hubUrl: `ws://${host}:8787`,
+    enabled: false,
+    networkRole: 'STANDALONE',
+    hostPort: 8787,
+    hubUrl: '',
     deviceCode: 'A',
     deviceName: 'Terminal Principal',
   };
@@ -1493,9 +1548,39 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         if (lanRaw) {
           try {
             const parsedLan = JSON.parse(lanRaw) as Partial<LanDeviceConfig>;
+            const rawHubUrl = (parsedLan.hubUrl ?? '').trim();
+            const isLegacyLocalhost =
+              !rawHubUrl ||
+              /^wss?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(
+                rawHubUrl
+              );
+            const restoredRole: LanNetworkRole =
+              parsedLan.networkRole === 'HOST' ||
+              parsedLan.networkRole === 'CLIENT' ||
+              parsedLan.networkRole === 'STANDALONE'
+                ? parsedLan.networkRole
+                : parsedLan.enabled && !isLegacyLocalhost
+                  ? 'CLIENT'
+                  : 'STANDALONE';
+            const restoredEnabled =
+              restoredRole === 'STANDALONE'
+                ? false
+                : (parsedLan.enabled ?? true);
             lanConfig = {
-              enabled: parsedLan.enabled ?? lanConfig.enabled,
-              hubUrl: normalizeHubWsUrl(parsedLan.hubUrl ?? lanConfig.hubUrl),
+              enabled: restoredEnabled,
+              networkRole: restoredRole,
+              hostPort:
+                typeof parsedLan.hostPort === 'number' &&
+                parsedLan.hostPort >= 1024 &&
+                parsedLan.hostPort <= 65535
+                  ? parsedLan.hostPort
+                  : 8787,
+              hubUrl:
+                restoredRole === 'STANDALONE'
+                  ? ''
+                  : rawHubUrl
+                    ? normalizeHubWsUrl(rawHubUrl)
+                    : '',
               deviceCode: sanitizeDeviceCode(
                 parsedLan.deviceCode ?? lanConfig.deviceCode
               ),
@@ -3291,8 +3376,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           lockedDeviceMode: null,
           lanConfig: cleanLan,
           connectedDevices: [],
-    lanLiveAlert: null,
-    dismissLanLiveAlert: () => set({ lanLiveAlert: null }),
+          lanLiveAlert: null,
           lastSyncedAt: null,
         });
         persistUiPrefs();
@@ -5615,6 +5699,141 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate('FLOOR');
     },
 
+    moveTableOnCanvas: (tableId, canvasX, canvasY, options) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const reconciled = reconcileFloorRoomsAndTables(
+        catalog.tables,
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const targetTable = reconciled.tables.find((t) => t.id === tableId);
+      if (!targetTable) return;
+      const room =
+        reconciled.rooms.find((r) => r.id === targetTable.roomId) ??
+        reconciled.rooms[0];
+      if (!room) return;
+      const roomTables = reconciled.tables.filter((t) => t.roomId === room.id);
+      const updatedRoomTables = moveTableOnFreeCanvas(
+        roomTables,
+        tableId,
+        canvasX,
+        canvasY,
+        room,
+        options
+      );
+      const updatedById = new Map(updatedRoomTables.map((t) => [t.id, t]));
+      set({
+        floorRooms: reconciled.rooms,
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables.map((t) => updatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    resizeTableOnCanvas: (tableId, canvasW, canvasH, options) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const reconciled = reconcileFloorRoomsAndTables(
+        catalog.tables,
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const targetTable = reconciled.tables.find((t) => t.id === tableId);
+      if (!targetTable) return;
+      const room =
+        reconciled.rooms.find((r) => r.id === targetTable.roomId) ??
+        reconciled.rooms[0];
+      if (!room) return;
+      const roomTables = reconciled.tables.filter((t) => t.roomId === room.id);
+      const updatedRoomTables = resizeTableOnFreeCanvas(
+        roomTables,
+        tableId,
+        canvasW,
+        canvasH,
+        room,
+        options
+      );
+      const updatedById = new Map(updatedRoomTables.map((t) => [t.id, t]));
+      set({
+        floorRooms: reconciled.rooms,
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables.map((t) => updatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    rotateTableOnCanvas: (tableId) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const reconciled = reconcileFloorRoomsAndTables(
+        catalog.tables,
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const targetTable = reconciled.tables.find((t) => t.id === tableId);
+      if (!targetTable) return;
+      const room =
+        reconciled.rooms.find((r) => r.id === targetTable.roomId) ??
+        reconciled.rooms[0];
+      if (!room) return;
+      const roomTables = reconciled.tables.filter((t) => t.roomId === room.id);
+      const updatedRoomTables = rotateTableOnFreeCanvas(
+        roomTables,
+        tableId,
+        room
+      );
+      const updatedById = new Map(updatedRoomTables.map((t) => [t.id, t]));
+      set({
+        floorRooms: reconciled.rooms,
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables.map((t) => updatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    setTableRotation: (tableId, rotationDeg) => {
+      const { catalog, floorRooms, posLayoutPrefs } = get();
+      if (!catalog) return;
+      const reconciled = reconcileFloorRoomsAndTables(
+        catalog.tables,
+        floorRooms,
+        posLayoutPrefs.floorMapCols,
+        posLayoutPrefs.floorMapRows
+      );
+      const targetTable = reconciled.tables.find((t) => t.id === tableId);
+      if (!targetTable) return;
+      const room =
+        reconciled.rooms.find((r) => r.id === targetTable.roomId) ??
+        reconciled.rooms[0];
+      if (!room) return;
+      const roomTables = reconciled.tables.filter((t) => t.roomId === room.id);
+      const updatedRoomTables = setTableRotationOnFreeCanvas(
+        roomTables,
+        tableId,
+        rotationDeg,
+        room
+      );
+      const updatedById = new Map(updatedRoomTables.map((t) => [t.id, t]));
+      set({
+        floorRooms: reconciled.rooms,
+        catalog: {
+          ...catalog,
+          tables: reconciled.tables.map((t) => updatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
     duplicateTableOnFloor: (tableId) => {
       const { catalog, floorRooms, posLayoutPrefs } = get();
       if (!catalog) return null;
@@ -5625,6 +5844,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         source.name,
         catalog.tables.map((t) => t.name)
       );
+      const hasFree = hasFreeCanvasCoords(source);
+      const nextCanvasX = hasFree
+        ? Math.min(1 - source.canvasW!, source.canvasX! + 0.04)
+        : undefined;
+      const nextCanvasY = hasFree
+        ? Math.min(1 - source.canvasH!, source.canvasY! + 0.04)
+        : undefined;
       const clonedTable: SeedDiningTable = {
         ...source,
         id: createUuid(),
@@ -5632,6 +5858,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         sortOrder: catalog.tables.length + 1,
         gridX: undefined,
         gridY: undefined,
+        canvasX: nextCanvasX,
+        canvasY: nextCanvasY,
       };
       const reconciled = reconcileFloorRoomsAndTables(
         [...catalog.tables, clonedTable],
@@ -5739,6 +5967,40 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       broadcastSharedCatalogUpdate('FLOOR');
     },
 
+    updateFloorRoomAppearance: (roomId, patch) => {
+      const { floorRooms } = get();
+      if (!floorRooms.some((r) => r.id === roomId)) return;
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          return {
+            ...r,
+            backgroundColor:
+              patch.backgroundColor !== undefined
+                ? patch.backgroundColor
+                : r.backgroundColor,
+            backgroundImageUri:
+              patch.backgroundImageUri !== undefined
+                ? patch.backgroundImageUri
+                : r.backgroundImageUri,
+            backgroundOpacity:
+              patch.backgroundOpacity !== undefined
+                ? clampBackgroundOpacity(patch.backgroundOpacity)
+                : r.backgroundOpacity,
+            backgroundFit:
+              patch.backgroundFit !== undefined
+                ? normalizeBackgroundFit(patch.backgroundFit)
+                : r.backgroundFit,
+            canvasAspectRatio:
+              patch.canvasAspectRatio !== undefined
+                ? clampCanvasAspectRatio(patch.canvasAspectRatio)
+                : r.canvasAspectRatio,
+          };
+        }),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
     deleteFloorRoom: (roomId, options) => {
       const { catalog, floorRooms, orders, posLayoutPrefs } = get();
       if (!catalog) return;
@@ -5792,6 +6054,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
                   zone: targetRoom.name,
                   gridX: undefined,
                   gridY: undefined,
+                  canvasX: undefined,
+                  canvasY: undefined,
                 }
               : t
           );
@@ -5869,6 +6133,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         MIN_TABLE_SPAN,
         Math.min(MAX_TABLE_SPAN, Math.round(source.spanH))
       );
+      const hasFree = hasFreeCanvasCoords(source);
       const cloned: FloorElement = {
         ...source,
         id: createUuid(),
@@ -5877,6 +6142,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         y: Math.max(0, Math.min(MAX_FLOOR_ROWS - sh, source.y + 1)),
         spanW: sw,
         spanH: sh,
+        ...(hasFree
+          ? {
+              canvasX: Math.min(1 - source.canvasW!, source.canvasX! + 0.04),
+              canvasY: Math.min(1 - source.canvasH!, source.canvasY! + 0.04),
+            }
+          : {}),
       };
       const roomTables = catalog
         ? catalog.tables.filter((t) => t.roomId === roomId)
@@ -6012,6 +6283,81 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             return { ...el, rotationDeg: el.rotationDeg === 45 ? 0 : 45 };
           });
           return recalculateRoomBounds({ ...r, elements: nextElements }, roomTables);
+        }),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    moveFloorElementOnCanvas: (roomId, elementId, canvasX, canvasY, options) => {
+      const { floorRooms } = get();
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          return {
+            ...r,
+            elements: moveElementOnFreeCanvas(
+              r.elements,
+              elementId,
+              canvasX,
+              canvasY,
+              r,
+              options
+            ),
+          };
+        }),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    resizeFloorElementOnCanvas: (roomId, elementId, canvasW, canvasH, options) => {
+      const { floorRooms } = get();
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          return {
+            ...r,
+            elements: resizeElementOnFreeCanvas(
+              r.elements,
+              elementId,
+              canvasW,
+              canvasH,
+              r,
+              options
+            ),
+          };
+        }),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    rotateFloorElementOnCanvas: (roomId, elementId) => {
+      const { floorRooms } = get();
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          return {
+            ...r,
+            elements: rotateElementOnFreeCanvas(r.elements, elementId, r),
+          };
+        }),
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    setFloorElementRotation: (roomId, elementId, rotationDeg) => {
+      const { floorRooms } = get();
+      set({
+        floorRooms: floorRooms.map((r) => {
+          if (r.id !== roomId) return r;
+          return {
+            ...r,
+            elements: setElementRotationOnFreeCanvas(
+              r.elements,
+              elementId,
+              rotationDeg,
+              r
+            ),
+          };
         }),
       });
       broadcastSharedCatalogUpdate('FLOOR');
