@@ -7,12 +7,16 @@ import {
   buildPublicMenuUrl,
   buildWhatsappOrderMessage,
   buildWhatsappOrderUrl,
+  collectOnlineMenuInlineMedia,
+  formatScheduleSummary,
   isLegacyPlaceholderMenuUrl,
   joinWhatsappPhone,
+  MAX_CLOUD_MEDIA_BYTES,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuConfig,
   mergeOnlineMenuQrStyle,
+  mergeOnlineMenuSchedule,
   ONLINE_MENU_PROTOCOL,
   QR_ERROR_CORRECTION_LEVELS,
   resolveDefaultOnlineMenuApiUrl,
@@ -507,6 +511,350 @@ describe('onlineMenu domain helpers', () => {
           errorCorrectionLevel: 'INVALID' as 'M',
         }).errorCorrectionLevel
       ).toBe('M');
+    });
+  });
+
+  describe('collectOnlineMenuInlineMedia, mediaUrlOverrides, and estimateWithCloudMedia', () => {
+    const sampleJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const samplePng = 'data:image/png;base64,iVBORw0KGgo=';
+    const sampleWebp = 'data:image/webp;base64,UklGRiQAAABXRUJQ';
+
+    it('collects uploadable inline media across store, categories, standalone products, and transitively triggered modifiers', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = {
+        ...buildDefaultStoreProfile('Taquería Cloud', 'Centro'),
+        logoUrl: samplePng,
+      };
+      const config = {
+        ...buildDefaultOnlineMenuConfig('Taquería Cloud'),
+        heroBannerUrl: sampleJpeg,
+        featuredPromo: {
+          enabled: true,
+          productId: catalog.products[0].product.id,
+          badgeText: '-20%',
+          originalPriceCents: 12000,
+          imageUrl: sampleWebp,
+        },
+      };
+
+      catalog.categories[0] = {
+        ...catalog.categories[0],
+        imageUrl: samplePng,
+      };
+      catalog.products[0] = {
+        ...catalog.products[0],
+        imageUrl: sampleJpeg,
+      };
+      // Non-standalone product should NOT be collected
+      catalog.products[1] = {
+        ...catalog.products[1],
+        product: { ...catalog.products[1].product, sellStandalone: false },
+        imageUrl: sampleJpeg,
+      };
+
+      // Add a transitively triggered modifier group and attach an inline image to its option
+      catalog.modifierGroups.push({
+        id: 'grp-transitive-salsa',
+        organizationId: catalog.organizationId,
+        name: 'Nivel de picante',
+        minSelect: 0,
+        maxSelect: 1,
+        isRequired: false,
+        sortOrder: 99,
+      });
+      const firstMod = catalog.modifiers.find(
+        (m) => m.groupId === TAQUERIA_IDS.grpTortilla
+      );
+      if (firstMod) {
+        firstMod.triggersGroupId = 'grp-transitive-salsa';
+      }
+      catalog.modifiers.push({
+        id: 'mod-habanero-extra',
+        groupId: 'grp-transitive-salsa',
+        name: 'Habanero Extra',
+        priceDeltaCents: 500,
+        costDeltaCents: 100,
+        isAllergy: false,
+        isDefault: false,
+        triggersGroupId: null,
+        sortOrder: 1,
+        isAvailable: true,
+        imageUrl: sampleWebp,
+      });
+
+      const entries = collectOnlineMenuInlineMedia({ catalog, storeProfile, config });
+      const keys = entries.map((e) => e.overrideKey);
+
+      expect(keys).toContain('logo');
+      expect(keys).toContain('banner');
+      expect(keys).toContain('promo');
+      expect(keys).toContain(`category:${catalog.categories[0].id}`);
+      expect(keys).toContain(`product:${catalog.products[0].product.id}`);
+      expect(keys).not.toContain(`product:${catalog.products[1].product.id}`);
+      expect(keys).toContain('modifier:mod-habanero-extra');
+
+      const modEntry = entries.find((e) => e.overrideKey === 'modifier:mod-habanero-extra');
+      expect(modEntry?.kind).toBe('modifier');
+      expect(modEntry?.assetId).toBe('mod-habanero-extra');
+    });
+
+    it('applies mediaUrlOverrides to snapshot URLs across logo, banner, promo, category, product, and modifier', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = {
+        ...buildDefaultStoreProfile('Taquería Overrides', 'Centro'),
+        logoUrl: samplePng,
+      };
+      const config = {
+        ...buildDefaultOnlineMenuConfig('Taquería Overrides'),
+        heroBannerUrl: sampleJpeg,
+        featuredPromo: {
+          enabled: true,
+          productId: catalog.products[0].product.id,
+          badgeText: 'HOY',
+          originalPriceCents: 10000,
+          imageUrl: sampleWebp,
+        },
+      };
+
+      const targetCategory = catalog.categories[0];
+      const targetProduct = catalog.products[0];
+      const targetMod = catalog.modifiers.find(
+        (m) => m.groupId === TAQUERIA_IDS.grpTortilla
+      )!;
+      targetCategory.imageUrl = samplePng;
+      targetProduct.imageUrl = sampleJpeg;
+      targetMod.imageUrl = sampleWebp;
+
+      const overrides: Record<string, string> = {
+        logo: 'https://cdn.example.com/api/v1/media/tacos/logo.png?v=111111111111',
+        banner: 'https://cdn.example.com/api/v1/media/tacos/banner.jpg?v=222222222222',
+        promo: 'https://cdn.example.com/api/v1/media/tacos/promo.webp?v=333333333333',
+        [`category:${targetCategory.id}`]: 'https://cdn.example.com/api/v1/media/tacos/category-1.png?v=444444444444',
+        [`product:${targetProduct.product.id}`]: 'https://cdn.example.com/api/v1/media/tacos/product-1.jpg?v=555555555555',
+        [`modifier:${targetMod.id}`]: 'https://cdn.example.com/api/v1/media/tacos/modifier-1.webp?v=666666666666',
+      };
+
+      const result = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config,
+        mediaUrlOverrides: overrides,
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+
+      expect(result.skippedLocalImages).toBe(0);
+      expect(result.snapshot.store.logoUrl).toBe(overrides.logo);
+      expect(result.snapshot.store.heroBannerUrl).toBe(overrides.banner);
+      expect(result.snapshot.store.featuredPromo?.imageUrl).toBe(overrides.promo);
+      expect(
+        result.snapshot.categories.find((c) => c.id === targetCategory.id)?.imageUrl
+      ).toBe(overrides[`category:${targetCategory.id}`]);
+      expect(
+        result.snapshot.products.find((p) => p.id === targetProduct.product.id)?.imageUrl
+      ).toBe(overrides[`product:${targetProduct.product.id}`]);
+      const modGroup = result.snapshot.modifierGroups.find(
+        (g) => g.id === TAQUERIA_IDS.grpTortilla
+      );
+      expect(modGroup?.options.find((o) => o.id === targetMod.id)?.imageUrl).toBe(
+        overrides[`modifier:${targetMod.id}`]
+      );
+    });
+
+    it('estimates cloud media bytes cleanly when estimateWithCloudMedia=true without rejecting or marking as skipped', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Fotos Cloud Preview', 'Centro');
+      const config = buildDefaultOnlineMenuConfig('Fotos Cloud Preview');
+
+      // 25 products each with a 60 KB data URI (well under MAX_CLOUD_MEDIA_BYTES, but > 1.5 MB raw)
+      const largeValidDataUri = `data:image/jpeg;base64,${'A'.repeat(80_000)}`;
+      expect(Math.floor((80_000 * 3) / 4)).toBeLessThan(MAX_CLOUD_MEDIA_BYTES);
+
+      const baseProduct = catalog.products[0];
+      catalog.products = Array.from({ length: 25 }, (_, i) => ({
+        ...baseProduct,
+        product: {
+          ...baseProduct.product,
+          id: `prod-cloud-${i}`,
+          categoryId: TAQUERIA_IDS.catTacos,
+          name: `Platillo Cloud ${i + 1}`,
+          sellStandalone: true,
+        },
+        imageUrl: largeValidDataUri,
+      }));
+
+      // Without estimateWithCloudMedia: skipped because > 45 KB inline threshold
+      const withoutEstimate = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(withoutEstimate.ok).toBe(true);
+      if (withoutEstimate.ok) {
+        expect(withoutEstimate.skippedLocalImages).toBe(25);
+      }
+
+      // With estimateWithCloudMedia: ok, 0 skipped, bytes estimated well below 500 KB, and dataUri kept for local preview
+      const withEstimate = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config,
+        estimateWithCloudMedia: true,
+      });
+      expect(withEstimate.ok).toBe(true);
+      if (!withEstimate.ok) return;
+
+      expect(withEstimate.skippedLocalImages).toBe(0);
+      expect(withEstimate.bytes).toBeLessThan(MAX_ONLINE_MENU_BYTES);
+      expect(withEstimate.snapshot.products[0]?.imageUrl).toBe(largeValidDataUri);
+    });
+
+    it('inherits storeProfile.phone in web menu snapshot and billing receipt QR when overrides are blank', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = {
+        ...buildDefaultStoreProfile('Taquería Herencia', 'Centro'),
+        phone: '+52 662-555-0199',
+        receiptShowOnlineMenuQr: true,
+        receiptQrMode: 'BILLING_WHATSAPP' as const,
+        receiptBillingWhatsappPhone: '',
+      };
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        whatsappPhone: '',
+      };
+
+      const snapshotRes = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config,
+      });
+      expect(snapshotRes.ok).toBe(true);
+      if (snapshotRes.ok) {
+        expect(snapshotRes.snapshot.store.whatsappPhone).toBe('526625550199');
+      }
+
+      const billingQr = resolveReceiptQrPayload({
+        store: storeProfile,
+        onlineMenuConfig: config,
+        orderDisplayNumber: 'A012',
+        orderTotalCents: 18500,
+      });
+      expect(billingQr?.mode).toBe('BILLING_WHATSAPP');
+      expect(billingQr?.url).toContain('https://wa.me/526625550199?text=');
+    });
+
+    it('includes modifier groups from combo slot products in published snapshots', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería Combos', 'Centro');
+      const config = buildDefaultOnlineMenuConfig(storeProfile.organizationName);
+
+      // Hide child products from standalone catalog to confirm combo still pulls their modifier groups
+      catalog.products = catalog.products.map((meta) =>
+        meta.product.id === TAQUERIA_IDS.prodTaco ||
+        meta.product.id === TAQUERIA_IDS.prodAgua
+          ? {
+              ...meta,
+              product: { ...meta.product, sellStandalone: false },
+            }
+          : meta
+      );
+
+      const res = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      const combo = res.snapshot.products.find(
+        (p) => p.id === TAQUERIA_IDS.prodCombo3Tacos
+      );
+      expect(combo).toBeDefined();
+      expect(combo?.modifierGroupIds).toEqual([
+        TAQUERIA_IDS.grpTortilla,
+        TAQUERIA_IDS.grpCarne,
+        TAQUERIA_IDS.grpSaborAgua,
+        TAQUERIA_IDS.grpHielo,
+      ]);
+      expect(combo?.comboSlots).toHaveLength(2);
+      expect(combo?.comboSlots?.[0]).toMatchObject({
+        id: TAQUERIA_IDS.slotTacos,
+        name: 'Tacos',
+        requiredQty: 3,
+        allowGroupIdentical: true,
+      });
+      expect(combo?.comboSlots?.[0]?.options[0]?.modifierGroupIds).toEqual([
+        TAQUERIA_IDS.grpTortilla,
+        TAQUERIA_IDS.grpCarne,
+      ]);
+      expect(combo?.comboSlots?.[1]).toMatchObject({
+        id: TAQUERIA_IDS.slotAgua,
+        name: 'Bebida',
+        requiredQty: 1,
+      });
+      expect(combo?.comboSlots?.[1]?.options.map((o) => o.priceDeltaCents)).toEqual([
+        0,
+        1500,
+        0,
+        500,
+      ]);
+      expect(combo?.comboSlots?.[1]?.options[0]?.modifierGroupIds).toEqual([
+        TAQUERIA_IDS.grpSaborAgua,
+        TAQUERIA_IDS.grpHielo,
+      ]);
+      expect(combo?.comboSlots?.[1]?.options[2]?.modifierGroupIds).toEqual([]);
+
+      const publishedGroupIds = res.snapshot.modifierGroups.map((g) => g.id);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpTortilla);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpCarne);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpCarnesMixtas);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpSaborAgua);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpEndulzante);
+      expect(publishedGroupIds).toContain(TAQUERIA_IDS.grpHielo);
+    });
+
+    it('serializes strict schedule, delivery zones, and bank transfer info into online menu snapshot', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería Completa', 'Centro');
+      const schedule = mergeOnlineMenuSchedule({
+        enabled: true,
+        timezone: 'America/Hermosillo',
+        isOpen: true,
+        estimatedWaitMinutes: '25–35 min',
+        allowScheduledOrders: true,
+        days: {
+          mon: { open: false, from: '12:00', to: '23:00' },
+          tue: { open: true, from: '18:00', to: '01:00' },
+          wed: { open: true, from: '18:00', to: '01:00' },
+          thu: { open: true, from: '18:00', to: '01:00' },
+          fri: { open: true, from: '18:00', to: '02:00' },
+          sat: { open: true, from: '18:00', to: '02:00' },
+          sun: { open: true, from: '18:00', to: '01:00' },
+        },
+      });
+      expect(formatScheduleSummary(schedule)).toContain('Mar a Jue');
+
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        schedule,
+        deliveryZones: [
+          { id: 'z-1', name: 'Centro', feeCents: 2000 },
+          { id: 'z-2', name: 'Reforma', feeCents: 3500 },
+        ],
+        freeDeliveryOverCents: 25000,
+        minDeliveryOrderCents: 10000,
+        bankTransfer: {
+          enabled: true,
+          bankName: 'BBVA',
+          accountHolder: 'Luis E.',
+          accountNumber: '012180015432109876',
+        },
+      };
+
+      const res = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      expect(res.snapshot.store.schedule?.timezone).toBe('America/Hermosillo');
+      expect(res.snapshot.store.businessHours).toContain('Mar a Jue');
+      expect(res.snapshot.store.deliveryZones).toHaveLength(2);
+      expect(res.snapshot.store.freeDeliveryOverCents).toBe(25000);
+      expect(res.snapshot.store.minDeliveryOrderCents).toBe(10000);
+      expect(res.snapshot.store.bankTransfer?.bankName).toBe('BBVA');
     });
   });
 });

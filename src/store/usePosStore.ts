@@ -16,7 +16,10 @@ import {
   printViaLanHub,
   type LanDiscoverResult,
 } from '@/data/printing/thermalPrintService';
-import { publishOnlineMenuSnapshot } from '@/data/online-menu/onlineMenuClient';
+import {
+  publishOnlineMenuSnapshot,
+  uploadCatalogInlineMediaToCloud,
+} from '@/data/online-menu/onlineMenuClient';
 import { lanSyncClient } from '@/data/sync/lanSyncClient';
 import type {
   DeviceMode,
@@ -41,6 +44,7 @@ import {
   buildDefaultOnlineMenuConfig,
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
+  collectOnlineMenuInlineMedia,
   isLegacyPlaceholderMenuUrl,
   mergeOnlineMenuConfig,
   resolveDefaultOnlineMenuApiUrl,
@@ -280,6 +284,38 @@ interface AddSingleItemParams {
   courseNumber?: number;
 }
 
+export interface ImportWhatsappOrderItemInput {
+  productId: string;
+  variantId: string;
+  quantity: number;
+  notes: string | null;
+  isCombo: boolean;
+  modifierInputs: GroupModifierInput[];
+  comboSlotSelections: ComboSlotSelection[] | null;
+}
+
+export interface ImportWhatsappOrderParams {
+  targetMode: 'NEW_ORDER' | 'APPEND_ACTIVE';
+  orderRef: string | null;
+  diningOptionId: string | null;
+  tableId: string | null;
+  customer: {
+    name: string;
+    phone: string | null;
+    address: string | null;
+    references: string | null;
+  };
+  paymentMethod: string | null;
+  cashChangeFor?: string | null;
+  scheduledTime?: string | null;
+  deliveryZoneName?: string | null;
+  deliveryFeeCents?: number;
+  gpsUrl?: string | null;
+  promoLabel?: string | null;
+  generalNotes: string | null;
+  items: readonly ImportWhatsappOrderItemInput[];
+}
+
 interface AddComboItemParams {
   comboProductId: string;
   comboVariantId: string;
@@ -362,7 +398,7 @@ interface PosStoreState {
   draftNotes: string;
   activeSeatNumber: number;
   activeCourseNumber: number;
-  draftSource: 'POS' | 'WAITER';
+  draftSource: 'POS' | 'WAITER' | 'WEB_WHATSAPP';
 
   bootstrap: () => Promise<void>;
   setActiveSeatNumber: (seatNumber: number) => void;
@@ -532,6 +568,11 @@ interface PosStoreState {
   setOrderName: (orderName: string) => Promise<void>;
   addSingleItem: (params: AddSingleItemParams) => Promise<void>;
   addComboItem: (params: AddComboItemParams) => Promise<void>;
+  importWhatsappOrder: (params: ImportWhatsappOrderParams) => Promise<{
+    addedCount: number;
+    orderDisplayNumber: string;
+    customerAction: 'CREATED' | 'UPDATED' | 'MATCHED' | 'NONE';
+  }>;
   replaceDraftComboItem: (
     orderId: string,
     parentItemId: string,
@@ -653,7 +694,7 @@ interface PosStoreState {
     gridY?: number;
     spanW?: number;
     spanH?: number;
-  }) => void;
+  }) => SeedDiningTable | null;
   updateTable: (
     tableId: string,
     patch: {
@@ -1953,18 +1994,6 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         };
       }
 
-      const built = buildOnlineMenuSnapshot({
-        catalog,
-        storeProfile,
-        config: onlineMenuConfig,
-      });
-      if (!built.ok) {
-        return {
-          ok: false,
-          error: built.error,
-        };
-      }
-
       const effectivePublishEndpoint = isLegacyPlaceholderMenuUrl(
         onlineMenuConfig.publishEndpointUrl
       )
@@ -1975,6 +2004,45 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       )
         ? resolveDefaultOnlineMenuBaseUrl()
         : onlineMenuConfig.publicBaseUrl;
+      const cleanSlug =
+        sanitizeMenuSlug(onlineMenuConfig.slug || storeProfile.organizationName) ||
+        'mi-negocio';
+
+      const inlineEntries = collectOnlineMenuInlineMedia({
+        catalog,
+        storeProfile,
+        config: onlineMenuConfig,
+      });
+
+      let mediaUrlOverrides: Record<string, string> | undefined;
+      if (
+        inlineEntries.length > 0 &&
+        onlineMenuConfig.licenseKey.trim().length > 0 &&
+        cleanSlug.length > 0
+      ) {
+        const uploadSummary = await uploadCatalogInlineMediaToCloud({
+          endpointBaseUrl: effectivePublishEndpoint,
+          licenseKey: onlineMenuConfig.licenseKey,
+          slug: cleanSlug,
+          entries: inlineEntries,
+        });
+        if (Object.keys(uploadSummary.overrides).length > 0) {
+          mediaUrlOverrides = uploadSummary.overrides;
+        }
+      }
+
+      const built = buildOnlineMenuSnapshot({
+        catalog,
+        storeProfile,
+        config: onlineMenuConfig,
+        mediaUrlOverrides,
+      });
+      if (!built.ok) {
+        return {
+          ok: false,
+          error: built.error,
+        };
+      }
 
       const res = await publishOnlineMenuSnapshot({
         endpointBaseUrl: effectivePublishEndpoint,
@@ -4131,6 +4199,189 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       await persistUpdatedOrder(updatedOrder);
     },
 
+    importWhatsappOrder: async ({
+      targetMode,
+      orderRef,
+      diningOptionId,
+      tableId,
+      customer,
+      paymentMethod,
+      cashChangeFor,
+      scheduledTime,
+      deliveryZoneName,
+      deliveryFeeCents,
+      gpsUrl,
+      promoLabel,
+      generalNotes,
+      items,
+    }) => {
+      const catalog = get().catalog;
+      if (!catalog) throw new Error('Catálogo no disponible.');
+      if (items.length === 0) {
+        throw new Error('No hay productos válidos para importar.');
+      }
+
+      // 1. Upsert customer locally by normalized phone (or create if new)
+      const trimmedName = customer.name.trim();
+      const phoneDigits = sanitizeWhatsappPhone(customer.phone ?? '');
+      const normalizedPhone = phoneDigits.length >= 7 ? phoneDigits : null;
+      const combinedAddress =
+        customer.address && customer.references
+          ? `${customer.address.trim()} (${customer.references.trim()})`
+          : customer.address?.trim() || null;
+
+      let resolvedCustomer: SeedCustomer | null = null;
+      let customerAction: 'CREATED' | 'UPDATED' | 'MATCHED' | 'NONE' = 'NONE';
+
+      if (normalizedPhone) {
+        const existing = get().customers.find((c) => {
+          const digits = sanitizeWhatsappPhone(c.phone ?? '');
+          return (
+            digits.length >= 7 &&
+            (digits === normalizedPhone ||
+              digits.endsWith(normalizedPhone.slice(-10)) ||
+              normalizedPhone.endsWith(digits.slice(-10)))
+          );
+        });
+        if (existing) {
+          const nextName = trimmedName || existing.name;
+          const nextAddr = combinedAddress || existing.defaultAddress;
+          const changed =
+            nextName !== existing.name || nextAddr !== existing.defaultAddress;
+          if (changed) {
+            const updatedCustomer: SeedCustomer = {
+              ...existing,
+              name: nextName,
+              defaultAddress: nextAddr,
+            };
+            set({
+              customers: get().customers.map((c) =>
+                c.id === existing.id ? updatedCustomer : c
+              ),
+            });
+            broadcastSharedCatalogUpdate('CUSTOMERS');
+            resolvedCustomer = updatedCustomer;
+            customerAction = 'UPDATED';
+          } else {
+            resolvedCustomer = existing;
+            customerAction = 'MATCHED';
+          }
+        }
+      }
+
+      if (!resolvedCustomer && (trimmedName || normalizedPhone)) {
+        const created: SeedCustomer = {
+          id: createUuid(),
+          organizationId: catalog.organizationId,
+          name: trimmedName || `Cliente ${normalizedPhone}`,
+          phone: normalizedPhone,
+          defaultAddress: combinedAddress,
+          notes: null,
+        };
+        set({ customers: [created, ...get().customers] });
+        broadcastSharedCatalogUpdate('CUSTOMERS');
+        resolvedCustomer = created;
+        customerAction = 'CREATED';
+      }
+
+      // 2. Compose structured notes with [WA #ref] tag for duplicate detection
+      const noteParts: string[] = [];
+      if (orderRef) noteParts.push(`[WA #${orderRef.toUpperCase()}]`);
+      if (scheduledTime) noteParts.push(`AGENDADO ${scheduledTime}`);
+      if (deliveryZoneName) {
+        noteParts.push(
+          `Col. ${deliveryZoneName}${deliveryFeeCents && deliveryFeeCents > 0 ? ` (Envío $${(deliveryFeeCents / 100).toFixed(2)})` : ' (Envío gratis)'}`
+        );
+      }
+      if (combinedAddress) noteParts.push(`Dir: ${combinedAddress}`);
+      if (gpsUrl) noteParts.push(`GPS: ${gpsUrl}`);
+      if (promoLabel) noteParts.push(promoLabel);
+      if (paymentMethod) {
+        const payLabel =
+          paymentMethod === 'tarjeta'
+            ? 'Tarjeta'
+            : paymentMethod === 'transferencia'
+              ? 'Transferencia'
+              : 'Efectivo';
+        noteParts.push(
+          `Pago: ${payLabel}${cashChangeFor ? ` (con ${cashChangeFor})` : ''}`
+        );
+      }
+      if (generalNotes?.trim()) noteParts.push(generalNotes.trim());
+      const composedNotes = noteParts.join(' · ');
+
+      const composedOrderName = orderRef
+        ? `#${orderRef.toUpperCase()}${trimmedName ? ` · ${trimmedName}` : ''}`
+        : trimmedName || 'Pedido WhatsApp';
+
+      // 3. Prepare new order draft or keep active order
+      if (targetMode === 'NEW_ORDER' || !get().activeOrderId) {
+        const fallbackDining =
+          diningOptionId ??
+          catalog.diningOptions.find((d) => d.isDefault)?.id ??
+          catalog.diningOptions[0]?.id ??
+          null;
+        set({
+          activeOrderId: null,
+          draftSource: 'WEB_WHATSAPP',
+          draftDiningOptionId: fallbackDining,
+          draftTableId: tableId,
+          draftCustomerId: resolvedCustomer?.id ?? null,
+          draftOrderName: composedOrderName,
+          draftNotes: composedNotes,
+          activeSeatNumber: 1,
+          activeCourseNumber: 1,
+        });
+      } else {
+        const currentOrder = get().orders.find((o) => o.id === get().activeOrderId);
+        if (currentOrder && currentOrder.status === 'OPEN') {
+          const mergedNotes = [currentOrder.notes, composedNotes]
+            .filter((s): s is string => Boolean(s && s.trim()))
+            .join(' | ');
+          await persistUpdatedOrder({
+            ...currentOrder,
+            customerId: currentOrder.customerId ?? resolvedCustomer?.id ?? null,
+            customerNameSnapshot:
+              currentOrder.customerNameSnapshot ?? resolvedCustomer?.name ?? null,
+            customerPhoneSnapshot:
+              currentOrder.customerPhoneSnapshot ?? resolvedCustomer?.phone ?? null,
+            notes: mergedNotes || null,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+
+      // 4. Add all resolved items through standard TPV pricing/combo pipeline
+      let addedCount = 0;
+      for (const item of items) {
+        if (item.isCombo && item.comboSlotSelections && item.comboSlotSelections.length > 0) {
+          await get().addComboItem({
+            comboProductId: item.productId,
+            comboVariantId: item.variantId,
+            slotSelections: item.comboSlotSelections,
+            quantity: item.quantity,
+            notes: item.notes,
+          });
+        } else {
+          await get().addSingleItem({
+            productId: item.productId,
+            variantId: item.variantId,
+            quantity: item.quantity,
+            modifierInputs: item.modifierInputs,
+            notes: item.notes,
+          });
+        }
+        addedCount += item.quantity;
+      }
+
+      const finalOrder = get().orders.find((o) => o.id === get().activeOrderId);
+      return {
+        addedCount,
+        orderDisplayNumber: finalOrder?.displayNumber ?? '',
+        customerAction,
+      };
+    },
+
     addComboItem: async ({
       comboProductId,
       comboVariantId,
@@ -5811,7 +6062,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     }) => {
       const trimmed = name.trim();
       const { catalog, floorRooms, posLayoutPrefs } = get();
-      if (!trimmed || !catalog) return;
+      if (!trimmed || !catalog) return null;
       const targetRoom =
         (roomId ? floorRooms.find((r) => r.id === roomId) : undefined) ??
         floorRooms.find(
@@ -5857,6 +6108,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         },
       });
       broadcastSharedCatalogUpdate('FLOOR');
+      return reconciled.tables.find((t) => t.id === draftTable.id) ?? draftTable;
     },
 
     updateTable: (

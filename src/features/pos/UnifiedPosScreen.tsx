@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ChevronDown,
+  ClipboardPaste,
   Clock,
   Flame,
   LayoutGrid,
@@ -93,6 +94,7 @@ import {
   SlotPickerModal,
 } from '@/features/pos/SlotPickerModal';
 import { ThermalTicketModal } from '@/features/pos/ThermalTicketModal';
+import { WhatsappImportModal } from '@/features/pos/WhatsappImportModal';
 import { LanAlertBanner } from '@/features/sync/LanAlertBanner';
 import { LanQuickStatusSheet } from '@/features/sync/LanQuickStatusSheet';
 import { useDirectOrderPrint } from '@/features/pos/useDirectOrderPrint';
@@ -187,6 +189,8 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
     cancelOpenOrder,
     addSingleItem,
     addComboItem,
+    importWhatsappOrder,
+    onlineMenuConfig,
     replaceDraftComboItem,
     updateOrderItem,
     removeDraftItem,
@@ -210,6 +214,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
   const [moveTableOpen, setMoveTableOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [whatsappImportOpen, setWhatsappImportOpen] = useState(false);
   const [saveTicketModalMode, setSaveTicketModalMode] =
     useState<SaveTicketModalMode | null>(null);
   const [shiftOpeningInput, setShiftOpeningInput] = useState('1000.00');
@@ -1872,6 +1877,16 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         }}
         title="Imprimir pre-cuenta"
       />
+      {!isWaiterMode ? (
+        <Menu.Item
+          leadingIcon={() => <ClipboardPaste size={17} color="#16A34A" />}
+          onPress={() => {
+            closeMenu();
+            setWhatsappImportOpen(true);
+          }}
+          title="Pegar pedido de WhatsApp"
+        />
+      ) : null}
       <Menu.Item
         disabled={!activeOrder || activeOrder.batches.length === 0}
         leadingIcon={({ color }) => <Printer size={17} color={color} />}
@@ -2004,6 +2019,22 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
             </Pressable>
 
             <View style={styles.ticketHeaderBtns}>
+              {!isWaiterMode ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Pegar pedido de WhatsApp"
+                  onPress={() => setWhatsappImportOpen(true)}
+                  style={[
+                    styles.smallIconBtn,
+                    {
+                      backgroundColor: 'rgba(22, 163, 74, 0.12)',
+                      borderColor: 'rgba(22, 163, 74, 0.34)',
+                    },
+                  ]}>
+                  <ClipboardPaste size={16} color="#16A34A" />
+                </Pressable>
+              ) : null}
+
               {!isWaiterMode ? (
                 <Pressable
                   onPress={() => setCustomerModalOpen(true)}
@@ -3359,6 +3390,17 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
 
             {!isWaiterMode ? (
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Pegar pedido de WhatsApp"
+                onPress={() => setWhatsappImportOpen(true)}
+                style={styles.topIconOnlyBtn}
+                hitSlop={6}>
+                <ClipboardPaste size={18} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+
+            {!isWaiterMode ? (
+              <Pressable
                 onPress={() => setCustomerModalOpen(true)}
                 style={[
                   styles.topIconOnlyBtn,
@@ -3640,8 +3682,12 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
       <MoveTableModal
         visible={moveTableOpen}
         order={activeOrder}
+        rooms={floorRooms}
         tables={catalog.tables}
         openOrders={openOrders}
+        enableFloorMap={posLayoutPrefs.enableFloorMap}
+        showChairs={posLayoutPrefs.showFloorChairs}
+        showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
         onClose={() => setMoveTableOpen(false)}
         onMove={async (targetTableId) => {
           if (!activeOrder) return;
@@ -3775,8 +3821,11 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
       <OpenOrdersModal
         visible={openOrdersOpen}
         orders={orders}
+        rooms={floorRooms}
         tables={catalog.tables}
         activeOrderId={activeOrderId}
+        enableFloorMap={posLayoutPrefs.enableFloorMap}
+        showChairs={posLayoutPrefs.showFloorChairs}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
         isStandaloneNoKds={isStandaloneNoKds}
         onClose={() => setOpenOrdersOpen(false)}
@@ -3809,12 +3858,36 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         }}
       />
 
+      <WhatsappImportModal
+        visible={whatsappImportOpen}
+        catalog={catalog}
+        customers={customers}
+        orders={orders}
+        coupons={onlineMenuConfig.coupons}
+        hasActiveOrderWithItems={Boolean(activeOrder && activeOrder.items.length > 0)}
+        activeOrderTitle={activeTicketDisplayTitle}
+        onClose={() => setWhatsappImportOpen(false)}
+        onImport={async (params) => {
+          const result = await importWhatsappOrder(params);
+          playPosSound('SENT', posLayoutPrefs.enableSounds);
+          if (!isWide) setMobilePane('TICKET');
+          const refText = params.orderRef ? `#${params.orderRef} ` : '';
+          setSnackMsg(
+            `Pedido ${refText}importado (${result.addedCount} pzas) · Ticket #${result.orderDisplayNumber}`
+          );
+          return result;
+        }}
+      />
+
       <SaveTicketModal
         visible={saveTicketModalMode !== null}
         mode={saveTicketModalMode ?? 'SAVE_AND_SEND'}
         order={activeOrder}
         diningOptionLabel={activeDiningOption?.name}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
+        enableFloorMap={posLayoutPrefs.enableFloorMap}
+        showChairs={posLayoutPrefs.showFloorChairs}
+        rooms={floorRooms}
         initialTableId={activeTableId}
         initialOrderName={activeOrder?.orderName ?? draftOrderName}
         initialNotes={activeTicketNotes}

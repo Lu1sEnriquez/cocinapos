@@ -59,10 +59,16 @@ import {
   MAX_FLOOR_ROWS,
 } from '@/domain/tables/floorMap';
 import type { KdsMode } from '@/domain/types';
+import {
+  formatScheduleSummary,
+  mergeOnlineMenuSchedule,
+  type OnlineMenuSchedule,
+} from '@/domain/online-menu/onlineMenu';
 import { AppUpdatesCard } from '@/features/admin/AppUpdatesCard';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { OnlineMenuPanel } from '@/features/admin/OnlineMenuPanel';
+import { StoreScheduleEditor } from '@/features/admin/StoreScheduleEditor';
 import { OrderAndPaymentConfigPanel } from '@/features/admin/OrderAndPaymentConfigPanel';
 import { PrintersPanel } from '@/features/admin/PrintersPanel';
 import {
@@ -259,12 +265,25 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const [toast, setToast] = useState<string | null>(null);
   const activeTab: StoreConfigTab = selectedSection ?? 'STORE';
 
-  // STORE draft state
+  // STORE draft state (single source of truth shared with Web Menu & Receipts)
   const [logoUrlDraft, setLogoUrlDraft] = useState<string | null>(storeProfile.logoUrl);
   const [orgInput, setOrgInput] = useState(storeProfile.organizationName);
   const [storeInput, setStoreInput] = useState(storeProfile.storeName);
   const [phoneInput, setPhoneInput] = useState(storeProfile.phone);
   const [addressInput, setAddressInput] = useState(storeProfile.address);
+  const [scheduleDraft, setScheduleDraft] = useState<OnlineMenuSchedule>(() =>
+    mergeOnlineMenuSchedule(onlineMenuConfig.schedule)
+  );
+  const [googleReviewsInput, setGoogleReviewsInput] = useState(
+    onlineMenuConfig.googleReviewsUrl
+  );
+  const [instagramInput, setInstagramInput] = useState(
+    onlineMenuConfig.instagramUrl ?? ''
+  );
+  const [facebookInput, setFacebookInput] = useState(
+    onlineMenuConfig.facebookUrl ?? ''
+  );
+  const [tiktokInput, setTiktokInput] = useState(onlineMenuConfig.tiktokUrl ?? '');
 
   // RECEIPT draft state
   const [draftReceipt, setDraftReceipt] = useState<ReceiptDraft>(() =>
@@ -284,6 +303,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
   const [floorMapEditorOpen, setFloorMapEditorOpen] = useState(false);
   const [floorEditorInitialEdit, setFloorEditorInitialEdit] = useState(false);
   const [floorTargetRoomId, setFloorTargetRoomId] = useState<string | null>(null);
+  const [floorSelectedTableId, setFloorSelectedTableId] = useState<string | null>(null);
   const [returnToFloorEditor, setReturnToFloorEditor] = useState(false);
   const [tableEditorOpen, setTableEditorOpen] = useState(false);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
@@ -306,12 +326,18 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
 
   if (!catalog) return null;
 
+  const savedSchedule = mergeOnlineMenuSchedule(onlineMenuConfig.schedule);
   const isStoreDirty =
     logoUrlDraft !== storeProfile.logoUrl ||
     orgInput.trim() !== storeProfile.organizationName.trim() ||
     storeInput.trim() !== storeProfile.storeName.trim() ||
     phoneInput.trim() !== storeProfile.phone.trim() ||
-    addressInput.trim() !== storeProfile.address.trim();
+    addressInput.trim() !== storeProfile.address.trim() ||
+    JSON.stringify(scheduleDraft) !== JSON.stringify(savedSchedule) ||
+    googleReviewsInput.trim() !== onlineMenuConfig.googleReviewsUrl.trim() ||
+    instagramInput.trim() !== (onlineMenuConfig.instagramUrl ?? '').trim() ||
+    facebookInput.trim() !== (onlineMenuConfig.facebookUrl ?? '').trim() ||
+    tiktokInput.trim() !== (onlineMenuConfig.tiktokUrl ?? '').trim();
 
   const savedReceipt = buildReceiptDraftFromProfile(storeProfile);
   const isReceiptDirty =
@@ -347,8 +373,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     draftLayout.modifierStyle !== posLayoutPrefs.modifierStyle ||
     draftLayout.mobileColumns !== posLayoutPrefs.mobileColumns ||
     draftLayout.tabletColumns !== posLayoutPrefs.tabletColumns ||
-    draftLayout.showPriceOnGrid !== posLayoutPrefs.showPriceOnGrid ||
-    draftLayout.showTableZoneAndCapacity !== posLayoutPrefs.showTableZoneAndCapacity;
+    draftLayout.showPriceOnGrid !== posLayoutPrefs.showPriceOnGrid;
 
   const isGeneralDirty =
     draftLayout.operationMode !== posLayoutPrefs.operationMode ||
@@ -391,6 +416,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     setStoreInput(storeProfile.storeName);
     setPhoneInput(storeProfile.phone);
     setAddressInput(storeProfile.address);
+    setScheduleDraft(mergeOnlineMenuSchedule(onlineMenuConfig.schedule));
+    setGoogleReviewsInput(onlineMenuConfig.googleReviewsUrl);
+    setInstagramInput(onlineMenuConfig.instagramUrl ?? '');
+    setFacebookInput(onlineMenuConfig.facebookUrl ?? '');
+    setTiktokInput(onlineMenuConfig.tiktokUrl ?? '');
     setDraftReceipt(buildReceiptDraftFromProfile(storeProfile));
     setDraftBrandTheme(brandThemeId);
     setDraftColorScheme(colorSchemeMode);
@@ -417,12 +447,22 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           ? { thermalLogoPreviewUri: null, thermalLogoRaster: null }
           : {}),
       });
+      updateOnlineMenuConfig({
+        schedule: scheduleDraft,
+        businessHours: scheduleDraft.enabled
+          ? formatScheduleSummary(scheduleDraft)
+          : '',
+        googleReviewsUrl: googleReviewsInput.trim(),
+        instagramUrl: instagramInput.trim(),
+        facebookUrl: facebookInput.trim(),
+        tiktokUrl: tiktokInput.trim(),
+      });
       if (clearCachedThermalLogo) {
         patchDraftReceipt({ thermalLogoPreviewUri: null, thermalLogoRaster: null });
       }
       setOrgInput(nextOrg);
       setStoreInput(nextStore);
-      setToast('Información de tienda guardada');
+      setToast('Datos del negocio guardados');
       return;
     }
     if (activeTab === 'RECEIPT') {
@@ -464,7 +504,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         mobileColumns: draftLayout.mobileColumns,
         tabletColumns: draftLayout.tabletColumns,
         showPriceOnGrid: draftLayout.showPriceOnGrid,
-        showTableZoneAndCapacity: draftLayout.showTableZoneAndCapacity,
       });
       setToast('Apariencia guardada');
       return;
@@ -512,7 +551,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           mobileColumns: DEFAULT_POS_LAYOUT_PREFS.mobileColumns,
           tabletColumns: DEFAULT_POS_LAYOUT_PREFS.tabletColumns,
           showPriceOnGrid: DEFAULT_POS_LAYOUT_PREFS.showPriceOnGrid,
-          showTableZoneAndCapacity: DEFAULT_POS_LAYOUT_PREFS.showTableZoneAndCapacity,
         });
         setToast('Valores predeterminados cargados (sin guardar)');
       }
@@ -669,8 +707,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
       items: [
         {
           id: 'STORE',
-          title: 'Tienda y logotipo',
-          subtitle: 'Nombre, sucursal, dirección, teléfono y logo principal',
+          title: 'Negocio y contacto',
+          subtitle: 'Logo, datos, WhatsApp, horarios y redes (usados en Web y Recibos)',
           icon: Store,
           badge: storeProfile.logoUrl ? 'Con logo' : undefined,
           badgeTone: 'success',
@@ -678,7 +716,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         {
           id: 'ONLINE_MENU',
           title: 'Menú Web y QR',
-          subtitle: 'Carta digital QR, WhatsApp y publicación',
+          subtitle: 'Enlace web, estilo, promos, QR de mesas y publicación',
           icon: Globe,
           badge: onlineMenuConfig.lastPublishedAt ? 'Publicado' : undefined,
           badgeTone: 'success',
@@ -716,8 +754,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         },
         {
           id: 'TABLES',
-          title: 'Mesas',
-          subtitle: 'Agregar, editar, colorear y ordenar tus mesas',
+          title: 'Mesas y croquis',
+          subtitle: 'Edita salas, formas y acomodo directo en el croquis',
           icon: Utensils,
           badge: `${catalog.tables.length} mesas`,
           badgeTone: 'neutral',
@@ -1215,6 +1253,92 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 />
               </View>
             </View>
+
+            <View
+              style={[
+                styles.panel,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}>
+              <Text style={[styles.panelTitle, { color: colors.ink }]}>
+                Horarios, reseñas y redes
+              </Text>
+              <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
+                Se muestran automáticamente en tu Menú Web y pueden usarse como QR en
+                tus recibos sin capturarlos dos veces.
+              </Text>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Horarios de atención (selector estricto)
+                </Text>
+                <StoreScheduleEditor
+                  value={scheduleDraft}
+                  onChange={setScheduleDraft}
+                  showWebOrderControls={false}
+                />
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Enlace de reseñas en Google Maps (opcional)
+                </Text>
+                <TextInput
+                  value={googleReviewsInput}
+                  onChangeText={setGoogleReviewsInput}
+                  placeholder="https://g.page/r/.../review"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={[
+                    styles.input,
+                    { borderColor: colors.borderStrong, color: colors.ink },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Redes sociales (escribe @usuario o enlace)
+                </Text>
+                <TextInput
+                  value={instagramInput}
+                  onChangeText={setInstagramInput}
+                  placeholder="Instagram: @tunegocio"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    { borderColor: colors.borderStrong, color: colors.ink },
+                  ]}
+                />
+                <TextInput
+                  value={facebookInput}
+                  onChangeText={setFacebookInput}
+                  placeholder="Facebook: tunegocio"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    { borderColor: colors.borderStrong, color: colors.ink },
+                  ]}
+                />
+                <TextInput
+                  value={tiktokInput}
+                  onChangeText={setTiktokInput}
+                  placeholder="TikTok: @tunegocio"
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.input,
+                    { borderColor: colors.borderStrong, color: colors.ink },
+                  ]}
+                />
+              </View>
+            </View>
           </View>
         ) : null}
 
@@ -1226,6 +1350,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             tables={catalog.tables}
             localDeviceIp={nativeHostIp}
             onSaveConfig={updateOnlineMenuConfig}
+            onOpenStoreInfo={() =>
+              guardUnsavedNavigation(() => setSelectedSection('STORE'))
+            }
             onPublish={publishOnlineMenu}
             onToast={setToast}
           />
@@ -1721,27 +1848,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   color={colors.primary}
                 />
               </View>
-
-              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Mostrar zona y capacidad en botones de mesas
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Oculto por defecto para distinguir mesas solo por nombre, color y
-                    forma
-                  </Text>
-                </View>
-                <Switch
-                  value={draftLayout.showTableZoneAndCapacity}
-                  onValueChange={(v) =>
-                    patchDraftLayout({ showTableZoneAndCapacity: v })
-                  }
-                  color={colors.primary}
-                />
-              </View>
             </View>
 
             <Pressable
@@ -1877,25 +1983,6 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   </View>
                 </>
               ) : null}
-
-              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-              <View style={styles.switchRow}>
-                <View style={styles.switchInfo}>
-                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
-                    Croquis visual de mesas (Meseros y TPV)
-                  </Text>
-                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                    Dibuja tus mesas con su forma, sillas y acomodo real; si lo apagas se
-                    muestra la cuadrícula rápida de tarjetas.
-                  </Text>
-                </View>
-                <Switch
-                  value={draftLayout.enableFloorMap}
-                  onValueChange={(v) => patchDraftLayout({ enableFloorMap: v })}
-                  color={colors.primary}
-                />
-              </View>
 
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
@@ -2064,13 +2151,12 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               <View style={styles.floorHeaderRow}>
                 <View style={styles.switchInfo}>
                   <Text style={[styles.panelTitle, { color: colors.ink }]}>
-                    Croquis visual de salas
+                    Editor visual de mesas y salas
                   </Text>
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
-                    {floorRooms.length} {floorRooms.length === 1 ? 'sala' : 'salas'}{' '}
-                    independientes (Sala principal, Terraza, Piso 2...). Abre el mapa para
-                    verlo y entra en modo edición para acomodar mesas en lienzo libre,
-                    subir una foto o plano de fondo y administrar salas.
+                    Agrega, mueve, renombra, cambia sillas, color y forma viendo en vivo
+                    cómo queda cada sala ({floorRooms.length}{' '}
+                    {floorRooms.length === 1 ? 'sala' : 'salas'}).
                   </Text>
                 </View>
               </View>
@@ -2078,7 +2164,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               <View style={styles.floorActionButtons}>
                 <Pressable
                   onPress={() => {
-                    setFloorEditorInitialEdit(false);
+                    setFloorTargetRoomId(floorRooms[0]?.id ?? null);
+                    setFloorSelectedTableId(null);
+                    setFloorEditorInitialEdit(true);
                     setFloorMapEditorOpen(true);
                   }}
                   style={[
@@ -2088,29 +2176,67 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   ]}>
                   <MapIcon size={16} color="#FFFFFF" />
                   <Text style={styles.primaryBtnText}>
-                    Ver y editar croquis
+                    Abrir editor de croquis
                   </Text>
                 </Pressable>
 
-                <Pressable
-                  onPress={() => {
-                    setReturnToFloorEditor(false);
-                    setEditingTableId(null);
-                    setTableEditorOpen(true);
-                  }}
-                  style={[
-                    styles.outlineActionBtn,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                    },
-                  ]}>
-                  <Plus size={16} color={colors.ink} />
-                  <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
-                    Nueva mesa
-                  </Text>
-                </Pressable>
+                {!posLayoutPrefs.enableFloorMap ? (
+                  <Pressable
+                    onPress={() => {
+                      setReturnToFloorEditor(false);
+                      setEditingTableId(null);
+                      setTableEditorOpen(true);
+                    }}
+                    style={[
+                      styles.outlineActionBtn,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surfaceSubtle,
+                      },
+                    ]}>
+                    <Plus size={16} color={colors.ink} />
+                    <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
+                      Nueva mesa
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
+
+              {floorRooms.length > 0 ? (
+                <View style={styles.pillRow}>
+                  {floorRooms.map((rm) => {
+                    const rmCount = catalog.tables.filter(
+                      (t) => t.roomId === rm.id
+                    ).length;
+                    return (
+                      <Pressable
+                        key={rm.id}
+                        onPress={() => {
+                          setFloorTargetRoomId(rm.id);
+                          setFloorSelectedTableId(null);
+                          setFloorEditorInitialEdit(true);
+                          setFloorMapEditorOpen(true);
+                        }}
+                        style={[
+                          styles.segPill,
+                          {
+                            borderColor: colors.primaryBorder,
+                            backgroundColor: colors.primarySoft,
+                          },
+                        ]}>
+                        <MapIcon size={13} color={colors.primary} />
+                        <Text
+                          style={[
+                            styles.segPillText,
+                            { color: colors.primary },
+                          ]}>
+                          {rm.name} ({rmCount})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
 
               <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
@@ -2158,6 +2284,27 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   </View>
                 </>
               ) : null}
+
+              <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.switchRow}>
+                <View style={styles.switchInfo}>
+                  <Text style={[styles.switchTitle, { color: colors.ink }]}>
+                    Mostrar sala y capacidad en botones de mesas
+                  </Text>
+                  <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                    Muestra el nombre de sala y número de comensales en vistas de tarjetas.
+                  </Text>
+                </View>
+                <Switch
+                  value={posLayoutPrefs.showTableZoneAndCapacity}
+                  onValueChange={(v) => {
+                    updatePosLayoutPrefs({ showTableZoneAndCapacity: v });
+                    patchDraftLayout({ showTableZoneAndCapacity: v });
+                  }}
+                  color={colors.primary}
+                />
+              </View>
             </View>
 
             <View
@@ -2171,14 +2318,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 </Text>
                 <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
                   {posLayoutPrefs.enableFloorMap
-                    ? 'Lista rápida para editar o eliminar mesas. Para acomodarlas visualmente usa «Ver y editar croquis».'
+                    ? 'Toca cualquier mesa para abrirla y editarla directamente sobre el croquis.'
                     : 'Usa las flechas para ordenar cómo aparecen las tarjetas en Mesas y TPV.'}
                 </Text>
               </View>
 
               {catalog.tables.length === 0 ? (
                 <Text style={[styles.prodMeta, { color: colors.inkMuted }]}>
-                  Aún no hay mesas. Toca «Nueva mesa» para agregar la primera.
+                  Aún no hay mesas. Abre el editor de croquis para crear la primera.
                 </Text>
               ) : null}
 
@@ -2197,6 +2344,18 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         ? 'Rectangular'
                         : 'Cuadrada';
 
+                const openThisTable = () => {
+                  if (posLayoutPrefs.enableFloorMap) {
+                    setFloorTargetRoomId(tbl.roomId ?? null);
+                    setFloorSelectedTableId(tbl.id);
+                    setFloorEditorInitialEdit(true);
+                    setFloorMapEditorOpen(true);
+                  } else {
+                    setEditingTableId(tbl.id);
+                    setTableEditorOpen(true);
+                  }
+                };
+
                 return (
                   <View
                     key={tbl.id}
@@ -2207,7 +2366,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         backgroundColor: colors.surfaceSubtle,
                       },
                     ]}>
-                    <View style={styles.catLeft}>
+                    <Pressable onPress={openThisTable} style={styles.catLeft}>
                       <View
                         style={[
                           styles.tableBadgeShape,
@@ -2225,10 +2384,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         <Text
                           style={[styles.prodMeta, { color: colors.inkSecondary }]}
                           numberOfLines={1}>
-                          {roomName} · {shapeLabel}
+                          {roomName} · {shapeLabel} · {tbl.capacity} pers.
                         </Text>
                       </View>
-                    </View>
+                    </Pressable>
                     <View style={styles.tableRowActions}>
                       {!posLayoutPrefs.enableFloorMap ? (
                         <>
@@ -2259,16 +2418,28 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         </>
                       ) : null}
                       <Pressable
-                        onPress={() => {
-                          setEditingTableId(tbl.id);
-                          setTableEditorOpen(true);
-                        }}
+                        onPress={openThisTable}
                         style={[
                           styles.outlineBtn,
-                          { borderColor: colors.borderStrong },
+                          {
+                            borderColor: posLayoutPrefs.enableFloorMap
+                              ? colors.primaryBorder
+                              : colors.borderStrong,
+                            backgroundColor: posLayoutPrefs.enableFloorMap
+                              ? colors.primarySoft
+                              : 'transparent',
+                          },
                         ]}>
-                        <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
-                          Editar
+                        <Text
+                          style={[
+                            styles.outlineBtnText,
+                            {
+                              color: posLayoutPrefs.enableFloorMap
+                                ? colors.primary
+                                : colors.ink,
+                            },
+                          ]}>
+                          {posLayoutPrefs.enableFloorMap ? 'En croquis' : 'Editar'}
                         </Text>
                       </Pressable>
                       <Pressable
@@ -2553,9 +2724,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         showChairs={posLayoutPrefs.showFloorChairs}
         initialEditMode={floorEditorInitialEdit}
         initialRoomId={floorTargetRoomId}
+        initialSelectedTableId={floorSelectedTableId}
         onClose={() => {
           setFloorMapEditorOpen(false);
           setFloorEditorInitialEdit(false);
+          setFloorSelectedTableId(null);
         }}
         onToggleChairs={(next) => {
           updatePosLayoutPrefs({ showFloorChairs: next });
@@ -2594,9 +2767,19 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           const cloned = duplicateTableOnFloor(tableId);
           return cloned ? cloned.id : null;
         }}
+        onCreateTableDirect={(roomId) => {
+          const targetRoom = floorRooms.find((r) => r.id === roomId) ?? floorRooms[0];
+          const nextName = buildNextTableName(catalog.tables.map((t) => t.name));
+          const created = addTable({
+            name: nextName,
+            roomId: targetRoom?.id,
+            zone: targetRoom?.name ?? 'Salón',
+            capacity: 4,
+          });
+          return created ? created.id : null;
+        }}
         onUpdateTableQuick={(tableId, patch) => {
           updateTable(tableId, patch);
-          setToast('Mesa actualizada en el croquis');
         }}
         onAddElement={(roomId, type) => {
           const el = addFloorElement(roomId, type);

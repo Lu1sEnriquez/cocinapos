@@ -2,6 +2,8 @@ import {
   buildPublicMenuUrl,
   DEFAULT_ONLINE_MENU_BASE_URL,
   sanitizeMenuSlug,
+  type OnlineMenuInlineMediaEntry,
+  type OnlineMenuMediaKind,
   type OnlineMenuSnapshot,
 } from '@/domain/online-menu/onlineMenu';
 
@@ -212,7 +214,8 @@ export interface UploadOnlineMenuMediaParams {
   endpointBaseUrl: string;
   licenseKey: string;
   slug: string;
-  kind: 'banner' | 'logo' | 'promo';
+  kind: OnlineMenuMediaKind;
+  assetId?: string;
   dataUri: string;
   timeoutMs?: number;
 }
@@ -250,6 +253,7 @@ export async function uploadOnlineMenuMedia(
       body: JSON.stringify({
         slug: cleanSlug,
         kind: params.kind,
+        ...(params.assetId ? { assetId: params.assetId } : {}),
         dataUri: params.dataUri,
       }),
       signal: controller.signal,
@@ -282,4 +286,119 @@ export async function uploadOnlineMenuMedia(
   } finally {
     clearTimeout(timeoutHandle);
   }
+}
+
+const uploadedMediaCache = new Map<string, string>();
+const DEFAULT_MEDIA_UPLOAD_CONCURRENCY = 4;
+
+function hashDataUri(value: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}-${value.length}`;
+}
+
+export function clearUploadedMediaCache(): void {
+  uploadedMediaCache.clear();
+}
+
+export interface UploadCatalogInlineMediaParams {
+  endpointBaseUrl: string;
+  licenseKey: string;
+  slug: string;
+  entries: readonly OnlineMenuInlineMediaEntry[];
+  concurrency?: number;
+  timeoutMs?: number;
+}
+
+export interface UploadCatalogInlineMediaResult {
+  overrides: Record<string, string>;
+  uploadedCount: number;
+  cachedCount: number;
+  failedCount: number;
+}
+
+export async function uploadCatalogInlineMediaToCloud(
+  params: UploadCatalogInlineMediaParams
+): Promise<UploadCatalogInlineMediaResult> {
+  const overrides: Record<string, string> = {};
+  const trimmedLicense = params.licenseKey.trim();
+  const cleanSlug = sanitizeMenuSlug(params.slug);
+  const cleanBase = params.endpointBaseUrl.trim().replace(/\/+$/, '');
+
+  if (
+    !trimmedLicense ||
+    !cleanSlug ||
+    !isValidHttpUrl(cleanBase) ||
+    params.entries.length === 0
+  ) {
+    return { overrides, uploadedCount: 0, cachedCount: 0, failedCount: 0 };
+  }
+
+  let cachedCount = 0;
+  let uploadedCount = 0;
+  let failedCount = 0;
+
+  const queue: { entry: OnlineMenuInlineMediaEntry; cacheKey: string }[] = [];
+
+  for (const entry of params.entries) {
+    const cacheKey = `${cleanBase}|${cleanSlug}|${entry.overrideKey}|${hashDataUri(entry.dataUri)}`;
+    const cachedUrl = uploadedMediaCache.get(cacheKey);
+    if (cachedUrl) {
+      overrides[entry.overrideKey] = cachedUrl;
+      cachedCount += 1;
+    } else {
+      queue.push({ entry, cacheKey });
+    }
+  }
+
+  if (queue.length === 0) {
+    return { overrides, uploadedCount, cachedCount, failedCount };
+  }
+
+  const maxWorkers = Math.max(
+    1,
+    Math.min(
+      queue.length,
+      Math.trunc(params.concurrency ?? DEFAULT_MEDIA_UPLOAD_CONCURRENCY)
+    )
+  );
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const idx = cursor;
+      cursor += 1;
+      const item = queue[idx];
+      if (!item) break;
+
+      const res = await uploadOnlineMenuMedia({
+        endpointBaseUrl: cleanBase,
+        licenseKey: trimmedLicense,
+        slug: cleanSlug,
+        kind: item.entry.kind,
+        assetId: item.entry.assetId,
+        dataUri: item.entry.dataUri,
+        timeoutMs: params.timeoutMs,
+      });
+
+      if (res.ok) {
+        uploadedMediaCache.set(item.cacheKey, res.url);
+        overrides[item.entry.overrideKey] = res.url;
+        uploadedCount += 1;
+      } else {
+        failedCount += 1;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: maxWorkers }, () => worker()));
+
+  return { overrides, uploadedCount, cachedCount, failedCount };
 }

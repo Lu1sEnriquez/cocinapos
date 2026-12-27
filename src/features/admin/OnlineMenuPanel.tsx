@@ -1,29 +1,34 @@
 import { Image } from 'expo-image';
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
   ChevronRight,
+  Clock,
   CloudUpload,
   Copy,
+  CreditCard,
   Download,
   ExternalLink,
+  Gift,
   Globe,
   HelpCircle,
   ImagePlus,
   KeyRound,
   LayoutGrid,
   List,
+  MapPin,
   MessageSquare,
   Palette,
+  Percent,
+  Plus,
   Printer,
   QrCode,
   Save,
   Share2,
   ShieldCheck,
   Sparkles,
+  Store,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -52,22 +57,36 @@ import type {
 import {
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
+  DEFAULT_PROMO_WHEEL_PRIZES,
+  formatScheduleSummary,
   isLegacyPlaceholderMenuUrl,
   MAX_ONLINE_MENU_PRODUCTS,
+  mergeOnlineMenuBankTransfer,
+  mergeOnlineMenuCoupons,
+  mergeOnlineMenuDeliveryZones,
   mergeOnlineMenuFeaturedPromo,
+  mergeOnlineMenuPromoWheel,
   mergeOnlineMenuQrStyle,
+  mergeOnlineMenuSchedule,
   normalizeOnlineMenuLayoutMode,
   normalizeOnlineMenuThemePreset,
   ONLINE_MENU_THEME_PRESETS,
   QR_ERROR_CORRECTION_LEVELS,
   resolveDefaultOnlineMenuApiUrl,
   resolveDefaultOnlineMenuBaseUrl,
+  sanitizeCouponCode,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
+  type OnlineMenuBankTransferInfo,
   type OnlineMenuConfig,
+  type OnlineMenuCoupon,
+  type OnlineMenuDeliveryZone,
+  type OnlineMenuDiscountType,
   type OnlineMenuFeaturedPromo,
   type OnlineMenuLayoutMode,
+  type OnlineMenuPromoWheelConfig,
   type OnlineMenuQrStyle,
+  type OnlineMenuSchedule,
   type OnlineMenuThemePreset,
   type QrDotStyle,
   type QrErrorCorrectionLevel,
@@ -80,6 +99,7 @@ import { pickImageWithDimensionsAsDataUri } from '@/utils/imagePicker';
 import { resolveProductImageSource } from '@/utils/productImage';
 import { downloadQrSvgOnWeb, printQrPlaquesOnWeb } from './qrPrintHelper';
 import { OnlineMenuTourModal } from './OnlineMenuTourModal';
+import { StoreScheduleEditor } from './StoreScheduleEditor';
 import { buildQrMatrixData, StyledQrCode } from './StyledQrCode';
 import { WhatsappPhoneInput } from './WhatsappPhoneInput';
 
@@ -106,7 +126,7 @@ const QR_COLOR_PRESETS: { color: string; label: string }[] = [
 
 const PROMO_BADGE_PRESETS = ['-15%', '-20%', '2x1', 'Nuevo', 'Del día'] as const;
 
-type ActiveSubModal = 'NONE' | 'APPEARANCE' | 'DATA' | 'QR' | 'CONNECTION';
+type ActiveSubModal = 'NONE' | 'APPEARANCE' | 'DATA' | 'OPERATIONS' | 'PROMOS' | 'QR' | 'CONNECTION';
 
 interface OnlineMenuPanelProps {
   config: OnlineMenuConfig;
@@ -115,6 +135,7 @@ interface OnlineMenuPanelProps {
   tables: readonly SeedDiningTable[];
   localDeviceIp?: string | null;
   onSaveConfig: (patch: Partial<OnlineMenuConfig>) => void;
+  onOpenStoreInfo?: () => void;
   onPublish: () => Promise<{
     ok: boolean;
     publicUrl?: string;
@@ -168,6 +189,7 @@ export function OnlineMenuPanel({
   tables,
   localDeviceIp = null,
   onSaveConfig,
+  onOpenStoreInfo,
   onPublish,
   onToast,
 }: OnlineMenuPanelProps) {
@@ -201,14 +223,9 @@ export function OnlineMenuPanel({
   );
   const [uploadingBanner, setUploadingBanner] = useState(false);
 
-  // Sub-modal 1: Public data, social networks & WhatsApp channels draft
+  // Sub-modal 1: Slug & WhatsApp order channels draft
   const [slugInput, setSlugInput] = useState(config.slug);
   const [whatsappInput, setWhatsappInput] = useState(config.whatsappPhone);
-  const [businessHoursInput, setBusinessHoursInput] = useState(config.businessHours);
-  const [googleReviewsInput, setGoogleReviewsInput] = useState(config.googleReviewsUrl);
-  const [instagramInput, setInstagramInput] = useState(config.instagramUrl ?? '');
-  const [facebookInput, setFacebookInput] = useState(config.facebookUrl ?? '');
-  const [tiktokInput, setTiktokInput] = useState(config.tiktokUrl ?? '');
   const [enableWhatsappCart, setEnableWhatsappCart] = useState(
     config.enableWhatsappCart
   );
@@ -217,6 +234,43 @@ export function OnlineMenuPanel({
   );
   const [allowTableWhatsappOrders, setAllowTableWhatsappOrders] = useState(
     Boolean(config.allowTableWhatsappOrders)
+  );
+
+  // Sub-modal 1B: Schedule, Delivery Zones & Bank Transfer draft
+  const [scheduleDraft, setScheduleDraft] = useState<OnlineMenuSchedule>(() =>
+    mergeOnlineMenuSchedule(config.schedule)
+  );
+  const [zonesDraft, setZonesDraft] = useState<OnlineMenuDeliveryZone[]>(() =>
+    mergeOnlineMenuDeliveryZones(config.deliveryZones)
+  );
+  const [newZoneName, setNewZoneName] = useState('');
+  const [newZoneFeePesos, setNewZoneFeePesos] = useState('');
+  const [freeDeliveryEnabled, setFreeDeliveryEnabled] = useState<boolean>(() =>
+    Boolean(config.freeDeliveryOverCents && config.freeDeliveryOverCents > 0)
+  );
+  const [freeDeliveryInput, setFreeDeliveryInput] = useState(() =>
+    config.freeDeliveryOverCents ? String(config.freeDeliveryOverCents / 100) : '250'
+  );
+  const [minDeliveryInput, setMinDeliveryInput] = useState(() =>
+    config.minDeliveryOrderCents ? String(config.minDeliveryOrderCents / 100) : ''
+  );
+  const [bankDraft, setBankDraft] = useState<OnlineMenuBankTransferInfo>(() =>
+    mergeOnlineMenuBankTransfer(config.bankTransfer)
+  );
+
+  // Sub-modal 1C: Coupons & Spin Wheel draft
+  const [couponsDraft, setCouponsDraft] = useState<OnlineMenuCoupon[]>(() =>
+    mergeOnlineMenuCoupons(config.coupons)
+  );
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponType, setNewCouponType] = useState<OnlineMenuDiscountType>('PERCENT');
+  const [newCouponValue, setNewCouponValue] = useState('10');
+  const [newCouponMin, setNewCouponMin] = useState('');
+  const [wheelDraft, setWheelDraft] = useState<OnlineMenuPromoWheelConfig>(() =>
+    mergeOnlineMenuPromoWheel(config.promoWheel)
+  );
+  const [wheelMinInput, setWheelMinInput] = useState(() =>
+    config.promoWheel?.minOrderCents ? String(config.promoWheel.minOrderCents / 100) : '150'
   );
 
   // Sub-modal 2: Styled QR Designer draft
@@ -233,7 +287,6 @@ export function OnlineMenuPanel({
     config.publishEndpointUrl
   );
   const [showAdvancedServer, setShowAdvancedServer] = useState(false);
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4>(1);
   const [tourVisible, setTourVisible] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'CARD' | 'NFC' | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -285,6 +338,7 @@ export function OnlineMenuPanel({
         storeProfile,
         config,
         publishedAt: config.lastPublishedAt ?? '2026-01-01T00:00:00.000Z',
+        estimateWithCloudMedia: true,
       }),
     [catalog, storeProfile, config]
   );
@@ -323,11 +377,6 @@ export function OnlineMenuPanel({
     [slugInput]
   );
 
-  const wizardQrUrl = useMemo(
-    () => buildPublicMenuUrl(effectivePublicBaseUrl, wizardSlug),
-    [effectivePublicBaseUrl, wizardSlug]
-  );
-
   const qrMatrixSize = useMemo(() => {
     const info = buildQrMatrixData(
       targetQrUrl,
@@ -337,20 +386,6 @@ export function OnlineMenuPanel({
     return info?.count ?? null;
   }, [
     targetQrUrl,
-    qrStyleDraft.showLogo,
-    storeProfile.logoUrl,
-    qrStyleDraft.errorCorrectionLevel,
-  ]);
-
-  const wizardQrMatrixSize = useMemo(() => {
-    const info = buildQrMatrixData(
-      wizardQrUrl,
-      qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
-      qrStyleDraft.errorCorrectionLevel
-    );
-    return info?.count ?? null;
-  }, [
-    wizardQrUrl,
     qrStyleDraft.showLogo,
     storeProfile.logoUrl,
     qrStyleDraft.errorCorrectionLevel,
@@ -546,15 +581,148 @@ export function OnlineMenuPanel({
   const openDataModal = () => {
     setSlugInput(config.slug);
     setWhatsappInput(config.whatsappPhone);
-    setBusinessHoursInput(config.businessHours);
-    setGoogleReviewsInput(config.googleReviewsUrl);
-    setInstagramInput(config.instagramUrl ?? '');
-    setFacebookInput(config.facebookUrl ?? '');
-    setTiktokInput(config.tiktokUrl ?? '');
     setEnableWhatsappCart(config.enableWhatsappCart);
     setAllowDeliveryOrders(config.allowDeliveryOrders);
     setAllowTableWhatsappOrders(Boolean(config.allowTableWhatsappOrders));
     setActiveModal('DATA');
+  };
+
+  const openOperationsModal = () => {
+    setScheduleDraft(mergeOnlineMenuSchedule(config.schedule));
+    setZonesDraft(mergeOnlineMenuDeliveryZones(config.deliveryZones));
+    setNewZoneName('');
+    setNewZoneFeePesos('');
+    setFreeDeliveryEnabled(
+      Boolean(config.freeDeliveryOverCents && config.freeDeliveryOverCents > 0)
+    );
+    setFreeDeliveryInput(
+      config.freeDeliveryOverCents ? String(config.freeDeliveryOverCents / 100) : '250'
+    );
+    setMinDeliveryInput(
+      config.minDeliveryOrderCents ? String(config.minDeliveryOrderCents / 100) : ''
+    );
+    setBankDraft(mergeOnlineMenuBankTransfer(config.bankTransfer));
+    setActiveModal('OPERATIONS');
+  };
+
+  const openPromosModal = () => {
+    setCouponsDraft(mergeOnlineMenuCoupons(config.coupons));
+    setNewCouponCode('');
+    setNewCouponType('PERCENT');
+    setNewCouponValue('10');
+    setNewCouponMin('');
+    const mergedWheel = mergeOnlineMenuPromoWheel(config.promoWheel);
+    setWheelDraft(mergedWheel);
+    setWheelMinInput(
+      mergedWheel.minOrderCents > 0 ? String(mergedWheel.minOrderCents / 100) : ''
+    );
+    setActiveModal('PROMOS');
+  };
+
+  const handleAddCoupon = () => {
+    const code = sanitizeCouponCode(newCouponCode);
+    if (!code) {
+      onToast('Escribe un código de cupón (ej. BIENVENIDO10)');
+      return;
+    }
+    if (couponsDraft.some((c) => c.code === code)) {
+      onToast(`El cupón ${code} ya existe`);
+      return;
+    }
+    const parsedVal = Number.parseFloat(newCouponValue.replace(',', '.'));
+    const value =
+      newCouponType === 'PERCENT'
+        ? Math.max(1, Math.min(80, Math.round(Number.isFinite(parsedVal) ? parsedVal : 10)))
+        : newCouponType === 'FIXED_CENTS'
+          ? Math.max(100, Math.round((Number.isFinite(parsedVal) ? parsedVal : 20) * 100))
+          : 0;
+    const parsedMin = Number.parseFloat(newCouponMin.replace(',', '.'));
+    const minOrderCents =
+      Number.isFinite(parsedMin) && parsedMin > 0 ? Math.round(parsedMin * 100) : 0;
+    const label =
+      newCouponType === 'PERCENT'
+        ? `${value}% de descuento`
+        : newCouponType === 'FIXED_CENTS'
+          ? `$${(value / 100).toFixed(0)} de descuento`
+          : newCouponType === 'FREE_DELIVERY'
+            ? 'Envío gratis'
+            : 'Cortesía gratis';
+
+    setCouponsDraft((prev) => [
+      ...prev,
+      {
+        id: `cp-${Date.now().toString(36)}`,
+        code,
+        label,
+        type: newCouponType,
+        value,
+        minOrderCents,
+        active: true,
+      },
+    ]);
+    setNewCouponCode('');
+    setNewCouponMin('');
+  };
+
+  const handleSavePromosModal = () => {
+    const parsedWheelMin = Number.parseFloat(wheelMinInput.replace(',', '.'));
+    const wheelMinCents =
+      Number.isFinite(parsedWheelMin) && parsedWheelMin > 0
+        ? Math.round(parsedWheelMin * 100)
+        : 0;
+    onSaveConfig({
+      coupons: mergeOnlineMenuCoupons(couponsDraft),
+      promoWheel: mergeOnlineMenuPromoWheel({
+        ...wheelDraft,
+        minOrderCents: wheelMinCents,
+      }),
+    });
+    setActiveModal('NONE');
+    onToast('Cupones y ruleta guardados (recuerda publicar cambios)');
+  };
+
+  const handleAddDeliveryZone = () => {
+    const cleanName = newZoneName.trim();
+    if (!cleanName) {
+      onToast('Escribe el nombre de la colonia o zona');
+      return;
+    }
+    const parsedFee = Number.parseFloat(newZoneFeePesos.replace(',', '.'));
+    const feeCents =
+      Number.isFinite(parsedFee) && parsedFee >= 0 ? Math.round(parsedFee * 100) : 0;
+    setZonesDraft((prev) => [
+      ...prev,
+      { id: `zone-${Date.now().toString(36)}`, name: cleanName.slice(0, 60), feeCents },
+    ]);
+    setNewZoneName('');
+    setNewZoneFeePesos('');
+  };
+
+  const handleSaveOperationsModal = () => {
+    const parsedFree = Number.parseFloat(freeDeliveryInput.replace(',', '.'));
+    const freeDeliveryOverCents =
+      freeDeliveryEnabled && Number.isFinite(parsedFree) && parsedFree > 0
+        ? Math.round(parsedFree * 100)
+        : null;
+    const parsedMin = Number.parseFloat(minDeliveryInput.replace(',', '.'));
+    const minDeliveryOrderCents =
+      Number.isFinite(parsedMin) && parsedMin > 0 ? Math.round(parsedMin * 100) : null;
+    const cleanedZones = mergeOnlineMenuDeliveryZones(zonesDraft);
+    const cleanedBank = mergeOnlineMenuBankTransfer(bankDraft);
+    const cleanedSchedule = mergeOnlineMenuSchedule(scheduleDraft);
+
+    onSaveConfig({
+      schedule: cleanedSchedule,
+      businessHours: cleanedSchedule.enabled
+        ? formatScheduleSummary(cleanedSchedule)
+        : config.businessHours,
+      deliveryZones: cleanedZones,
+      freeDeliveryOverCents,
+      minDeliveryOrderCents,
+      bankTransfer: cleanedBank,
+    });
+    setActiveModal('NONE');
+    onToast('Horarios, envíos y transferencia guardados (recuerda publicar cambios)');
   };
 
   const openQrModal = () => {
@@ -566,18 +734,9 @@ export function OnlineMenuPanel({
   const openConnectionModal = () => {
     setLicenseKeyInput(config.licenseKey);
     setSlugInput(config.slug);
-    setWhatsappInput(config.whatsappPhone);
-    setBusinessHoursInput(config.businessHours);
-    setThemePresetDraft(savedThemePreset);
-    setLayoutModeDraft(savedLayoutMode);
-    setQrStyleDraft(savedQrStyle);
-    setCustomPrimaryColorDraft(config.customPrimaryColor ?? null);
-    setHeroBannerDraft(config.heroBannerUrl ?? null);
     setPublicBaseUrlInput(effectivePublicBaseUrl);
     setPublishEndpointInput(effectivePublishEndpointUrl);
     setShowAdvancedServer(false);
-    // Start at Step 1 so the user can always confirm their saved key right away.
-    setWizardStep(1);
     setActiveModal('CONNECTION');
   };
 
@@ -590,17 +749,12 @@ export function OnlineMenuPanel({
     onSaveConfig({
       slug: cleanSlug,
       whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
-      businessHours: businessHoursInput.trim(),
-      googleReviewsUrl: googleReviewsInput.trim(),
-      instagramUrl: instagramInput.trim(),
-      facebookUrl: facebookInput.trim(),
-      tiktokUrl: tiktokInput.trim(),
       enableWhatsappCart,
       allowDeliveryOrders,
       allowTableWhatsappOrders,
     });
     setActiveModal('NONE');
-    onToast('Datos públicos guardados');
+    onToast('Enlace y pedidos por WhatsApp guardados');
   };
 
   const handleSaveQrModal = () => {
@@ -700,11 +854,6 @@ export function OnlineMenuPanel({
     onSaveConfig({
       licenseKey: cleanKey,
       slug: cleanSlug,
-      whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
-      businessHours: businessHoursInput.trim(),
-      themePreset: themePresetDraft,
-      layoutMode: layoutModeDraft,
-      qrStyle: mergeOnlineMenuQrStyle(qrStyleDraft),
       publicBaseUrl:
         publicBaseUrlInput.trim() || resolveDefaultOnlineMenuBaseUrl(),
       publishEndpointUrl:
@@ -735,7 +884,7 @@ export function OnlineMenuPanel({
   const handlePublish = async () => {
     if (!hasLicense) {
       openConnectionModal();
-      onToast('Completa los 3 pasos para activar y publicar tu menú.');
+      onToast('Ingresa tu código de activación para publicar tu menú.');
       return;
     }
     if (!hasValidSlug) {
@@ -918,12 +1067,11 @@ export function OnlineMenuPanel({
         <Text
           style={[styles.phoneStoreSub, { color: effectivePreviewPrimary }]}
           numberOfLines={1}>
-          {storeProfile.storeName} ·{' '}
-          {businessHoursInput || config.businessHours || 'Abierto hoy'}
+          {storeProfile.storeName} · {config.businessHours || 'Abierto hoy'}
         </Text>
 
         <View style={styles.phoneCtaRow}>
-          {(whatsappInput || config.whatsappPhone) ? (
+          {config.whatsappPhone || storeProfile.phone ? (
             <View style={styles.phoneWaPill}>
               <Text style={styles.phoneWaPillText}>WhatsApp</Text>
             </View>
@@ -1605,14 +1753,67 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Datos públicos, redes y WhatsApp
+              Enlace y pedidos por WhatsApp
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
               /{config.slug || 'mi-negocio'} ·{' '}
-              {config.whatsappPhone ? `WA ${config.whatsappPhone}` : 'Sin WhatsApp'} ·{' '}
-              {[config.instagramUrl && 'IG', config.facebookUrl && 'FB', config.tiktokUrl && 'TikTok']
-                .filter(Boolean)
-                .join(' · ') || 'Sin redes'}
+              {config.whatsappPhone
+                ? `WA propio (${config.whatsappPhone})`
+                : storeProfile.phone
+                  ? `Usa WhatsApp del negocio`
+                  : 'Sin WhatsApp'}
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.inkMuted} />
+        </Pressable>
+
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+        <Pressable
+          onPress={openOperationsModal}
+          style={({ pressed }) => [
+            styles.menuRow,
+            pressed && { backgroundColor: colors.surfaceSubtle },
+          ]}>
+          <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+            <Clock size={18} color={colors.primary} />
+          </View>
+          <View style={styles.menuRowBody}>
+            <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+              Horarios, envíos y transferencias
+            </Text>
+            <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
+              {config.schedule?.enabled
+                ? `${config.schedule.isOpen ? 'Abierto' : 'Pausado'} · ${config.schedule.estimatedWaitMinutes}`
+                : 'Sin horario estricto'}{' '}
+              · {(config.deliveryZones ?? []).length} colonia(s)
+              {config.freeDeliveryOverCents
+                ? ` · Envío gratis ≥ ${formatCurrencyCents(config.freeDeliveryOverCents)}`
+                : ''}
+              {config.bankTransfer?.enabled ? ' · Transferencia activa' : ''}
+            </Text>
+          </View>
+          <ChevronRight size={18} color={colors.inkMuted} />
+        </Pressable>
+
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+        <Pressable
+          onPress={openPromosModal}
+          style={({ pressed }) => [
+            styles.menuRow,
+            pressed && { backgroundColor: colors.surfaceSubtle },
+          ]}>
+          <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+            <Gift size={18} color={colors.primary} />
+          </View>
+          <View style={styles.menuRowBody}>
+            <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+              Cupones y ruleta de descuentos
+            </Text>
+            <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
+              {(config.coupons ?? []).filter((c) => c.active).length} cupón(es) activo(s) ·{' '}
+              {config.promoWheel?.enabled ? 'Ruleta activa en la landing' : 'Ruleta desactivada'}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -1654,16 +1855,45 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Activación y asistente inicial
+              Activación y licencia
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
               {hasLicense
-                ? `Clave guardada · ${maskedLicenseTail} · Toca para revisar los 4 pasos`
-                : 'Configura clave, WhatsApp, estilo y QR en 4 pasos'}
+                ? `Clave guardada · ${maskedLicenseTail}`
+                : 'Ingresa tu código para habilitar la publicación en línea'}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
         </Pressable>
+
+        {onOpenStoreInfo ? (
+          <>
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <Pressable
+              onPress={onOpenStoreInfo}
+              style={({ pressed }) => [
+                styles.menuRow,
+                pressed && { backgroundColor: colors.surfaceSubtle },
+              ]}>
+              <View
+                style={[styles.iconBadge, { backgroundColor: colors.surfaceMuted }]}>
+                <Store size={18} color={colors.inkSecondary} />
+              </View>
+              <View style={styles.menuRowBody}>
+                <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
+                  Datos del negocio, horarios y redes
+                </Text>
+                <Text
+                  style={[styles.menuRowSub, { color: colors.inkSecondary }]}
+                  numberOfLines={2}>
+                  Se editan una sola vez en «Negocio y contacto» y se heredan
+                  aquí y en los recibos
+                </Text>
+              </View>
+              <ChevronRight size={18} color={colors.inkMuted} />
+            </Pressable>
+          </>
+        ) : null}
       </View>
 
       {/* SUB-MODAL 0: Style, Promo Banner & Live Preview */}
@@ -2127,12 +2357,52 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 1: Public Store Data & WhatsApp */}
+      {/* SUB-MODAL 1: Public Link & WhatsApp Ordering */}
       {renderModalShell(
         activeModal === 'DATA',
-        'Datos públicos y WhatsApp',
-        'Controla tu enlace web, horarios, reseñas y en qué canales se activa el carrito.',
+        'Enlace y pedidos por WhatsApp',
+        'Configura tu enlace web y cómo recibes pedidos desde la carta digital.',
         <View style={styles.modalStack}>
+          <View
+            style={[
+              styles.activationBanner,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+              },
+            ]}>
+            <Store size={17} color={colors.primary} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.activationBannerTitle, { color: colors.ink }]}>
+                Nombre, dirección, horarios y redes vienen de «Negocio y contacto»
+              </Text>
+              <Text
+                style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
+                {storeProfile.organizationName}
+                {config.businessHours ? ` · ${config.businessHours}` : ''}
+                {storeProfile.phone ? ` · Tel. ${storeProfile.phone}` : ''}
+              </Text>
+            </View>
+            {onOpenStoreInfo ? (
+              <Pressable
+                onPress={() => {
+                  setActiveModal('NONE');
+                  onOpenStoreInfo();
+                }}
+                style={[
+                  styles.tpvSyncChip,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}>
+                <Text style={[styles.tpvSyncChipText, { color: colors.primary }]}>
+                  Editar
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
           <View style={styles.field}>
             <Text style={[styles.fieldLabel, { color: colors.ink }]}>
               Enlace del negocio (slug)
@@ -2159,7 +2429,7 @@ export function OnlineMenuPanel({
             />
             <Text style={[styles.fieldHint, { color: colors.primary }]}>
               {buildPublicMenuUrl(
-                config.publicBaseUrl,
+                effectivePublicBaseUrl,
                 sanitizeMenuSlug(slugInput) || 'mi-negocio'
               )}
             </Text>
@@ -2168,16 +2438,13 @@ export function OnlineMenuPanel({
           <View style={styles.field}>
             <View style={styles.urlHeaderRow}>
               <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                WhatsApp para pedidos
+                WhatsApp para pedidos web (opcional)
               </Text>
-              {storeProfile.phone.trim().length > 0 ? (
+              {whatsappInput.trim().length > 0 && storeProfile.phone.trim().length > 0 ? (
                 <Pressable
                   onPress={() => {
-                    const digits = sanitizeWhatsappPhone(storeProfile.phone);
-                    if (digits) {
-                      setWhatsappInput(digits);
-                      onToast('Teléfono de la tienda copiado a WhatsApp');
-                    }
+                    setWhatsappInput('');
+                    onToast('Usando el teléfono principal del negocio');
                   }}
                   style={[
                     styles.tpvSyncChip,
@@ -2186,8 +2453,8 @@ export function OnlineMenuPanel({
                       borderColor: colors.borderStrong,
                     },
                   ]}>
-                  <Text style={[styles.tpvSyncChipText, { color: colors.primary }]}>
-                    Usar tel. de tienda
+                  <Text style={[styles.tpvSyncChipText, { color: colors.inkSecondary }]}>
+                    Heredar del negocio
                   </Text>
                 </Pressable>
               ) : null}
@@ -2197,106 +2464,10 @@ export function OnlineMenuPanel({
               onChange={setWhatsappInput}
             />
             <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
-              A este número llegan los pedidos armados desde el menú web y el
-              botón de WhatsApp.
+              {storeProfile.phone.trim()
+                ? `Si lo dejas vacío, se usa automáticamente el número de Negocio y contacto (${storeProfile.phone}). Llénalo solo si usas otro número distinto para pedidos web.`
+                : 'A este número llegan los pedidos armados desde el menú web.'}
             </Text>
-          </View>
-
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Horarios de atención
-            </Text>
-            <TextInput
-              value={businessHoursInput}
-              onChangeText={setBusinessHoursInput}
-              placeholder="Ej. Jue a Lun · 12:00 PM - 12:00 AM"
-              placeholderTextColor={colors.inkMuted}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Enlace de reseñas en Google Maps (opcional)
-            </Text>
-            <TextInput
-              value={googleReviewsInput}
-              onChangeText={setGoogleReviewsInput}
-              placeholder="https://g.page/r/.../review"
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Redes sociales (opcional — escribe @usuario o enlace)
-            </Text>
-            <TextInput
-              value={instagramInput}
-              onChangeText={setInstagramInput}
-              placeholder="Instagram: @tunegocio o https://instagram.com/..."
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            <TextInput
-              value={facebookInput}
-              onChangeText={setFacebookInput}
-              placeholder="Facebook: tunegocio o https://facebook.com/..."
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-            <TextInput
-              value={tiktokInput}
-              onChangeText={setTiktokInput}
-              placeholder="TikTok: @tunegocio o https://tiktok.com/@..."
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
           </View>
 
           <View
@@ -2363,7 +2534,628 @@ export function OnlineMenuPanel({
           style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
           <Save size={16} color="#FFFFFF" />
           <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-            Guardar datos públicos
+            Guardar cambios
+          </Text>
+        </Pressable>
+      )}
+
+      {/* SUB-MODAL 1B: Strict Schedule, Delivery Zones & Bank Transfer */}
+      {renderModalShell(
+        activeModal === 'OPERATIONS',
+        'Horarios, envíos y transferencias',
+        'Controla horarios en vivo, pedidos agendados, colonias con tarifa y datos bancarios.',
+        <View style={styles.modalStack}>
+          <StoreScheduleEditor
+            value={scheduleDraft}
+            onChange={setScheduleDraft}
+            showWebOrderControls
+          />
+
+          {/* Delivery zones */}
+          <View
+            style={[
+              styles.toggleList,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 10 },
+            ]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <MapPin size={16} color={colors.primary} />
+              <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                Envío por colonia (tarifa fija)
+              </Text>
+            </View>
+            <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+              Al pedir a domicilio, el cliente elige su colonia y el carrito suma el envío
+              automáticamente.
+            </Text>
+
+            {zonesDraft.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                {zonesDraft.map((z) => (
+                  <View
+                    key={z.id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.ink, flex: 1 }}>
+                      {z.name}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: '800',
+                        color: colors.primary,
+                        marginRight: 10,
+                      }}>
+                      {z.feeCents > 0 ? formatCurrencyCents(z.feeCents) : 'Gratis'}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        setZonesDraft((prev) => prev.filter((item) => item.id !== z.id))
+                      }
+                      hitSlop={8}>
+                      <Trash2 size={15} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TextInput
+                value={newZoneName}
+                onChangeText={setNewZoneName}
+                placeholder="Colonia (ej. Reforma)"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+              <TextInput
+                value={newZoneFeePesos}
+                onChangeText={setNewZoneFeePesos}
+                keyboardType="decimal-pad"
+                placeholder="$25"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  {
+                    width: 78,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={handleAddDeliveryZone}
+                style={[
+                  styles.primaryBtn,
+                  {
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    backgroundColor: colors.primary,
+                  },
+                ]}>
+                <Plus size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                  Activar meta de envío gratis (barra animada)
+                </Text>
+                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                  Muestra barra animada en vivo en el carrito y celebra al alcanzar el monto.
+                </Text>
+              </View>
+              <Switch
+                value={freeDeliveryEnabled}
+                onValueChange={setFreeDeliveryEnabled}
+                color="#16A34A"
+              />
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {freeDeliveryEnabled ? (
+                <View style={[styles.field, { flex: 1 }]}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Envío gratis desde ($ MXN)
+                  </Text>
+                  <TextInput
+                    value={freeDeliveryInput}
+                    onChangeText={setFreeDeliveryInput}
+                    keyboardType="decimal-pad"
+                    placeholder="Ej. 250"
+                    placeholderTextColor={colors.inkMuted}
+                    style={[
+                      styles.input,
+                      {
+                        borderColor: colors.borderStrong,
+                        backgroundColor: colors.surface,
+                        color: colors.ink,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : null}
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Pedido mínimo ($ MXN)
+                </Text>
+                <TextInput
+                  value={minDeliveryInput}
+                  onChangeText={setMinDeliveryInput}
+                  keyboardType="decimal-pad"
+                  placeholder="Ej. 100 (opcional)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Bank transfer details */}
+          <View
+            style={[
+              styles.toggleList,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 10 },
+            ]}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <CreditCard size={15} color={colors.primary} />
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Mostrar datos para transferencia
+                  </Text>
+                </View>
+                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                  Aparecen con botón «Copiar cuenta» cuando el cliente elige Transferencia.
+                </Text>
+              </View>
+              <Switch
+                value={bankDraft.enabled}
+                onValueChange={(enabled) => setBankDraft((p) => ({ ...p, enabled }))}
+                color={colors.primary}
+              />
+            </View>
+
+            {bankDraft.enabled ? (
+              <View style={{ gap: 8 }}>
+                <TextInput
+                  value={bankDraft.bankName}
+                  onChangeText={(bankName) => setBankDraft((p) => ({ ...p, bankName }))}
+                  placeholder="Banco (ej. BBVA, Nu, Mercado Pago)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={bankDraft.accountHolder}
+                  onChangeText={(accountHolder) =>
+                    setBankDraft((p) => ({ ...p, accountHolder }))
+                  }
+                  placeholder="Titular de la cuenta"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={bankDraft.accountNumber}
+                  onChangeText={(accountNumber) =>
+                    setBankDraft((p) => ({ ...p, accountNumber }))
+                  }
+                  placeholder="CLABE (18 dígitos) o número de tarjeta"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+          </View>
+        </View>,
+        <Pressable
+          onPress={handleSaveOperationsModal}
+          style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
+          <Save size={16} color="#FFFFFF" />
+          <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+            Guardar configuración
+          </Text>
+        </Pressable>
+      )}
+
+      {/* SUB-MODAL 1C: Coupons & Spin Wheel */}
+      {renderModalShell(
+        activeModal === 'PROMOS',
+        'Cupones y ruleta de descuentos',
+        'Crea códigos promocionales verificables y activa la ruleta «Gira y gana» en tu menú web.',
+        <View style={styles.modalStack}>
+          {/* Coupons */}
+          <View
+            style={[
+              styles.toggleList,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 10 },
+            ]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Percent size={16} color={colors.primary} />
+              <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                Cupones promocionales
+              </Text>
+            </View>
+            <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+              El cliente escribe el código en el carrito y el TPV lo verifica al importar el pedido.
+            </Text>
+
+            {couponsDraft.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                {couponsDraft.map((cp) => (
+                  <View
+                    key={cp.id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      gap: 8,
+                    }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '900', color: colors.primary }}>
+                        {cp.code}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: colors.inkSecondary }}>
+                        {cp.label}
+                        {cp.minOrderCents > 0
+                          ? ` · Mín. ${formatCurrencyCents(cp.minOrderCents)}`
+                          : ''}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={cp.active}
+                      onValueChange={(active) =>
+                        setCouponsDraft((prev) =>
+                          prev.map((c) => (c.id === cp.id ? { ...c, active } : c))
+                        )
+                      }
+                      color={colors.primary}
+                    />
+                    <Pressable
+                      onPress={() =>
+                        setCouponsDraft((prev) => prev.filter((c) => c.id !== cp.id))
+                      }
+                      hitSlop={8}>
+                      <Trash2 size={15} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {(
+                [
+                  { id: 'PERCENT', label: '% Descuento' },
+                  { id: 'FIXED_CENTS', label: '$ Fijo' },
+                  { id: 'FREE_DELIVERY', label: 'Envío gratis' },
+                ] as const
+              ).map((t) => {
+                const active = newCouponType === t.id;
+                return (
+                  <Pressable
+                    key={t.id}
+                    onPress={() => {
+                      setNewCouponType(t.id);
+                      if (t.id === 'PERCENT') setNewCouponValue('10');
+                      else if (t.id === 'FIXED_CENTS') setNewCouponValue('20');
+                    }}
+                    style={[
+                      styles.chip,
+                      active
+                        ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                        : { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: active ? '#FFFFFF' : colors.ink },
+                      ]}>
+                      {t.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              <TextInput
+                value={newCouponCode}
+                onChangeText={setNewCouponCode}
+                autoCapitalize="characters"
+                placeholder="BIENVENIDO10"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+              {newCouponType !== 'FREE_DELIVERY' ? (
+                <TextInput
+                  value={newCouponValue}
+                  onChangeText={setNewCouponValue}
+                  keyboardType="decimal-pad"
+                  placeholder={newCouponType === 'PERCENT' ? '10%' : '$20'}
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      width: 66,
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              ) : null}
+              <TextInput
+                value={newCouponMin}
+                onChangeText={setNewCouponMin}
+                keyboardType="decimal-pad"
+                placeholder="Mín $"
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  {
+                    width: 68,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surface,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+              <Pressable
+                onPress={handleAddCoupon}
+                style={[
+                  styles.primaryBtn,
+                  { paddingHorizontal: 11, paddingVertical: 10, backgroundColor: colors.primary },
+                ]}>
+                <Plus size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Spin Wheel */}
+          <View
+            style={[
+              styles.toggleList,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border, padding: 12, gap: 10 },
+            ]}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Gift size={15} color={colors.primary} />
+                  <Text style={[styles.toggleTitle, { color: colors.ink }]}>
+                    Ruleta de descuentos («Gira y gana»)
+                  </Text>
+                </View>
+                <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                  Muestra un botón interactivo en el menú web para ganar un premio (1 giro por periodo).
+                </Text>
+              </View>
+              <Switch
+                value={wheelDraft.enabled}
+                onValueChange={(enabled) => setWheelDraft((p) => ({ ...p, enabled }))}
+                color={colors.primary}
+              />
+            </View>
+
+            {wheelDraft.enabled ? (
+              <View style={{ gap: 10 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={[styles.field, { flex: 1 }]}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Título de la ruleta
+                    </Text>
+                    <TextInput
+                      value={wheelDraft.title}
+                      onChangeText={(title) => setWheelDraft((p) => ({ ...p, title }))}
+                      placeholder="¡Gira y gana un beneficio!"
+                      placeholderTextColor={colors.inkMuted}
+                      style={[
+                        styles.input,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={[styles.field, { width: 110 }]}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Mínimo ($ MXN)
+                    </Text>
+                    <TextInput
+                      value={wheelMinInput}
+                      onChangeText={setWheelMinInput}
+                      keyboardType="decimal-pad"
+                      placeholder="150"
+                      placeholderTextColor={colors.inkMuted}
+                      style={[
+                        styles.input,
+                        {
+                          borderColor: colors.borderStrong,
+                          backgroundColor: colors.surface,
+                          color: colors.ink,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.field}>
+                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                    Frecuencia permitida (1 giro cada...)
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {[1, 3, 7, 30].map((days) => {
+                      const active = wheelDraft.cooldownDays === days;
+                      return (
+                        <Pressable
+                          key={days}
+                          onPress={() =>
+                            setWheelDraft((p) => ({ ...p, cooldownDays: days }))
+                          }
+                          style={[
+                            styles.chip,
+                            active
+                              ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                              : { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? '#FFFFFF' : colors.ink },
+                            ]}>
+                            {days === 1 ? '1 día' : `${days} días`}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                      Premios de la ruleta ({wheelDraft.prizes.length})
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        setWheelDraft((p) => ({
+                          ...p,
+                          prizes: DEFAULT_PROMO_WHEEL_PRIZES.map((x) => ({ ...x })),
+                        }))
+                      }>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.primary }}>
+                        Restaurar sugeridos
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {wheelDraft.prizes.map((prize, idx) => (
+                    <View
+                      key={prize.id}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        backgroundColor: colors.surface,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}>
+                      <View
+                        style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: 7,
+                          backgroundColor: prize.color,
+                        }}
+                      />
+                      <TextInput
+                        value={prize.label}
+                        onChangeText={(label) =>
+                          setWheelDraft((p) => ({
+                            ...p,
+                            prizes: p.prizes.map((item, i) =>
+                              i === idx ? { ...item, label } : item
+                            ),
+                          }))
+                        }
+                        style={[
+                          styles.input,
+                          {
+                            flex: 1,
+                            paddingVertical: 6,
+                            borderColor: colors.border,
+                            color: colors.ink,
+                          },
+                        ]}
+                      />
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.inkMuted }}>
+                        {prize.type === 'PERCENT'
+                          ? `${prize.value}%`
+                          : prize.type === 'FIXED_CENTS'
+                            ? formatCurrencyCents(prize.value)
+                            : prize.type === 'FREE_DELIVERY'
+                              ? 'Envío'
+                              : prize.type === 'FREE_ITEM'
+                                ? 'Cortesía'
+                                : 'Sin premio'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </View>
+        </View>,
+        <Pressable
+          onPress={handleSavePromosModal}
+          style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
+          <Save size={16} color="#FFFFFF" />
+          <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+            Guardar promociones
           </Text>
         </Pressable>
       )}
@@ -2888,652 +3680,228 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 3: Guided 4-Step Activation & Setup Wizard */}
+      {/* SUB-MODAL 3: Clean Activation & License Modal (no duplicated fields) */}
       {renderModalShell(
         activeModal === 'CONNECTION',
-        wizardStep === 1
-          ? 'Paso 1 · Código de activación'
-          : wizardStep === 2
-            ? 'Paso 2 · Tu enlace y WhatsApp'
-            : wizardStep === 3
-              ? 'Paso 3 · Estilo y vista previa'
-              : 'Paso 4 · QR y publicar',
-        'Recorre lo esencial en orden para dejar tu menú y tus QR listos desde el inicio.',
+        'Activación y licencia',
+        'Ingresa tu código de activación para publicar tu menú digital en línea.',
         <View style={styles.modalStack}>
-          {/* Wizard Step Indicator */}
-          <View style={styles.wizardStepsRow}>
-            {(
-              [
-                { step: 1 as const, label: '1. Clave' },
-                { step: 2 as const, label: '2. WA' },
-                { step: 3 as const, label: '3. Estilo' },
-                { step: 4 as const, label: '4. QR' },
-              ] as const
-            ).map((entry) => {
-              const active = wizardStep === entry.step;
-              const completed =
-                wizardStep > entry.step || (entry.step === 1 && hasLicense);
-              return (
-                <Pressable
-                  key={entry.step}
-                  onPress={() => setWizardStep(entry.step)}
-                  style={[
-                    styles.wizardStepChip,
-                    {
-                      backgroundColor: active
-                        ? colors.primary
-                        : completed
-                          ? colors.successSoft
-                          : colors.surfaceSubtle,
-                      borderColor: active
-                        ? colors.primary
-                        : completed
-                          ? colors.successBorder
-                          : colors.border,
-                    },
-                  ]}>
-                  {!active && completed ? (
-                    <Check size={11} color={colors.success} />
-                  ) : null}
-                  <Text
-                    style={[
-                      styles.wizardStepText,
-                      {
-                        color: active
-                          ? '#FFFFFF'
-                          : completed
-                            ? colors.success
-                            : colors.inkSecondary,
-                      },
-                    ]}>
-                    {entry.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View
+            style={[
+              styles.activationBanner,
+              hasLicense
+                ? {
+                    backgroundColor: colors.successSoft,
+                    borderColor: colors.successBorder,
+                  }
+                : {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+            ]}>
+            {hasLicense ? (
+              <CheckCircle2 size={18} color={colors.success} />
+            ) : (
+              <KeyRound size={18} color={colors.primary} />
+            )}
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                style={[
+                  styles.activationBannerTitle,
+                  { color: hasLicense ? colors.success : colors.primary },
+                ]}>
+                {hasLicense
+                  ? `Código guardado (${maskedLicenseTail})`
+                  : 'Pega tu código de activación'}
+              </Text>
+              <Text
+                style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
+                {hasLicense
+                  ? 'Queda guardado permanentemente en este dispositivo. Puedes publicar cambios cuando quieras.'
+                  : 'Es el código que recibiste al activar tu menú digital. Solo se ingresa una vez.'}
+              </Text>
+            </View>
           </View>
 
-          {wizardStep === 1 ? (
-            <View style={{ gap: 12 }}>
-              <View
-                style={[
-                  styles.activationBanner,
-                  hasLicense
-                    ? {
-                        backgroundColor: colors.successSoft,
-                        borderColor: colors.successBorder,
-                      }
-                    : {
-                        backgroundColor: colors.primarySoft,
-                        borderColor: colors.primaryBorder,
-                      },
-                ]}>
-                {hasLicense ? (
-                  <CheckCircle2 size={18} color={colors.success} />
-                ) : (
-                  <KeyRound size={18} color={colors.primary} />
-                )}
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text
-                    style={[
-                      styles.activationBannerTitle,
-                      { color: hasLicense ? colors.success : colors.primary },
-                    ]}>
-                    {hasLicense
-                      ? `Código guardado (${maskedLicenseTail})`
-                      : 'Pega tu código de activación'}
-                  </Text>
-                  <Text
-                    style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
-                    {hasLicense
-                      ? 'Queda guardado permanentemente en este dispositivo. Toca Siguiente para revisar tu WhatsApp, vista previa y QR.'
-                      : 'Es el código que recibiste al activar tu menú digital. Solo se ingresa una vez y queda guardado.'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Código de activación
-                </Text>
-                <TextInput
-                  value={licenseKeyInput}
-                  onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
-                  placeholder="Ej. COCINA-TAQUERIA-2026"
-                  placeholderTextColor={colors.inkMuted}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                  style={[
-                    styles.input,
-                    styles.codeInput,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-              </View>
-
-              {/* Discreet collapsible section strictly for technical support */}
-              <Pressable
-                onPress={() => setShowAdvancedServer((prev) => !prev)}
-                style={styles.advancedToggle}>
-                <Text style={[styles.advancedToggleText, { color: colors.inkMuted }]}>
-                  {showAdvancedServer
-                    ? 'Ocultar configuración avanzada'
-                    : 'Configuración avanzada (soporte)'}
-                </Text>
-              </Pressable>
-
-              {showAdvancedServer ? (
-                <View
-                  style={[
-                    styles.advancedBox,
-                    {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  <View style={styles.field}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Dominio público del menú
-                    </Text>
-                    <TextInput
-                      value={publicBaseUrlInput}
-                      onChangeText={setPublicBaseUrlInput}
-                      placeholder={resolveDefaultOnlineMenuBaseUrl()}
-                      placeholderTextColor={colors.inkMuted}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      keyboardType="url"
-                      style={[
-                        styles.input,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surface,
-                          color: colors.ink,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.field}>
-                    <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                      Servidor API de publicación
-                    </Text>
-                    <TextInput
-                      value={publishEndpointInput}
-                      onChangeText={setPublishEndpointInput}
-                      placeholder={resolveDefaultOnlineMenuApiUrl()}
-                      placeholderTextColor={colors.inkMuted}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      keyboardType="url"
-                      style={[
-                        styles.input,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surface,
-                          color: colors.ink,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.optionRow}>
-                    <Pressable
-                      onPress={() => {
-                        setPublicBaseUrlInput(resolveDefaultOnlineMenuBaseUrl());
-                        setPublishEndpointInput(resolveDefaultOnlineMenuApiUrl());
-                        onToast('Servidor predeterminado restaurado');
-                      }}
-                      style={[
-                        styles.outlineBtn,
-                        {
-                          borderColor: colors.borderStrong,
-                          backgroundColor: colors.surface,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.outlineBtnText,
-                          { color: colors.inkSecondary },
-                        ]}>
-                        Restaurar predeterminado
-                      </Text>
-                    </Pressable>
-                    {__DEV__ ? (
-                      <Pressable
-                        onPress={() => {
-                          setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
-                          setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
-                          onToast(`Servidor local (${detectedLocalHost}) aplicado`);
-                        }}
-                        style={[
-                          styles.outlineBtn,
-                          {
-                            borderColor: colors.primaryBorder,
-                            backgroundColor: colors.primarySoft,
-                          },
-                        ]}>
-                        <Text
-                          style={[styles.outlineBtnText, { color: colors.primary }]}>
-                          Pruebas locales
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-          ) : wizardStep === 2 ? (
-            <View style={{ gap: 12 }}>
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Nombre corto de tu enlace (slug)
-                </Text>
-                <TextInput
-                  value={slugInput}
-                  onChangeText={setSlugInput}
-                  onBlur={() => {
-                    const clean = sanitizeMenuSlug(slugInput);
-                    if (clean) setSlugInput(clean);
-                  }}
-                  placeholder="taqueria-el-buen-sabor"
-                  placeholderTextColor={colors.inkMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[
-                    styles.input,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-                <Text style={[styles.fieldHint, { color: colors.primary }]}>
-                  Enlace corto: /{wizardSlug}
-                </Text>
-              </View>
-
-              <View style={styles.field}>
-                <View style={styles.urlHeaderRow}>
-                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                    WhatsApp para recibir pedidos
-                  </Text>
-                  {storeProfile.phone.trim().length > 0 ? (
-                    <Pressable
-                      onPress={() => {
-                        const digits = sanitizeWhatsappPhone(storeProfile.phone);
-                        if (digits) {
-                          setWhatsappInput(digits);
-                          onToast('Teléfono de la tienda copiado');
-                        }
-                      }}
-                      style={[
-                        styles.tpvSyncChip,
-                        {
-                          backgroundColor: colors.surfaceSubtle,
-                          borderColor: colors.borderStrong,
-                        },
-                      ]}>
-                      <Text
-                        style={[styles.tpvSyncChipText, { color: colors.primary }]}>
-                        Usar tel. de tienda
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-                <WhatsappPhoneInput
-                  value={whatsappInput}
-                  onChange={setWhatsappInput}
-                />
-              </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Horarios de atención (opcional)
-                </Text>
-                <TextInput
-                  value={businessHoursInput}
-                  onChangeText={setBusinessHoursInput}
-                  placeholder="Ej. Mar a Dom · 12:00 PM - 11:00 PM"
-                  placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.input,
-                    {
-                      borderColor: colors.borderStrong,
-                      backgroundColor: colors.surfaceSubtle,
-                      color: colors.ink,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-          ) : wizardStep === 3 ? (
-            <View style={{ gap: 12 }}>
-              {/* Live compact preview synced with chosen theme & layout */}
-              {renderPhonePreview(true)}
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Color y estilo de tu carta
-                </Text>
-                <View style={styles.themeGrid}>
-                  {ONLINE_MENU_THEME_PRESETS.map((preset) => {
-                    const active = themePresetDraft === preset.id;
-                    return (
-                      <Pressable
-                        key={preset.id}
-                        onPress={() => setThemePresetDraft(preset.id)}
-                        style={[
-                          styles.themeOptionCard,
-                          {
-                            backgroundColor: active
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                            borderColor: active ? colors.primary : colors.border,
-                          },
-                        ]}>
-                        <View style={styles.themeSwatchesRow}>
-                          <View
-                            style={[
-                              styles.themeSwatchCircle,
-                              {
-                                backgroundColor: preset.bgColor,
-                                borderColor: colors.borderStrong,
-                              },
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.themeSwatchCircle,
-                              { backgroundColor: preset.primaryColor },
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.themeSwatchCircle,
-                              { backgroundColor: preset.accentColor },
-                            ]}
-                          />
-                        </View>
-                        <Text
-                          style={[
-                            styles.themeOptionTitle,
-                            { color: active ? colors.primary : colors.ink },
-                          ]}>
-                          {preset.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Formato del catálogo
-                </Text>
-                <View style={styles.optionRow}>
-                  <Pressable
-                    onPress={() => setLayoutModeDraft('LIST')}
-                    style={[
-                      styles.layoutChoiceBtn,
-                      {
-                        backgroundColor:
-                          layoutModeDraft === 'LIST'
-                            ? colors.primary
-                            : colors.surfaceSubtle,
-                        borderColor:
-                          layoutModeDraft === 'LIST'
-                            ? colors.primary
-                            : colors.borderStrong,
-                      },
-                    ]}>
-                    <List
-                      size={14}
-                      color={layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink}
-                    />
-                    <Text
-                      style={[
-                        styles.layoutChoiceText,
-                        {
-                          color:
-                            layoutModeDraft === 'LIST' ? '#FFFFFF' : colors.ink,
-                        },
-                      ]}>
-                      Lista
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setLayoutModeDraft('GRID')}
-                    style={[
-                      styles.layoutChoiceBtn,
-                      {
-                        backgroundColor:
-                          layoutModeDraft === 'GRID'
-                            ? colors.primary
-                            : colors.surfaceSubtle,
-                        borderColor:
-                          layoutModeDraft === 'GRID'
-                            ? colors.primary
-                            : colors.borderStrong,
-                      },
-                    ]}>
-                    <LayoutGrid
-                      size={14}
-                      color={layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink}
-                    />
-                    <Text
-                      style={[
-                        styles.layoutChoiceText,
-                        {
-                          color:
-                            layoutModeDraft === 'GRID' ? '#FFFFFF' : colors.ink,
-                        },
-                      ]}>
-                      Cuadrícula
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ) : (
-            <View style={{ gap: 12 }}>
-              <View
-                style={[
-                  styles.wizardQrPreviewCard,
-                  {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <View
-                  style={[
-                    styles.qrFrame,
-                    { backgroundColor: qrStyleDraft.bgColor, padding: 10 },
-                  ]}>
-                  <StyledQrCode
-                    value={wizardQrUrl}
-                    size={136}
-                    dotStyle={qrStyleDraft.dotStyle}
-                    eyeStyle={qrStyleDraft.eyeStyle}
-                    errorCorrectionLevel={qrStyleDraft.errorCorrectionLevel}
-                    fgColor={qrStyleDraft.fgColor}
-                    bgColor={qrStyleDraft.bgColor}
-                    logoUrl={qrStyleDraft.showLogo ? storeProfile.logoUrl : null}
-                  />
-                </View>
-                <View style={{ flex: 1, gap: 6 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                    Tu QR de menú
-                  </Text>
-                  <Text
-                    style={[styles.fieldHint, { color: colors.inkSecondary }]}>
-                    Prueba bajar la seguridad a <Text style={{ fontWeight: '800' }}>L</Text> o <Text style={{ fontWeight: '800' }}>M</Text> (sin logo) para obtener cuadros más grandes y fáciles de imprimir en ticket.
-                  </Text>
-                  <View style={styles.toggleRow}>
-                    <Text style={[styles.toggleTitle, { color: colors.ink, fontSize: 12.5 }]}>
-                      Logo al centro
-                    </Text>
-                    <Switch
-                      value={qrStyleDraft.showLogo}
-                      onValueChange={(v) =>
-                        setQrStyleDraft((p) => ({ ...p, showLogo: v }))
-                      }
-                      color={colors.primary}
-                    />
-                  </View>
-                </View>
-              </View>
-
-              {renderEclSelector(
-                qrStyleDraft.errorCorrectionLevel,
-                qrStyleDraft.showLogo && Boolean(storeProfile.logoUrl),
-                wizardQrMatrixSize,
-                (level) =>
-                  setQrStyleDraft((p) => ({
-                    ...p,
-                    errorCorrectionLevel: level,
-                  })),
-                colors.surfaceSubtle
-              )}
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-                  Color del QR
-                </Text>
-                <View style={styles.optionRow}>
-                  {QR_COLOR_PRESETS.map((preset) => {
-                    const active =
-                      qrStyleDraft.fgColor.toUpperCase() === preset.color;
-                    return (
-                      <Pressable
-                        key={preset.color}
-                        onPress={() =>
-                          setQrStyleDraft((p) => ({ ...p, fgColor: preset.color }))
-                        }
-                        style={[
-                          styles.swatchChip,
-                          {
-                            borderColor: active ? colors.ink : colors.borderStrong,
-                            backgroundColor: colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <View
-                          style={[
-                            styles.swatchDot,
-                            { backgroundColor: preset.color },
-                          ]}
-                        />
-                        <Text style={[styles.swatchLabel, { color: colors.ink }]}>
-                          {preset.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View
-                style={[
-                  styles.summaryChecklist,
-                  {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • Clave: <Text style={{ fontWeight: '800' }}>{licenseKeyInput.trim() ? `Guardada (${licenseKeyInput.trim().slice(-4)})` : 'Pendiente'}</Text>
-                </Text>
-                <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • Enlace: <Text style={{ fontWeight: '800' }}>/{wizardSlug}</Text>
-                </Text>
-                <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • WhatsApp: <Text style={{ fontWeight: '800' }}>{whatsappInput ? `+${whatsappInput}` : 'Sin configurar'}</Text>
-                </Text>
-                <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • Estilo: <Text style={{ fontWeight: '800' }}>{previewThemeMeta.label} · {layoutModeDraft === 'GRID' ? 'Cuadrícula' : 'Lista'}</Text>
-                </Text>
-                <Text style={[styles.fieldHint, { color: colors.ink }]}>
-                  • QR: <Text style={{ fontWeight: '800' }}>Nivel {qrStyleDraft.errorCorrectionLevel}{wizardQrMatrixSize ? ` (${wizardQrMatrixSize}×${wizardQrMatrixSize})` : ''}</Text>
-                </Text>
-              </View>
-            </View>
-          )}
-        </View>,
-        <View style={styles.wizardFooterRow}>
-          {wizardStep > 1 ? (
-            <Pressable
-              onPress={() =>
-                setWizardStep((prev) =>
-                  prev === 4 ? 3 : prev === 3 ? 2 : 1
-                )
-              }
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Código de activación
+            </Text>
+            <TextInput
+              value={licenseKeyInput}
+              onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
+              placeholder="Ej. COCINA-TAQUERIA-2026"
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
               style={[
-                styles.outlineBtn,
+                styles.input,
+                styles.codeInput,
                 {
                   borderColor: colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 5,
-                  paddingVertical: 12,
-                  paddingHorizontal: 14,
+                  color: colors.ink,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Enlace corto (slug)
+            </Text>
+            <TextInput
+              value={slugInput}
+              onChangeText={setSlugInput}
+              onBlur={() => {
+                const clean = sanitizeMenuSlug(slugInput);
+                if (clean) setSlugInput(clean);
+              }}
+              placeholder="taqueria-el-buen-sabor"
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <Text style={[styles.fieldHint, { color: colors.primary }]}>
+              {buildPublicMenuUrl(effectivePublicBaseUrl, wizardSlug)}
+            </Text>
+          </View>
+
+          {/* Discreet collapsible section strictly for technical support */}
+          <Pressable
+            onPress={() => setShowAdvancedServer((prev) => !prev)}
+            style={styles.advancedToggle}>
+            <Text style={[styles.advancedToggleText, { color: colors.inkMuted }]}>
+              {showAdvancedServer
+                ? 'Ocultar configuración avanzada'
+                : 'Configuración avanzada (soporte)'}
+            </Text>
+          </Pressable>
+
+          {showAdvancedServer ? (
+            <View
+              style={[
+                styles.advancedBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
                 },
               ]}>
-              <ArrowLeft size={15} color={colors.ink} />
-              <Text style={[styles.outlineBtnText, { color: colors.ink }]}>
-                Atrás
-              </Text>
-            </Pressable>
-          ) : null}
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Dominio público del menú
+                </Text>
+                <TextInput
+                  value={publicBaseUrlInput}
+                  onChangeText={setPublicBaseUrlInput}
+                  placeholder={resolveDefaultOnlineMenuBaseUrl()}
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
 
-          {wizardStep < 4 ? (
-            <Pressable
-              onPress={() => {
-                if (wizardStep === 1 && !licenseKeyInput.trim()) {
-                  onToast('Ingresa tu código de activación para continuar.');
-                  return;
-                }
-                if (wizardStep === 2 && !sanitizeMenuSlug(slugInput)) {
-                  onToast('Escribe un enlace (slug) válido para tu negocio.');
-                  return;
-                }
-                setWizardStep((prev) =>
-                  prev === 1 ? 2 : prev === 2 ? 3 : 4
-                );
-              }}
-              style={[
-                styles.primaryBtn,
-                { flex: 1, backgroundColor: colors.primary },
-              ]}>
-              <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-                Siguiente
-              </Text>
-              <ArrowRight size={16} color="#FFFFFF" />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() =>
-                void handleSaveConnectionModal(Boolean(licenseKeyInput.trim()))
-              }
-              style={[
-                styles.primaryBtn,
-                { flex: 1, backgroundColor: colors.primary },
-              ]}>
-              <CloudUpload size={16} color="#FFFFFF" />
-              <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-                {licenseKeyInput.trim()
-                  ? 'Guardar y publicar ahora'
-                  : 'Guardar configuración'}
-              </Text>
-            </Pressable>
-          )}
-        </View>
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Servidor API de publicación
+                </Text>
+                <TextInput
+                  value={publishEndpointInput}
+                  onChangeText={setPublishEndpointInput}
+                  placeholder={resolveDefaultOnlineMenuApiUrl()}
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.optionRow}>
+                <Pressable
+                  onPress={() => {
+                    setPublicBaseUrlInput(resolveDefaultOnlineMenuBaseUrl());
+                    setPublishEndpointInput(resolveDefaultOnlineMenuApiUrl());
+                    onToast('Servidor predeterminado restaurado');
+                  }}
+                  style={[
+                    styles.outlineBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.outlineBtnText,
+                      { color: colors.inkSecondary },
+                    ]}>
+                    Restaurar predeterminado
+                  </Text>
+                </Pressable>
+                {__DEV__ ? (
+                  <Pressable
+                    onPress={() => {
+                      setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
+                      setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
+                      onToast(`Servidor local (${detectedLocalHost}) aplicado`);
+                    }}
+                    style={[
+                      styles.outlineBtn,
+                      {
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: colors.primarySoft,
+                      },
+                    ]}>
+                    <Text
+                      style={[styles.outlineBtnText, { color: colors.primary }]}>
+                      Pruebas locales
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+        </View>,
+        <Pressable
+          onPress={() =>
+            void handleSaveConnectionModal(Boolean(licenseKeyInput.trim()))
+          }
+          style={[
+            styles.primaryBtn,
+            { flex: 1, backgroundColor: colors.primary },
+          ]}>
+          <CloudUpload size={16} color="#FFFFFF" />
+          <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
+            {licenseKeyInput.trim()
+              ? 'Guardar y publicar ahora'
+              : 'Guardar configuración'}
+          </Text>
+        </Pressable>
       )}
 
       <OnlineMenuTourModal

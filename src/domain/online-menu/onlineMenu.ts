@@ -8,6 +8,24 @@ export const MAX_ONLINE_MENU_PRODUCTS = 120;
 export const MAX_ONLINE_MENU_BYTES = 500_000;
 export const MAX_INLINE_DATA_URI_BYTES = 45_000;
 export const MAX_INLINE_BANNER_DATA_URI_BYTES = 120_000;
+export const MAX_CLOUD_MEDIA_BYTES = 1_200_000;
+const ESTIMATED_CLOUD_MEDIA_URL_BYTES = 100;
+
+export type OnlineMenuMediaKind =
+  | 'banner'
+  | 'logo'
+  | 'promo'
+  | 'product'
+  | 'category'
+  | 'modifier';
+
+export interface OnlineMenuInlineMediaEntry {
+  overrideKey: string;
+  kind: OnlineMenuMediaKind;
+  assetId?: string;
+  dataUri: string;
+  label: string;
+}
 const LEGACY_PLACEHOLDER_BASE_URLS = new Set([
   'https://tumenu.app',
   'http://tumenu.app',
@@ -259,6 +277,406 @@ export const DEFAULT_ONLINE_MENU_FEATURED_PROMO: OnlineMenuFeaturedPromo = {
   imageUrl: null,
 };
 
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export const WEEKDAY_ORDER: readonly {
+  key: WeekdayKey;
+  shortLabel: string;
+  label: string;
+}[] = [
+  { key: 'mon', shortLabel: 'Lun', label: 'Lunes' },
+  { key: 'tue', shortLabel: 'Mar', label: 'Martes' },
+  { key: 'wed', shortLabel: 'Mié', label: 'Miércoles' },
+  { key: 'thu', shortLabel: 'Jue', label: 'Jueves' },
+  { key: 'fri', shortLabel: 'Vie', label: 'Viernes' },
+  { key: 'sat', shortLabel: 'Sáb', label: 'Sábado' },
+  { key: 'sun', shortLabel: 'Dom', label: 'Domingo' },
+] as const;
+
+export const STORE_TIMEZONE_OPTIONS: readonly {
+  id: string;
+  label: string;
+}[] = [
+  { id: 'America/Hermosillo', label: 'Sonora (Hermosillo)' },
+  { id: 'America/Mexico_City', label: 'Centro MX (CDMX)' },
+  { id: 'America/Tijuana', label: 'Noroeste (Tijuana)' },
+  { id: 'America/Mazatlan', label: 'Pacífico (Sinaloa/BCS)' },
+  { id: 'America/Cancun', label: 'Sureste (Cancún)' },
+  { id: 'America/Bogota', label: 'Colombia (Bogotá)' },
+  { id: 'America/Lima', label: 'Perú (Lima)' },
+  { id: 'America/Santiago', label: 'Chile (Santiago)' },
+  { id: 'America/Argentina/Buenos_Aires', label: 'Argentina (Bs. As.)' },
+  { id: 'America/Los_Angeles', label: 'EE. UU. Pacífico' },
+  { id: 'America/Chicago', label: 'EE. UU. Centro' },
+  { id: 'Europe/Madrid', label: 'España (Madrid)' },
+] as const;
+
+export const ESTIMATED_WAIT_PRESETS: readonly string[] = [
+  '15–25 min',
+  '20–30 min',
+  '25–40 min',
+  '35–50 min',
+  '45–60 min',
+] as const;
+
+export function formatTime24To12(hhmm: string): string {
+  const match = hhmm.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return hhmm;
+  const h = Number.parseInt(match[1], 10);
+  const m = match[2];
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${m} ${period}`;
+}
+
+export const STRICT_TIME_SLOTS: readonly { value: string; label: string }[] =
+  Array.from({ length: 48 }, (_, idx) => {
+    const h = Math.floor(idx / 2);
+    const m = idx % 2 === 0 ? '00' : '30';
+    const value = `${String(h).padStart(2, '0')}:${m}`;
+    return { value, label: formatTime24To12(value) };
+  });
+
+export interface OnlineMenuDaySchedule {
+  open: boolean;
+  from: string;
+  to: string;
+}
+
+export interface OnlineMenuSchedule {
+  enabled: boolean;
+  timezone: string;
+  isOpen: boolean;
+  estimatedWaitMinutes: string;
+  allowScheduledOrders: boolean;
+  days: Record<WeekdayKey, OnlineMenuDaySchedule>;
+}
+
+export interface OnlineMenuDeliveryZone {
+  id: string;
+  name: string;
+  feeCents: number;
+}
+
+export interface OnlineMenuBankTransferInfo {
+  enabled: boolean;
+  bankName: string;
+  accountHolder: string;
+  accountNumber: string;
+}
+
+export type OnlineMenuDiscountType =
+  | 'PERCENT'
+  | 'FIXED_CENTS'
+  | 'FREE_DELIVERY'
+  | 'FREE_ITEM';
+
+export interface OnlineMenuCoupon {
+  id: string;
+  code: string;
+  label: string;
+  type: OnlineMenuDiscountType;
+  value: number;
+  minOrderCents: number;
+  active: boolean;
+}
+
+export interface OnlineMenuWheelPrize {
+  id: string;
+  label: string;
+  type: OnlineMenuDiscountType | 'NONE';
+  value: number;
+  color: string;
+  weight: number;
+}
+
+export interface OnlineMenuPromoWheelConfig {
+  enabled: boolean;
+  title: string;
+  minOrderCents: number;
+  cooldownDays: number;
+  prizes: OnlineMenuWheelPrize[];
+}
+
+const STRICT_HHMM_REGEX = /^([01]\d|2[0-3]):(00|30)$/;
+
+export const DEFAULT_ONLINE_MENU_SCHEDULE: OnlineMenuSchedule = {
+  enabled: false,
+  timezone: 'America/Hermosillo',
+  isOpen: true,
+  estimatedWaitMinutes: '25–40 min',
+  allowScheduledOrders: true,
+  days: {
+    mon: { open: true, from: '12:00', to: '23:00' },
+    tue: { open: true, from: '12:00', to: '23:00' },
+    wed: { open: true, from: '12:00', to: '23:00' },
+    thu: { open: true, from: '12:00', to: '23:00' },
+    fri: { open: true, from: '12:00', to: '23:30' },
+    sat: { open: true, from: '12:00', to: '23:30' },
+    sun: { open: true, from: '12:00', to: '23:00' },
+  },
+};
+
+export const DEFAULT_ONLINE_MENU_BANK_TRANSFER: OnlineMenuBankTransferInfo = {
+  enabled: false,
+  bankName: '',
+  accountHolder: '',
+  accountNumber: '',
+};
+
+export const DEFAULT_PROMO_WHEEL_PRIZES: readonly OnlineMenuWheelPrize[] = [
+  { id: 'wp-1', label: '10% OFF', type: 'PERCENT', value: 10, color: '#EA580C', weight: 20 },
+  { id: 'wp-2', label: 'Envío gratis', type: 'FREE_DELIVERY', value: 0, color: '#16A34A', weight: 20 },
+  { id: 'wp-3', label: '5% OFF', type: 'PERCENT', value: 5, color: '#0F4C5C', weight: 25 },
+  { id: 'wp-4', label: '$15 OFF', type: 'FIXED_CENTS', value: 1500, color: '#D97706', weight: 15 },
+  { id: 'wp-5', label: 'Agua gratis', type: 'FREE_ITEM', value: 0, color: '#2563EB', weight: 10 },
+  { id: 'wp-6', label: '¡Casi! Intenta luego', type: 'NONE', value: 0, color: '#64748B', weight: 10 },
+] as const;
+
+export const DEFAULT_ONLINE_MENU_PROMO_WHEEL: OnlineMenuPromoWheelConfig = {
+  enabled: false,
+  title: '¡Gira y gana un beneficio!',
+  minOrderCents: 15000,
+  cooldownDays: 7,
+  prizes: DEFAULT_PROMO_WHEEL_PRIZES.map((p) => ({ ...p })),
+};
+
+export function sanitizeCouponCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 20);
+}
+
+export function mergeOnlineMenuCoupons(
+  raw?: readonly OnlineMenuCoupon[] | null
+): OnlineMenuCoupon[] {
+  if (!Array.isArray(raw)) return [];
+  const seenCodes = new Set<string>();
+  const result: OnlineMenuCoupon[] = [];
+  for (let i = 0; i < raw.length && result.length < 20; i += 1) {
+    const item = raw[i];
+    const code = sanitizeCouponCode(item?.code ?? '');
+    if (!code || seenCodes.has(code)) continue;
+    seenCodes.add(code);
+    const type: OnlineMenuDiscountType =
+      item.type === 'PERCENT' ||
+      item.type === 'FIXED_CENTS' ||
+      item.type === 'FREE_DELIVERY' ||
+      item.type === 'FREE_ITEM'
+        ? item.type
+        : 'PERCENT';
+    const rawVal = typeof item.value === 'number' && Number.isFinite(item.value) ? item.value : 0;
+    const value =
+      type === 'PERCENT'
+        ? Math.max(1, Math.min(80, Math.round(rawVal)))
+        : type === 'FIXED_CENTS'
+          ? Math.max(100, Math.round(rawVal))
+          : 0;
+    const minOrderCents =
+      typeof item.minOrderCents === 'number' &&
+      Number.isFinite(item.minOrderCents) &&
+      item.minOrderCents > 0
+        ? Math.round(item.minOrderCents)
+        : 0;
+    const label =
+      typeof item.label === 'string' && item.label.trim().length > 0
+        ? item.label.trim().slice(0, 50)
+        : type === 'PERCENT'
+          ? `${value}% de descuento`
+          : type === 'FIXED_CENTS'
+            ? `$${(value / 100).toFixed(0)} de descuento`
+            : type === 'FREE_DELIVERY'
+              ? 'Envío gratis'
+              : 'Cortesía gratis';
+    result.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `cp-${i + 1}`,
+      code,
+      label,
+      type,
+      value,
+      minOrderCents,
+      active: item.active !== false,
+    });
+  }
+  return result;
+}
+
+export function mergeOnlineMenuPromoWheel(
+  partial?: Partial<OnlineMenuPromoWheelConfig> | null
+): OnlineMenuPromoWheelConfig {
+  if (!partial) {
+    return {
+      ...DEFAULT_ONLINE_MENU_PROMO_WHEEL,
+      prizes: DEFAULT_PROMO_WHEEL_PRIZES.map((p) => ({ ...p })),
+    };
+  }
+  const rawPrizes = Array.isArray(partial.prizes) && partial.prizes.length >= 2
+    ? partial.prizes
+    : DEFAULT_PROMO_WHEEL_PRIZES;
+  const prizes: OnlineMenuWheelPrize[] = rawPrizes.slice(0, 8).map((p, idx) => {
+    const type: OnlineMenuWheelPrize['type'] =
+      p.type === 'PERCENT' ||
+      p.type === 'FIXED_CENTS' ||
+      p.type === 'FREE_DELIVERY' ||
+      p.type === 'FREE_ITEM' ||
+      p.type === 'NONE'
+        ? p.type
+        : 'NONE';
+    const rawVal = typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0;
+    const value =
+      type === 'PERCENT'
+        ? Math.max(1, Math.min(50, Math.round(rawVal)))
+        : type === 'FIXED_CENTS'
+          ? Math.max(100, Math.round(rawVal))
+          : 0;
+    const color =
+      typeof p.color === 'string' && /^#[0-9a-f]{3,6}$/i.test(p.color.trim())
+        ? p.color.trim()
+        : DEFAULT_PROMO_WHEEL_PRIZES[idx % DEFAULT_PROMO_WHEEL_PRIZES.length].color;
+    return {
+      id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `wp-${idx + 1}`,
+      label:
+        typeof p.label === 'string' && p.label.trim()
+          ? p.label.trim().slice(0, 28)
+          : `Premio ${idx + 1}`,
+      type,
+      value,
+      color,
+      weight:
+        typeof p.weight === 'number' && Number.isFinite(p.weight) && p.weight > 0
+          ? Math.min(100, Math.round(p.weight))
+          : 15,
+    };
+  });
+  return {
+    enabled: Boolean(partial.enabled),
+    title:
+      typeof partial.title === 'string' && partial.title.trim()
+        ? partial.title.trim().slice(0, 60)
+        : DEFAULT_ONLINE_MENU_PROMO_WHEEL.title,
+    minOrderCents:
+      typeof partial.minOrderCents === 'number' &&
+      Number.isFinite(partial.minOrderCents) &&
+      partial.minOrderCents > 0
+        ? Math.round(partial.minOrderCents)
+        : 0,
+    cooldownDays:
+      typeof partial.cooldownDays === 'number' &&
+      Number.isFinite(partial.cooldownDays) &&
+      partial.cooldownDays >= 1
+        ? Math.min(30, Math.round(partial.cooldownDays))
+        : 7,
+    prizes,
+  };
+}
+
+export function sanitizeStrictTimeSlot(raw: string | null | undefined, fallback: string): string {
+  const trimmed = (raw ?? '').trim();
+  return STRICT_HHMM_REGEX.test(trimmed) ? trimmed : fallback;
+}
+
+export function mergeOnlineMenuSchedule(
+  partial?: Partial<OnlineMenuSchedule> | null
+): OnlineMenuSchedule {
+  const baseDays = DEFAULT_ONLINE_MENU_SCHEDULE.days;
+  const mergedDays = {} as Record<WeekdayKey, OnlineMenuDaySchedule>;
+  for (const { key } of WEEKDAY_ORDER) {
+    const incoming = partial?.days?.[key];
+    const fallback = baseDays[key];
+    mergedDays[key] = {
+      open: typeof incoming?.open === 'boolean' ? incoming.open : fallback.open,
+      from: sanitizeStrictTimeSlot(incoming?.from, fallback.from),
+      to: sanitizeStrictTimeSlot(incoming?.to, fallback.to),
+    };
+  }
+  const rawTz = (partial?.timezone ?? '').trim();
+  const timezone =
+    rawTz.length > 0 && rawTz.includes('/')
+      ? rawTz
+      : DEFAULT_ONLINE_MENU_SCHEDULE.timezone;
+  const rawWait = (partial?.estimatedWaitMinutes ?? '').trim();
+  return {
+    enabled: Boolean(partial?.enabled),
+    timezone,
+    isOpen: partial?.isOpen !== false,
+    estimatedWaitMinutes: rawWait || DEFAULT_ONLINE_MENU_SCHEDULE.estimatedWaitMinutes,
+    allowScheduledOrders: partial?.allowScheduledOrders !== false,
+    days: mergedDays,
+  };
+}
+
+export function formatScheduleSummary(schedule: OnlineMenuSchedule): string {
+  const openDays = WEEKDAY_ORDER.filter((d) => schedule.days[d.key]?.open);
+  if (openDays.length === 0) return 'Cerrado temporalmente';
+
+  const groups: { days: typeof openDays; from: string; to: string }[] = [];
+  for (const day of openDays) {
+    const entry = schedule.days[day.key];
+    const last = groups[groups.length - 1];
+    const dayIdx = WEEKDAY_ORDER.findIndex((w) => w.key === day.key);
+    const prevDayIdx = last
+      ? WEEKDAY_ORDER.findIndex((w) => w.key === last.days[last.days.length - 1].key)
+      : -1;
+    if (last && last.from === entry.from && last.to === entry.to && dayIdx === prevDayIdx + 1) {
+      last.days.push(day);
+    } else {
+      groups.push({ days: [day], from: entry.from, to: entry.to });
+    }
+  }
+
+  return groups
+    .map((g) => {
+      const range =
+        g.days.length === 1
+          ? g.days[0].shortLabel
+          : g.days.length === 2
+            ? `${g.days[0].shortLabel} y ${g.days[1].shortLabel}`
+            : `${g.days[0].shortLabel} a ${g.days[g.days.length - 1].shortLabel}`;
+      return `${range} · ${formatTime24To12(g.from)} – ${formatTime24To12(g.to)}`;
+    })
+    .join(' | ');
+}
+
+export function mergeOnlineMenuDeliveryZones(
+  raw?: readonly OnlineMenuDeliveryZone[] | null
+): OnlineMenuDeliveryZone[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const cleaned: OnlineMenuDeliveryZone[] = [];
+  for (let i = 0; i < raw.length && cleaned.length < 40; i += 1) {
+    const item = raw[i];
+    const name = typeof item?.name === 'string' ? item.name.trim().slice(0, 60) : '';
+    if (!name) continue;
+    const feeCents =
+      typeof item.feeCents === 'number' && Number.isFinite(item.feeCents) && item.feeCents >= 0
+        ? Math.round(item.feeCents)
+        : 0;
+    const id =
+      typeof item.id === 'string' && item.id.trim().length > 0 && !seenIds.has(item.id.trim())
+        ? item.id.trim().slice(0, 48)
+        : `zone-${i + 1}`;
+    seenIds.add(id);
+    cleaned.push({ id, name, feeCents });
+  }
+  return cleaned;
+}
+
+export function mergeOnlineMenuBankTransfer(
+  partial?: Partial<OnlineMenuBankTransferInfo> | null
+): OnlineMenuBankTransferInfo {
+  if (!partial) return { ...DEFAULT_ONLINE_MENU_BANK_TRANSFER };
+  return {
+    enabled: Boolean(partial.enabled),
+    bankName: typeof partial.bankName === 'string' ? partial.bankName.trim().slice(0, 60) : '',
+    accountHolder:
+      typeof partial.accountHolder === 'string' ? partial.accountHolder.trim().slice(0, 80) : '',
+    accountNumber:
+      typeof partial.accountNumber === 'string' ? partial.accountNumber.trim().slice(0, 40) : '',
+  };
+}
+
 export interface OnlineMenuConfig {
   enabled: boolean;
   slug: string;
@@ -280,6 +698,13 @@ export interface OnlineMenuConfig {
   heroBannerUrl?: string | null;
   promoBannerText?: string;
   featuredPromo?: OnlineMenuFeaturedPromo;
+  schedule?: OnlineMenuSchedule;
+  deliveryZones?: OnlineMenuDeliveryZone[];
+  freeDeliveryOverCents?: number | null;
+  minDeliveryOrderCents?: number | null;
+  bankTransfer?: OnlineMenuBankTransferInfo;
+  coupons?: OnlineMenuCoupon[];
+  promoWheel?: OnlineMenuPromoWheelConfig;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
   qrStyle?: OnlineMenuQrStyle;
@@ -306,6 +731,13 @@ export interface OnlineMenuStoreInfo {
   customPrimaryColor: string | null;
   promoBannerText: string;
   featuredPromo: OnlineMenuFeaturedPromo | null;
+  schedule: OnlineMenuSchedule | null;
+  deliveryZones: OnlineMenuDeliveryZone[];
+  freeDeliveryOverCents: number | null;
+  minDeliveryOrderCents: number | null;
+  bankTransfer: OnlineMenuBankTransferInfo | null;
+  coupons: OnlineMenuCoupon[];
+  promoWheel: OnlineMenuPromoWheelConfig | null;
 }
 
 export interface OnlineMenuCategory {
@@ -323,6 +755,25 @@ export interface OnlineMenuProductVariant {
   isDefault: boolean;
 }
 
+export interface OnlineMenuComboSlotOption {
+  id: string;
+  variantId: string;
+  productId: string;
+  name: string;
+  imageUrl: string | null;
+  priceDeltaCents: number;
+  isDefault: boolean;
+  modifierGroupIds: string[];
+}
+
+export interface OnlineMenuComboSlot {
+  id: string;
+  name: string;
+  requiredQty: number;
+  allowGroupIdentical: boolean;
+  options: OnlineMenuComboSlotOption[];
+}
+
 export interface OnlineMenuProduct {
   id: string;
   categoryId: string | null;
@@ -333,6 +784,7 @@ export interface OnlineMenuProduct {
   tileColor: string;
   variants: OnlineMenuProductVariant[];
   modifierGroupIds: string[];
+  comboSlots?: OnlineMenuComboSlot[];
   isAvailable: boolean;
 }
 
@@ -417,11 +869,48 @@ const LOCAL_FILE_URI_PREFIXES = [
   'assets-library://',
 ] as const;
 
+const UPLOADABLE_INLINE_IMAGE_REGEX =
+  /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i;
+
 function utf8ByteLength(text: string): number {
   if (typeof TextEncoder !== 'undefined') {
     return new TextEncoder().encode(text).length;
   }
   return text.length;
+}
+
+function estimateBase64DecodedBytes(base64Payload: string): number {
+  const padding = base64Payload.endsWith('==')
+    ? 2
+    : base64Payload.endsWith('=')
+      ? 1
+      : 0;
+  return Math.max(0, Math.floor((base64Payload.length * 3) / 4) - padding);
+}
+
+function extractUploadableInlineDataUri(
+  rawUrl: string | null | undefined
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(UPLOADABLE_INLINE_IMAGE_REGEX);
+  if (!match) return null;
+  const decodedBytes = estimateBase64DecodedBytes(match[2]);
+  if (decodedBytes === 0 || decodedBytes > MAX_CLOUD_MEDIA_BYTES) {
+    return null;
+  }
+  return trimmed;
+}
+
+function sanitizeMediaAssetId(rawId: string): string {
+  const cleaned = rawId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 64);
+  return cleaned.length > 0 ? cleaned : 'item';
 }
 
 function sanitizeImageForPublicWeb(
@@ -678,6 +1167,13 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     heroBannerUrl: null,
     promoBannerText: '',
     featuredPromo: { ...DEFAULT_ONLINE_MENU_FEATURED_PROMO },
+    schedule: mergeOnlineMenuSchedule(null),
+    deliveryZones: [],
+    freeDeliveryOverCents: null,
+    minDeliveryOrderCents: null,
+    bankTransfer: { ...DEFAULT_ONLINE_MENU_BANK_TRANSFER },
+    coupons: [],
+    promoWheel: mergeOnlineMenuPromoWheel(null),
     lastPublishedAt: null,
     lastPublishedUrl: null,
     qrStyle: { ...DEFAULT_ONLINE_MENU_QR_STYLE },
@@ -754,6 +1250,23 @@ export function mergeOnlineMenuConfig(
         ? partial.promoBannerText.slice(0, 160)
         : defaults.promoBannerText ?? '',
     featuredPromo: mergeOnlineMenuFeaturedPromo(partial.featuredPromo),
+    schedule: mergeOnlineMenuSchedule(partial.schedule),
+    deliveryZones: mergeOnlineMenuDeliveryZones(partial.deliveryZones),
+    freeDeliveryOverCents:
+      typeof partial.freeDeliveryOverCents === 'number' &&
+      Number.isFinite(partial.freeDeliveryOverCents) &&
+      partial.freeDeliveryOverCents > 0
+        ? Math.round(partial.freeDeliveryOverCents)
+        : null,
+    minDeliveryOrderCents:
+      typeof partial.minDeliveryOrderCents === 'number' &&
+      Number.isFinite(partial.minDeliveryOrderCents) &&
+      partial.minDeliveryOrderCents > 0
+        ? Math.round(partial.minDeliveryOrderCents)
+        : null,
+    bankTransfer: mergeOnlineMenuBankTransfer(partial.bankTransfer),
+    coupons: mergeOnlineMenuCoupons(partial.coupons),
+    promoWheel: mergeOnlineMenuPromoWheel(partial.promoWheel),
     lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
     lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
     qrStyle: mergeOnlineMenuQrStyle(partial.qrStyle),
@@ -838,6 +1351,7 @@ export function resolveReceiptQrPayload(params: {
     const digits = sanitizeWhatsappPhone(
       params.store.receiptBillingWhatsappPhone ||
         params.onlineMenuConfig.whatsappPhone ||
+        params.store.phone ||
         ''
     );
     if (!digits) return null;
@@ -913,13 +1427,252 @@ function buildVariantLabel(option1: string | null, option2: string | null): stri
   return parts.length > 0 ? parts.join(' / ') : 'Estándar';
 }
 
+function resolveReferencedModifierGroups(
+  catalog: TaqueriaCatalogSnapshot,
+  standaloneProducts: readonly TaqueriaCatalogSnapshot['products'][number][]
+): {
+  referencedGroupIds: Set<string>;
+  pmgByProductId: Map<string, { modifierGroupId: string; sortOrder: number }[]>;
+  effectiveGroupIdsByProductId: Map<string, string[]>;
+  modifiersByGroupId: Map<string, TaqueriaCatalogSnapshot['modifiers']>;
+} {
+  const pmgByProductId = new Map<
+    string,
+    { modifierGroupId: string; sortOrder: number }[]
+  >();
+  for (const link of catalog.productModifierGroups) {
+    const list = pmgByProductId.get(link.productId) ?? [];
+    list.push({ modifierGroupId: link.modifierGroupId, sortOrder: link.sortOrder });
+    pmgByProductId.set(link.productId, list);
+  }
+
+  const productIdByVariantId = new Map<string, string>();
+  for (const variant of catalog.variants) {
+    productIdByVariantId.set(variant.id, variant.productId);
+  }
+
+  const slotsByComboId = new Map<string, typeof catalog.comboSlots>();
+  for (const slot of catalog.comboSlots ?? []) {
+    const list = slotsByComboId.get(slot.comboProductId) ?? [];
+    list.push(slot);
+    slotsByComboId.set(slot.comboProductId, list);
+  }
+
+  const optionsBySlotId = new Map<string, typeof catalog.comboSlotOptions>();
+  for (const opt of catalog.comboSlotOptions ?? []) {
+    const list = optionsBySlotId.get(opt.slotId) ?? [];
+    list.push(opt);
+    optionsBySlotId.set(opt.slotId, list);
+  }
+
+  const effectiveGroupIdsByProductId = new Map<string, string[]>();
+  const referencedGroupIds = new Set<string>();
+
+  for (const meta of standaloneProducts) {
+    const orderedGroupIds: string[] = [];
+    const seen = new Set<string>();
+    const appendLinks = (productId: string) => {
+      const links = [...(pmgByProductId.get(productId) ?? [])].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      );
+      for (const link of links) {
+        if (!seen.has(link.modifierGroupId)) {
+          seen.add(link.modifierGroupId);
+          orderedGroupIds.push(link.modifierGroupId);
+          referencedGroupIds.add(link.modifierGroupId);
+        }
+      }
+    };
+
+    appendLinks(meta.product.id);
+
+    if (meta.product.productType === 'COMBO') {
+      const comboSlots = [...(slotsByComboId.get(meta.product.id) ?? [])].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      );
+      for (const slot of comboSlots) {
+        const slotOptions = [...(optionsBySlotId.get(slot.id) ?? [])].sort(
+          (a, b) => a.sortOrder - b.sortOrder
+        );
+        for (const opt of slotOptions) {
+          const childProductId = productIdByVariantId.get(opt.variantId);
+          if (childProductId) {
+            appendLinks(childProductId);
+          }
+        }
+      }
+    }
+
+    effectiveGroupIdsByProductId.set(meta.product.id, orderedGroupIds);
+  }
+
+  const modifiersByGroupId = new Map<string, TaqueriaCatalogSnapshot['modifiers']>();
+  for (const mod of catalog.modifiers) {
+    if (mod.isAvailable === false) continue;
+    const list = modifiersByGroupId.get(mod.groupId) ?? [];
+    list.push(mod);
+    modifiersByGroupId.set(mod.groupId, list);
+  }
+
+  // Include transitively triggered modifier groups so nested choices remain valid
+  const queue = [...referencedGroupIds];
+  while (queue.length > 0) {
+    const groupId = queue.shift()!;
+    const mods = modifiersByGroupId.get(groupId) ?? [];
+    for (const mod of mods) {
+      if (mod.triggersGroupId && !referencedGroupIds.has(mod.triggersGroupId)) {
+        referencedGroupIds.add(mod.triggersGroupId);
+        queue.push(mod.triggersGroupId);
+      }
+    }
+  }
+
+  return {
+    referencedGroupIds,
+    pmgByProductId,
+    effectiveGroupIdsByProductId,
+    modifiersByGroupId,
+  };
+}
+
+export function collectOnlineMenuInlineMedia(params: {
+  catalog: TaqueriaCatalogSnapshot;
+  storeProfile: StoreProfile;
+  config: OnlineMenuConfig;
+}): OnlineMenuInlineMediaEntry[] {
+  const { catalog, storeProfile, config } = params;
+  const entries: OnlineMenuInlineMediaEntry[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushIfUploadable = (
+    overrideKey: string,
+    kind: OnlineMenuMediaKind,
+    rawUrl: string | null | undefined,
+    label: string,
+    assetId?: string
+  ) => {
+    if (seenKeys.has(overrideKey)) return;
+    const dataUri = extractUploadableInlineDataUri(rawUrl);
+    if (!dataUri) return;
+    seenKeys.add(overrideKey);
+    entries.push({
+      overrideKey,
+      kind,
+      ...(assetId ? { assetId } : {}),
+      dataUri,
+      label,
+    });
+  };
+
+  pushIfUploadable('logo', 'logo', storeProfile.logoUrl, 'Logo de la tienda');
+  pushIfUploadable('banner', 'banner', config.heroBannerUrl, 'Foto de portada');
+
+  const normalizedPromo = mergeOnlineMenuFeaturedPromo(config.featuredPromo);
+  if (normalizedPromo.enabled && normalizedPromo.productId) {
+    pushIfUploadable(
+      'promo',
+      'promo',
+      normalizedPromo.imageUrl,
+      'Imagen de promoción'
+    );
+  }
+
+  const sortedCategories = [...catalog.categories].sort(
+    (a, b) => a.sortOrder - b.sortOrder
+  );
+  for (const cat of sortedCategories) {
+    pushIfUploadable(
+      `category:${cat.id}`,
+      'category',
+      cat.imageUrl,
+      `Categoría ${cat.name}`,
+      sanitizeMediaAssetId(cat.id)
+    );
+  }
+
+  const standaloneProducts = catalog.products.filter(
+    (meta) => meta.product.sellStandalone !== false
+  );
+  const productMetaById = new Map(
+    catalog.products.map((meta) => [meta.product.id, meta])
+  );
+  const variantById = new Map(catalog.variants.map((v) => [v.id, v]));
+
+  for (const meta of standaloneProducts) {
+    pushIfUploadable(
+      `product:${meta.product.id}`,
+      'product',
+      meta.imageUrl,
+      meta.product.name,
+      sanitizeMediaAssetId(meta.product.id)
+    );
+    if (meta.product.productType === 'COMBO') {
+      const slots = (catalog.comboSlots ?? []).filter(
+        (s) => s.comboProductId === meta.product.id
+      );
+      for (const slot of slots) {
+        const opts = (catalog.comboSlotOptions ?? []).filter(
+          (o) => o.slotId === slot.id
+        );
+        for (const opt of opts) {
+          const childVariant = variantById.get(opt.variantId);
+          const childMeta = childVariant
+            ? productMetaById.get(childVariant.productId)
+            : undefined;
+          if (childMeta) {
+            pushIfUploadable(
+              `product:${childMeta.product.id}`,
+              'product',
+              childMeta.imageUrl,
+              childMeta.product.name,
+              sanitizeMediaAssetId(childMeta.product.id)
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const { referencedGroupIds, modifiersByGroupId } =
+    resolveReferencedModifierGroups(catalog, standaloneProducts);
+
+  const sortedGroups = [...catalog.modifierGroups]
+    .filter((grp) => referencedGroupIds.has(grp.id))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  for (const grp of sortedGroups) {
+    const sortedMods = [...(modifiersByGroupId.get(grp.id) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder
+    );
+    for (const mod of sortedMods) {
+      pushIfUploadable(
+        `modifier:${mod.id}`,
+        'modifier',
+        mod.imageUrl,
+        `Modificador ${mod.name}`,
+        sanitizeMediaAssetId(mod.id)
+      );
+    }
+  }
+
+  return entries;
+}
+
 export function buildOnlineMenuSnapshot(params: {
   catalog: TaqueriaCatalogSnapshot;
   storeProfile: StoreProfile;
   config: OnlineMenuConfig;
   publishedAt?: string;
+  mediaUrlOverrides?: Readonly<Record<string, string>>;
+  estimateWithCloudMedia?: boolean;
 }): BuildOnlineMenuSnapshotResult {
-  const { catalog, storeProfile, config } = params;
+  const {
+    catalog,
+    storeProfile,
+    config,
+    mediaUrlOverrides,
+    estimateWithCloudMedia = false,
+  } = params;
   const publishedAt = params.publishedAt ?? new Date().toISOString();
   const slug =
     sanitizeMenuSlug(config.slug || storeProfile.organizationName) || 'mi-negocio';
@@ -939,6 +1692,9 @@ export function buildOnlineMenuSnapshot(params: {
 
   let skippedLocalImages = 0;
   const skippedLocalImageNames: string[] = [];
+  let cloudEstimatedRawBytes = 0;
+  let cloudEstimatedCount = 0;
+
   const recordSkippedImage = (label: string) => {
     skippedLocalImages += 1;
     const clean = label.trim();
@@ -947,13 +1703,37 @@ export function buildOnlineMenuSnapshot(params: {
     }
   };
 
-  const storeLogoResult = sanitizeImageForPublicWeb(storeProfile.logoUrl);
+  const resolveMediaUrl = (
+    rawUrl: string | null | undefined,
+    overrideKey: string,
+    maxInlineBytes: number = MAX_INLINE_DATA_URI_BYTES,
+    isSerializedInSnapshot = true
+  ): { url: string | null; skipped: boolean } => {
+    const override = mediaUrlOverrides?.[overrideKey];
+    if (typeof override === 'string' && override.trim().length > 0) {
+      return sanitizeImageForPublicWeb(override, maxInlineBytes);
+    }
+    if (estimateWithCloudMedia) {
+      const uploadable = extractUploadableInlineDataUri(rawUrl);
+      if (uploadable) {
+        if (isSerializedInSnapshot) {
+          cloudEstimatedRawBytes += utf8ByteLength(uploadable);
+          cloudEstimatedCount += 1;
+        }
+        return { url: uploadable, skipped: false };
+      }
+    }
+    return sanitizeImageForPublicWeb(rawUrl, maxInlineBytes);
+  };
+
+  const storeLogoResult = resolveMediaUrl(storeProfile.logoUrl, 'logo');
   if (storeLogoResult.skipped) {
     recordSkippedImage('Logo de la tienda');
   }
 
-  const heroBannerResult = sanitizeImageForPublicWeb(
+  const heroBannerResult = resolveMediaUrl(
     config.heroBannerUrl,
+    'banner',
     MAX_INLINE_BANNER_DATA_URI_BYTES
   );
   if (heroBannerResult.skipped) {
@@ -961,9 +1741,14 @@ export function buildOnlineMenuSnapshot(params: {
   }
 
   const normalizedPromo = mergeOnlineMenuFeaturedPromo(config.featuredPromo);
-  const promoImageResult = sanitizeImageForPublicWeb(
+  const promoIsSerialized = Boolean(
+    normalizedPromo.enabled && normalizedPromo.productId
+  );
+  const promoImageResult = resolveMediaUrl(
     normalizedPromo.imageUrl,
-    MAX_INLINE_BANNER_DATA_URI_BYTES
+    'promo',
+    MAX_INLINE_BANNER_DATA_URI_BYTES,
+    promoIsSerialized
   );
   if (promoImageResult.skipped) {
     recordSkippedImage('Imagen de promoción');
@@ -972,7 +1757,7 @@ export function buildOnlineMenuSnapshot(params: {
   const categories: OnlineMenuCategory[] = [...catalog.categories]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((cat) => {
-      const img = sanitizeImageForPublicWeb(cat.imageUrl);
+      const img = resolveMediaUrl(cat.imageUrl, `category:${cat.id}`);
       if (img.skipped) {
         recordSkippedImage(`Categoría ${cat.name}`);
       }
@@ -992,20 +1777,108 @@ export function buildOnlineMenuSnapshot(params: {
     variantsByProductId.set(variant.productId, list);
   }
 
-  const pmgByProductId = new Map<
-    string,
-    { modifierGroupId: string; sortOrder: number }[]
-  >();
-  for (const link of catalog.productModifierGroups) {
-    const list = pmgByProductId.get(link.productId) ?? [];
-    list.push({ modifierGroupId: link.modifierGroupId, sortOrder: link.sortOrder });
-    pmgByProductId.set(link.productId, list);
+  const {
+    referencedGroupIds,
+    pmgByProductId,
+    effectiveGroupIdsByProductId,
+    modifiersByGroupId,
+  } = resolveReferencedModifierGroups(catalog, standaloneProducts);
+
+  const productMetaById = new Map(
+    catalog.products.map((meta) => [meta.product.id, meta])
+  );
+  const variantById = new Map(catalog.variants.map((v) => [v.id, v]));
+  const slotsByComboId = new Map<string, typeof catalog.comboSlots>();
+  for (const slot of catalog.comboSlots ?? []) {
+    const list = slotsByComboId.get(slot.comboProductId) ?? [];
+    list.push(slot);
+    slotsByComboId.set(slot.comboProductId, list);
+  }
+  const optionsBySlotId = new Map<string, typeof catalog.comboSlotOptions>();
+  for (const opt of catalog.comboSlotOptions ?? []) {
+    const list = optionsBySlotId.get(opt.slotId) ?? [];
+    list.push(opt);
+    optionsBySlotId.set(opt.slotId, list);
   }
 
-  const referencedGroupIds = new Set<string>();
+  const getDirectProductModifierGroupIds = (productId: string): string[] => {
+    const links = [...(pmgByProductId.get(productId) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder
+    );
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const link of links) {
+      if (!seen.has(link.modifierGroupId)) {
+        seen.add(link.modifierGroupId);
+        ids.push(link.modifierGroupId);
+      }
+    }
+    return ids;
+  };
+
+  const buildComboSlotsForProduct = (
+    comboProductId: string
+  ): OnlineMenuComboSlot[] => {
+    const rawSlots = [...(slotsByComboId.get(comboProductId) ?? [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder
+    );
+    const result: OnlineMenuComboSlot[] = [];
+
+    for (const slot of rawSlots) {
+      const rawOpts = [...(optionsBySlotId.get(slot.id) ?? [])].sort(
+        (a, b) => a.sortOrder - b.sortOrder
+      );
+      const options: OnlineMenuComboSlotOption[] = [];
+
+      for (const opt of rawOpts) {
+        const childVariant = variantById.get(opt.variantId);
+        if (!childVariant) continue;
+        const childMeta = productMetaById.get(childVariant.productId);
+        const childProductName = childMeta?.product.name ?? 'Opción';
+        const optionParts = [childVariant.option1Value, childVariant.option2Value]
+          .map((p) => (p ?? '').trim())
+          .filter((p) => p.length > 0 && p.toLowerCase() !== 'estándar');
+        const displayName =
+          optionParts.length > 0
+            ? `${childProductName} (${optionParts.join(' / ')})`
+            : childProductName;
+        const childImg = resolveMediaUrl(
+          childMeta?.imageUrl,
+          `product:${childVariant.productId}`,
+          MAX_INLINE_DATA_URI_BYTES,
+          true
+        );
+
+        options.push({
+          id: opt.id,
+          variantId: opt.variantId,
+          productId: childVariant.productId,
+          name: displayName,
+          imageUrl: childImg.url,
+          priceDeltaCents: opt.priceDeltaCents,
+          isDefault: Boolean(opt.isDefault),
+          modifierGroupIds: getDirectProductModifierGroupIds(
+            childVariant.productId
+          ),
+        });
+      }
+
+      if (options.length > 0) {
+        result.push({
+          id: slot.id,
+          name: slot.name,
+          requiredQty: Math.max(1, Math.trunc(slot.requiredQty)),
+          allowGroupIdentical: Boolean(slot.allowGroupIdentical),
+          options,
+        });
+      }
+    }
+
+    return result;
+  };
 
   const products: OnlineMenuProduct[] = standaloneProducts.map((meta) => {
-    const img = sanitizeImageForPublicWeb(meta.imageUrl);
+    const img = resolveMediaUrl(meta.imageUrl, `product:${meta.product.id}`);
     if (img.skipped) {
       recordSkippedImage(meta.product.name);
     }
@@ -1034,18 +1907,12 @@ export function buildOnlineMenuSnapshot(params: {
         ? resolvedVariants.some((entry) => entry.isAvailable)
         : true;
 
-    const links = [...(pmgByProductId.get(meta.product.id) ?? [])].sort(
-      (a, b) => a.sortOrder - b.sortOrder
-    );
-    const modifierGroupIds: string[] = [];
-    const seenGroups = new Set<string>();
-    for (const link of links) {
-      if (!seenGroups.has(link.modifierGroupId)) {
-        seenGroups.add(link.modifierGroupId);
-        modifierGroupIds.push(link.modifierGroupId);
-        referencedGroupIds.add(link.modifierGroupId);
-      }
-    }
+    const modifierGroupIds =
+      effectiveGroupIdsByProductId.get(meta.product.id) ?? [];
+    const comboSlots =
+      meta.product.productType === 'COMBO'
+        ? buildComboSlotsForProduct(meta.product.id)
+        : [];
 
     const maybeDescription = (
       meta.product as { description?: string | null }
@@ -1064,30 +1931,10 @@ export function buildOnlineMenuSnapshot(params: {
       tileColor: meta.tileColor,
       variants: resolvedVariants.map((entry) => entry.variant),
       modifierGroupIds,
+      ...(comboSlots.length > 0 ? { comboSlots } : {}),
       isAvailable,
     };
   });
-
-  // Include transitively triggered modifier groups so nested choices remain valid
-  const modifiersByGroupId = new Map<string, typeof catalog.modifiers>();
-  for (const mod of catalog.modifiers) {
-    if (mod.isAvailable === false) continue;
-    const list = modifiersByGroupId.get(mod.groupId) ?? [];
-    list.push(mod);
-    modifiersByGroupId.set(mod.groupId, list);
-  }
-
-  const queue = [...referencedGroupIds];
-  while (queue.length > 0) {
-    const groupId = queue.shift()!;
-    const mods = modifiersByGroupId.get(groupId) ?? [];
-    for (const mod of mods) {
-      if (mod.triggersGroupId && !referencedGroupIds.has(mod.triggersGroupId)) {
-        referencedGroupIds.add(mod.triggersGroupId);
-        queue.push(mod.triggersGroupId);
-      }
-    }
-  }
 
   const modifierGroups: OnlineMenuModifierGroup[] = [...catalog.modifierGroups]
     .filter((grp) => referencedGroupIds.has(grp.id))
@@ -1098,7 +1945,7 @@ export function buildOnlineMenuSnapshot(params: {
       ]
         .sort((a, b) => a.sortOrder - b.sortOrder)
         .map((mod) => {
-          const modImg = sanitizeImageForPublicWeb(mod.imageUrl);
+          const modImg = resolveMediaUrl(mod.imageUrl, `modifier:${mod.id}`);
           return {
             id: mod.id,
             name: mod.name,
@@ -1134,6 +1981,15 @@ export function buildOnlineMenuSnapshot(params: {
       code: opt.code,
     }));
 
+  const normalizedSchedule = mergeOnlineMenuSchedule(config.schedule);
+  const normalizedZones = mergeOnlineMenuDeliveryZones(config.deliveryZones);
+  const normalizedBank = mergeOnlineMenuBankTransfer(config.bankTransfer);
+  const normalizedCoupons = mergeOnlineMenuCoupons(config.coupons).filter((c) => c.active);
+  const normalizedWheel = mergeOnlineMenuPromoWheel(config.promoWheel);
+  const computedBusinessHours = normalizedSchedule.enabled
+    ? formatScheduleSummary(normalizedSchedule)
+    : config.businessHours.trim();
+
   const snapshot: OnlineMenuSnapshot = {
     protocol: ONLINE_MENU_PROTOCOL,
     slug,
@@ -1145,8 +2001,10 @@ export function buildOnlineMenuSnapshot(params: {
       heroBannerUrl: heroBannerResult.url,
       address: storeProfile.address.trim(),
       phone: storeProfile.phone.trim(),
-      whatsappPhone: sanitizeWhatsappPhone(config.whatsappPhone),
-      businessHours: config.businessHours.trim(),
+      whatsappPhone: sanitizeWhatsappPhone(
+        config.whatsappPhone || storeProfile.phone
+      ),
+      businessHours: computedBusinessHours,
       googleReviewsUrl: config.googleReviewsUrl.trim(),
       instagramUrl: normalizeSocialUrl(config.instagramUrl, 'instagram'),
       facebookUrl: normalizeSocialUrl(config.facebookUrl, 'facebook'),
@@ -1158,13 +2016,30 @@ export function buildOnlineMenuSnapshot(params: {
       layoutMode: normalizeOnlineMenuLayoutMode(config.layoutMode),
       customPrimaryColor: sanitizeOptionalHexColor(config.customPrimaryColor),
       promoBannerText: (config.promoBannerText ?? '').trim().slice(0, 160),
-      featuredPromo:
-        normalizedPromo.enabled && normalizedPromo.productId
-          ? {
-              ...normalizedPromo,
-              imageUrl: promoImageResult.url,
-            }
+      featuredPromo: promoIsSerialized
+        ? {
+            ...normalizedPromo,
+            imageUrl: promoImageResult.url,
+          }
+        : null,
+      schedule: normalizedSchedule.enabled ? normalizedSchedule : null,
+      deliveryZones: normalizedZones,
+      freeDeliveryOverCents:
+        typeof config.freeDeliveryOverCents === 'number' &&
+        config.freeDeliveryOverCents > 0
+          ? Math.round(config.freeDeliveryOverCents)
           : null,
+      minDeliveryOrderCents:
+        typeof config.minDeliveryOrderCents === 'number' &&
+        config.minDeliveryOrderCents > 0
+          ? Math.round(config.minDeliveryOrderCents)
+          : null,
+      bankTransfer:
+        normalizedBank.enabled && normalizedBank.accountNumber.length > 0
+          ? normalizedBank
+          : null,
+      coupons: normalizedCoupons,
+      promoWheel: normalizedWheel.enabled ? normalizedWheel : null,
     },
     categories,
     products,
@@ -1173,7 +2048,16 @@ export function buildOnlineMenuSnapshot(params: {
   };
 
   const json = JSON.stringify(snapshot);
-  const bytes = utf8ByteLength(json);
+  const rawBytes = utf8ByteLength(json);
+  const bytes =
+    estimateWithCloudMedia && cloudEstimatedCount > 0
+      ? Math.max(
+          0,
+          rawBytes -
+            cloudEstimatedRawBytes +
+            cloudEstimatedCount * ESTIMATED_CLOUD_MEDIA_URL_BYTES
+        )
+      : rawBytes;
 
   if (bytes > MAX_ONLINE_MENU_BYTES) {
     const sizeKb = Math.ceil(bytes / 1024);
