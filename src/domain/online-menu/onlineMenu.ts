@@ -1,4 +1,4 @@
-import type { StoreProfile } from '@/data/repository';
+import type { ReceiptQrMode, StoreProfile } from '@/data/repository';
 import type { TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
 import { resolveVariantConfig } from '@/domain/pricing/calculator';
 import { formatCurrencyCents } from '@/utils/format';
@@ -47,6 +47,7 @@ export interface OnlineMenuConfig {
   googleReviewsUrl: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
+  allowTableWhatsappOrders?: boolean;
   lastPublishedAt: string | null;
   lastPublishedUrl: string | null;
   qrStyle?: OnlineMenuQrStyle;
@@ -63,6 +64,7 @@ export interface OnlineMenuStoreInfo {
   googleReviewsUrl: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
+  allowTableWhatsappOrders: boolean;
 }
 
 export interface OnlineMenuCategory {
@@ -286,6 +288,7 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     googleReviewsUrl: '',
     enableWhatsappCart: true,
     allowDeliveryOrders: true,
+    allowTableWhatsappOrders: false,
     lastPublishedAt: null,
     lastPublishedUrl: null,
     qrStyle: { ...DEFAULT_ONLINE_MENU_QR_STYLE },
@@ -336,9 +339,120 @@ export function mergeOnlineMenuConfig(
       partial.enableWhatsappCart ?? defaults.enableWhatsappCart,
     allowDeliveryOrders:
       partial.allowDeliveryOrders ?? defaults.allowDeliveryOrders,
+    allowTableWhatsappOrders:
+      partial.allowTableWhatsappOrders ?? false,
     lastPublishedAt: partial.lastPublishedAt ?? defaults.lastPublishedAt,
     lastPublishedUrl: partial.lastPublishedUrl ?? defaults.lastPublishedUrl,
     qrStyle: mergeOnlineMenuQrStyle(partial.qrStyle),
+  };
+}
+
+export interface ResolvedReceiptQr {
+  mode: ReceiptQrMode;
+  url: string;
+  label: string;
+  hintText: string;
+}
+
+export const RECEIPT_QR_DEFAULT_LABELS: Readonly<Record<ReceiptQrMode, string>> = {
+  ONLINE_MENU: DEFAULT_RECEIPT_QR_LABEL,
+  WHATSAPP: 'Pide o escríbenos por WhatsApp',
+  BILLING_WHATSAPP: 'Escanea para solicitar tu factura por WhatsApp',
+  GOOGLE_REVIEWS: '¿Te gustó? Califícanos en Google',
+};
+
+/**
+ * Resolves the configured primary QR payload (Online Menu, Business WhatsApp,
+ * Accountant Billing WhatsApp, or Google Reviews) for customer receipts/pre-bills.
+ */
+export function resolveReceiptQrPayload(params: {
+  store: Pick<
+    StoreProfile,
+    | 'receiptShowOnlineMenuQr'
+    | 'receiptQrMode'
+    | 'receiptOnlineMenuQrLabel'
+    | 'receiptBillingWhatsappPhone'
+    | 'organizationName'
+    | 'phone'
+  >;
+  onlineMenuConfig: Pick<
+    OnlineMenuConfig,
+    'publicBaseUrl' | 'slug' | 'lastPublishedUrl' | 'whatsappPhone' | 'googleReviewsUrl'
+  >;
+  tableName?: string | null;
+  orderDisplayNumber?: string | null;
+  orderTotalCents?: number | null;
+}): ResolvedReceiptQr | null {
+  if (!params.store.receiptShowOnlineMenuQr) return null;
+  const mode: ReceiptQrMode = params.store.receiptQrMode ?? 'ONLINE_MENU';
+  const customLabel = params.store.receiptOnlineMenuQrLabel?.trim();
+  const label = customLabel || RECEIPT_QR_DEFAULT_LABELS[mode];
+
+  if (mode === 'ONLINE_MENU') {
+    const slug = sanitizeMenuSlug(
+      params.onlineMenuConfig.slug || params.store.organizationName
+    );
+    if (!slug) return null;
+    const url = buildPublicMenuUrl(
+      params.onlineMenuConfig.publicBaseUrl || DEFAULT_ONLINE_MENU_BASE_URL,
+      slug,
+      params.tableName
+    );
+    return {
+      mode,
+      url,
+      label,
+      hintText: url.replace(/^https?:\/\//i, ''),
+    };
+  }
+
+  if (mode === 'WHATSAPP') {
+    const digits = sanitizeWhatsappPhone(
+      params.onlineMenuConfig.whatsappPhone || params.store.phone || ''
+    );
+    if (!digits) return null;
+    const greeting = `Hola ${params.store.organizationName || ''}, quiero hacer un pedido o consulta.`.trim();
+    const url = buildWhatsappOrderUrl(digits, greeting);
+    return {
+      mode,
+      url,
+      label,
+      hintText: `WhatsApp: ${digits}`,
+    };
+  }
+
+  if (mode === 'BILLING_WHATSAPP') {
+    const digits = sanitizeWhatsappPhone(
+      params.store.receiptBillingWhatsappPhone ||
+        params.onlineMenuConfig.whatsappPhone ||
+        ''
+    );
+    if (!digits) return null;
+    const folio = params.orderDisplayNumber?.trim() || 'S/N';
+    const totalText =
+      typeof params.orderTotalCents === 'number'
+        ? formatCurrencyCents(params.orderTotalCents)
+        : '';
+    const msg = totalText
+      ? `Hola, solicito factura del ticket #${folio} por ${totalText} en ${params.store.organizationName || 'su negocio'}.`
+      : `Hola, solicito factura del ticket #${folio} en ${params.store.organizationName || 'su negocio'}.`;
+    const url = buildWhatsappOrderUrl(digits, msg);
+    return {
+      mode,
+      url,
+      label,
+      hintText: `Facturación WhatsApp: ${digits}`,
+    };
+  }
+
+  // GOOGLE_REVIEWS
+  const rawReviews = params.onlineMenuConfig.googleReviewsUrl.trim();
+  if (!/^https?:\/\/\S+$/i.test(rawReviews)) return null;
+  return {
+    mode,
+    url: rawReviews,
+    label,
+    hintText: 'Google Maps · Reseñas',
   };
 }
 
@@ -590,6 +704,7 @@ export function buildOnlineMenuSnapshot(params: {
       googleReviewsUrl: config.googleReviewsUrl.trim(),
       enableWhatsappCart: Boolean(config.enableWhatsappCart),
       allowDeliveryOrders: Boolean(config.allowDeliveryOrders),
+      allowTableWhatsappOrders: Boolean(config.allowTableWhatsappOrders),
     },
     categories,
     products,

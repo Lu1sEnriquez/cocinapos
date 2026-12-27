@@ -2,11 +2,17 @@ import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
 import { showAppAlert } from '@/ui/AppAlertHost';
 
-async function launchSelectedImageSource(
+export interface PickedImageAssetResult {
+  dataUri: string;
+  width: number;
+  height: number;
+}
+
+async function launchSelectedImageSourceAsset(
   source: 'CAMERA' | 'LIBRARY',
   aspect: [number, number] | null,
   options?: { allowsEditing?: boolean; quality?: number }
-): Promise<string | null> {
+): Promise<PickedImageAssetResult | null> {
   const allowsEditing = options?.allowsEditing ?? true;
   const quality = options?.quality ?? 0.65;
   const pickerOpts: ImagePicker.ImagePickerOptions = {
@@ -33,14 +39,19 @@ async function launchSelectedImageSource(
       return null;
     }
     const asset = result.assets[0];
-    if (asset.base64) {
-      const mime =
-        asset.mimeType && asset.mimeType.startsWith('image/')
-          ? asset.mimeType
-          : 'image/jpeg';
-      return `data:${mime};base64,${asset.base64}`;
-    }
-    return asset.uri ?? null;
+    const dataUri = asset.base64
+      ? `data:${
+          asset.mimeType && asset.mimeType.startsWith('image/')
+            ? asset.mimeType
+            : 'image/jpeg'
+        };base64,${asset.base64}`
+      : (asset.uri ?? null);
+    if (!dataUri) return null;
+    return {
+      dataUri,
+      width: asset.width ?? 0,
+      height: asset.height ?? 0,
+    };
   }
 
   if (Platform.OS !== 'web') {
@@ -57,26 +68,31 @@ async function launchSelectedImageSource(
   }
 
   const asset = result.assets[0];
-  if (asset.base64) {
-    const mime =
-      asset.mimeType && asset.mimeType.startsWith('image/')
-        ? asset.mimeType
-        : 'image/jpeg';
-    return `data:${mime};base64,${asset.base64}`;
-  }
-  return asset.uri ?? null;
+  const dataUri = asset.base64
+    ? `data:${
+        asset.mimeType && asset.mimeType.startsWith('image/')
+          ? asset.mimeType
+          : 'image/jpeg'
+      };base64,${asset.base64}`
+    : (asset.uri ?? null);
+  if (!dataUri) return null;
+  return {
+    dataUri,
+    width: asset.width ?? 0,
+    height: asset.height ?? 0,
+  };
 }
 
 /**
  * Lets staff take a photo with the device camera or pick one from the gallery (iOS/Android),
- * or opens the browser file picker on Web, returning a ready-to-render data URI.
+ * or opens the browser file picker on Web, returning a data URI plus natural dimensions.
  */
-export async function pickImageAsDataUri(
-  aspect: [number, number] | null = [1, 1],
-  options?: { allowsEditing?: boolean; quality?: number }
-): Promise<string | null> {
+export async function pickImageWithDimensionsAsDataUri(
+  aspect: [number, number] | null = null,
+  options?: { allowsEditing?: boolean; quality?: number; dialogTitle?: string }
+): Promise<PickedImageAssetResult | null> {
   if (Platform.OS === 'web') {
-    return launchSelectedImageSource('LIBRARY', aspect, options);
+    return launchSelectedImageSourceAsset('LIBRARY', aspect, options);
   }
 
   const choice = await new Promise<'CAMERA' | 'LIBRARY' | null>((resolve) => {
@@ -88,7 +104,7 @@ export async function pickImageAsDataUri(
     };
 
     showAppAlert({
-      title: 'Foto del artículo o negocio',
+      title: options?.dialogTitle ?? 'Foto del artículo o negocio',
       message: '¿Cómo deseas agregar la imagen?',
       buttons: [
         { text: 'Tomar foto', onPress: () => finish('CAMERA') },
@@ -100,5 +116,17 @@ export async function pickImageAsDataUri(
   });
 
   if (!choice) return null;
-  return launchSelectedImageSource(choice, aspect, options);
+  return launchSelectedImageSourceAsset(choice, aspect, options);
+}
+
+/**
+ * Lets staff take a photo with the device camera or pick one from the gallery (iOS/Android),
+ * or opens the browser file picker on Web, returning a ready-to-render data URI.
+ */
+export async function pickImageAsDataUri(
+  aspect: [number, number] | null = [1, 1],
+  options?: { allowsEditing?: boolean; quality?: number }
+): Promise<string | null> {
+  const picked = await pickImageWithDimensionsAsDataUri(aspect, options);
+  return picked ? picked.dataUri : null;
 }

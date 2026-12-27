@@ -61,6 +61,14 @@ export interface SeedDiningTable {
   spanW?: number;
   spanH?: number;
   rotationDeg?: number;
+  /** Normalized free-canvas left coordinate (0..1 of room canvas width). */
+  canvasX?: number;
+  /** Normalized free-canvas top coordinate (0..1 of room canvas height). */
+  canvasY?: number;
+  /** Normalized free-canvas width fraction (0..1 of room canvas width). */
+  canvasW?: number;
+  /** Normalized free-canvas height fraction (0..1 of room canvas height). */
+  canvasH?: number;
 }
 
 export interface SeedPaymentMethod {

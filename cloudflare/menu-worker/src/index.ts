@@ -24,6 +24,7 @@ export interface OnlineMenuStore {
   googleReviewsUrl?: string;
   enableWhatsappCart: boolean;
   allowDeliveryOrders: boolean;
+  allowTableWhatsappOrders?: boolean;
 }
 
 export interface OnlineMenuCategory {

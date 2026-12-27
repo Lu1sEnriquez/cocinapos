@@ -19,9 +19,12 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
+import type { ReceiptQrMode } from '@/data/repository';
 import {
   DEFAULT_RECEIPT_QR_LABEL,
-  resolveReceiptOnlineMenuQrUrl,
+  RECEIPT_QR_DEFAULT_LABELS,
+  resolveReceiptQrPayload,
+  sanitizeWhatsappPhone,
   type OnlineMenuConfig,
 } from '@/domain/online-menu/onlineMenu';
 import type { ThermalPaperWidth } from '@/domain/printing/escpos';
@@ -49,7 +52,9 @@ export interface ReceiptDraft {
   receiptShowPhone: boolean;
   receiptShowOrderNotes: boolean;
   receiptShowOnlineMenuQr: boolean;
+  receiptQrMode: ReceiptQrMode;
   receiptOnlineMenuQrLabel: string;
+  receiptBillingWhatsappPhone: string;
   thermalLogoSourceUrl: string | null;
   thermalLogoMode: ThermalLogoMode;
   thermalLogoThreshold: number;
@@ -69,8 +74,10 @@ export function buildReceiptDraftFromProfile(profile: StoreProfile): ReceiptDraf
     receiptShowPhone: profile.receiptShowPhone ?? true,
     receiptShowOrderNotes: profile.receiptShowOrderNotes ?? false,
     receiptShowOnlineMenuQr: profile.receiptShowOnlineMenuQr ?? false,
+    receiptQrMode: profile.receiptQrMode ?? 'ONLINE_MENU',
     receiptOnlineMenuQrLabel:
       profile.receiptOnlineMenuQrLabel ?? DEFAULT_RECEIPT_QR_LABEL,
+    receiptBillingWhatsappPhone: profile.receiptBillingWhatsappPhone ?? '',
     thermalLogoSourceUrl: profile.thermalLogoSourceUrl ?? null,
     thermalLogoMode: profile.thermalLogoMode ?? DEFAULT_THERMAL_LOGO_OPTIONS.mode,
     thermalLogoThreshold: clampThermalThreshold(
@@ -250,7 +257,9 @@ export function ReceiptConfigPanel({
       receiptShowPhone: draft.receiptShowPhone,
       receiptShowOrderNotes: draft.receiptShowOrderNotes,
       receiptShowOnlineMenuQr: draft.receiptShowOnlineMenuQr,
+      receiptQrMode: draft.receiptQrMode,
       receiptOnlineMenuQrLabel: draft.receiptOnlineMenuQrLabel,
+      receiptBillingWhatsappPhone: draft.receiptBillingWhatsappPhone,
       thermalLogoSourceUrl: draft.thermalLogoSourceUrl,
       thermalLogoMode: draft.thermalLogoMode,
       thermalLogoThreshold: draft.thermalLogoThreshold,
@@ -830,11 +839,11 @@ export function ReceiptConfigPanel({
         <View style={styles.switchRow}>
           <View style={styles.switchInfo}>
             <Text style={[styles.switchTitle, { color: colors.ink }]}>
-              Imprimir QR del menú web / WhatsApp
+              Imprimir código QR al pie del ticket
             </Text>
             <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-              Agrega un código QR ESC/POS al pie del ticket para que pidan por
-              WhatsApp.
+              Elige 1 QR principal: menú web, WhatsApp, facturación rápida o
+              reseñas de Google.
             </Text>
           </View>
           <Switch
@@ -845,28 +854,120 @@ export function ReceiptConfigPanel({
         </View>
 
         {draft.receiptShowOnlineMenuQr ? (
-          <View style={{ gap: 6, marginTop: 8 }}>
+          <View style={{ gap: 10, marginTop: 10 }}>
             <Text style={[styles.switchTitle, { color: colors.ink, fontSize: 13 }]}>
-              Texto arriba del QR
+              Destino del QR
             </Text>
-            <TextInput
-              value={draft.receiptOnlineMenuQrLabel}
-              onChangeText={(text) =>
-                onChangeDraft({ receiptOnlineMenuQrLabel: text })
-              }
-              placeholder={DEFAULT_RECEIPT_QR_LABEL}
-              placeholderTextColor={colors.inkMuted}
-              style={{
-                borderWidth: 1,
-                borderColor: colors.borderStrong,
-                backgroundColor: colors.surfaceSubtle,
-                color: colors.ink,
-                borderRadius: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 9,
-                fontSize: 13,
-              }}
-            />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {(
+                [
+                  { id: 'ONLINE_MENU', label: 'Menú Web' },
+                  { id: 'WHATSAPP', label: 'WhatsApp negocio' },
+                  { id: 'BILLING_WHATSAPP', label: 'Facturación WhatsApp' },
+                  { id: 'GOOGLE_REVIEWS', label: 'Reseñas Google' },
+                ] as { id: ReceiptQrMode; label: string }[]
+              ).map((opt) => {
+                const active = draft.receiptQrMode === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => {
+                      const prevDefault =
+                        RECEIPT_QR_DEFAULT_LABELS[draft.receiptQrMode];
+                      const shouldSwapLabel =
+                        !draft.receiptOnlineMenuQrLabel.trim() ||
+                        draft.receiptOnlineMenuQrLabel.trim() === prevDefault;
+                      onChangeDraft({
+                        receiptQrMode: opt.id,
+                        ...(shouldSwapLabel
+                          ? {
+                              receiptOnlineMenuQrLabel:
+                                RECEIPT_QR_DEFAULT_LABELS[opt.id],
+                            }
+                          : {}),
+                      });
+                    }}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: active ? colors.primary : colors.borderStrong,
+                      backgroundColor: active
+                        ? colors.primary
+                        : colors.surfaceSubtle,
+                    }}>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: active ? '#FFFFFF' : colors.ink,
+                      }}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {draft.receiptQrMode === 'BILLING_WHATSAPP' ? (
+              <View style={{ gap: 5 }}>
+                <Text
+                  style={[styles.switchTitle, { color: colors.ink, fontSize: 13 }]}>
+                  WhatsApp para facturación (contador o negocio)
+                </Text>
+                <TextInput
+                  value={draft.receiptBillingWhatsappPhone}
+                  onChangeText={(text) =>
+                    onChangeDraft({
+                      receiptBillingWhatsappPhone: sanitizeWhatsappPhone(text),
+                    })
+                  }
+                  placeholder="Ej. 526421362078 (código de país + 10 dígitos)"
+                  placeholderTextColor={colors.inkMuted}
+                  keyboardType="phone-pad"
+                  style={{
+                    borderWidth: 1,
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    color: colors.ink,
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                    fontSize: 13,
+                  }}
+                />
+                <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                  Al escanear abre WhatsApp con el folio y total del ticket ya
+                  escritos.
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={{ gap: 5 }}>
+              <Text
+                style={[styles.switchTitle, { color: colors.ink, fontSize: 13 }]}>
+                Texto arriba del QR
+              </Text>
+              <TextInput
+                value={draft.receiptOnlineMenuQrLabel}
+                onChangeText={(text) =>
+                  onChangeDraft({ receiptOnlineMenuQrLabel: text })
+                }
+                placeholder={RECEIPT_QR_DEFAULT_LABELS[draft.receiptQrMode]}
+                placeholderTextColor={colors.inkMuted}
+                style={{
+                  borderWidth: 1,
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  fontSize: 13,
+                }}
+              />
+            </View>
           </View>
         ) : null}
       </View>
@@ -934,12 +1035,19 @@ export function ReceiptConfigPanel({
               changeCents: Math.max(0, 20000 - sampleOrder.totalCents),
             }}
             logoCacheKey={`paper-${conversionKey}-${draft.thermalLogoPreviewUri?.length ?? 0}`}
-            qrUrl={resolveReceiptOnlineMenuQrUrl({
-              store: mergedPreviewProfile,
-              onlineMenuConfig,
-              tableName: 'Mesa 1',
-            })}
-            qrLabel={draft.receiptOnlineMenuQrLabel.trim() || DEFAULT_RECEIPT_QR_LABEL}
+            {...(() => {
+              const resolved = resolveReceiptQrPayload({
+                store: mergedPreviewProfile,
+                onlineMenuConfig,
+                tableName: 'Mesa 1',
+                orderDisplayNumber: sampleOrder.displayNumber,
+                orderTotalCents: sampleOrder.totalCents,
+              });
+              return {
+                qrUrl: resolved?.url ?? null,
+                qrLabel: resolved?.label ?? null,
+              };
+            })()}
           />
         </View>
       </View>

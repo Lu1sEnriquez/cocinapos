@@ -198,6 +198,12 @@ export function FloorMapModal({
                   elements={activeRoom.elements}
                   gridCols={activeRoom.cols}
                   gridRows={activeRoom.rows}
+                  backgroundColor={activeRoom.backgroundColor}
+                  backgroundImageUri={activeRoom.backgroundImageUri}
+                  backgroundOpacity={activeRoom.backgroundOpacity}
+                  tableOverlayOpacity={activeRoom.tableOverlayOpacity}
+                  backgroundFit={activeRoom.backgroundFit}
+                  canvasAspectRatio={activeRoom.canvasAspectRatio}
                   editable={false}
                   fillHeight
                   showZoomControls
@@ -230,6 +236,12 @@ export function FloorMapModal({
                       elements={rm.elements}
                       gridCols={rm.cols}
                       gridRows={rm.rows}
+                      backgroundColor={rm.backgroundColor}
+                      backgroundImageUri={rm.backgroundImageUri}
+                      backgroundOpacity={rm.backgroundOpacity}
+                      tableOverlayOpacity={rm.tableOverlayOpacity}
+                      backgroundFit={rm.backgroundFit}
+                      canvasAspectRatio={rm.canvasAspectRatio}
                       editable={false}
                       showZoomControls={false}
                       showChairs={showChairs}
@@ -554,16 +566,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   stackedRoomsBody: {
-    padding: 14,
-    gap: 16,
+    paddingHorizontal: 0,
+    paddingVertical: 10,
+    gap: 14,
   },
   stackedRoomSection: {
-    gap: 8,
+    gap: 6,
   },
   stackedRoomHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 12,
   },
   stackedRoomTitle: {
     fontSize: 15,

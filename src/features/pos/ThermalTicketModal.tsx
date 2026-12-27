@@ -12,8 +12,7 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import {
-  DEFAULT_RECEIPT_QR_LABEL,
-  resolveReceiptOnlineMenuQrUrl,
+  resolveReceiptQrPayload,
 } from '@/domain/online-menu/onlineMenu';
 import {
   buildEscPosPayload,
@@ -291,21 +290,23 @@ export function ThermalTicketModal({
       ? (store.thermalLogoPreviewUri ?? store.thermalLogoSourceUrl ?? store.logoUrl)
       : null;
 
-  const receiptQrUrl = useMemo(() => {
+  const receiptQr = useMemo(() => {
     if (kind === 'KITCHEN') return null;
     const tableName =
       order?.tableId && catalog
         ? (catalog.tables.find((t) => t.id === order.tableId)?.name ?? null)
         : null;
-    return resolveReceiptOnlineMenuQrUrl({
+    return resolveReceiptQrPayload({
       store,
       onlineMenuConfig,
       tableName,
+      orderDisplayNumber: order?.displayNumber ?? null,
+      orderTotalCents: order?.totalCents ?? null,
     });
   }, [kind, order, catalog, store, onlineMenuConfig]);
 
-  const receiptQrLabel =
-    store.receiptOnlineMenuQrLabel?.trim() || DEFAULT_RECEIPT_QR_LABEL;
+  const receiptQrUrl = receiptQr?.url ?? null;
+  const receiptQrLabel = receiptQr?.label ?? '';
 
   const escPosBytes = useMemo(
     () =>

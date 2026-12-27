@@ -28,6 +28,12 @@ export type TileBorderRadiusPreset = 'SQUARE' | 'SOFT' | 'ROUNDED';
 export type ModifierControlStyle = 'CARDS_WITH_INDICATORS' | 'LOYVERSE_LIST';
 export type PosOperationMode = 'RESTAURANT' | 'BASIC_POS';
 
+export type ReceiptQrMode =
+  | 'ONLINE_MENU'
+  | 'WHATSAPP'
+  | 'BILLING_WHATSAPP'
+  | 'GOOGLE_REVIEWS';
+
 export interface StoreProfile {
   organizationName: string;
   storeName: string;
@@ -42,7 +48,9 @@ export interface StoreProfile {
   receiptShowPhone?: boolean;
   receiptShowOrderNotes?: boolean;
   receiptShowOnlineMenuQr?: boolean;
+  receiptQrMode?: ReceiptQrMode;
   receiptOnlineMenuQrLabel?: string;
+  receiptBillingWhatsappPhone?: string;
   thermalLogoSourceUrl?: string | null;
   thermalLogoMode?: ThermalLogoMode;
   thermalLogoThreshold?: number;

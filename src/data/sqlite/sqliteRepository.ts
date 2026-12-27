@@ -599,14 +599,23 @@ export class SqlitePosRepository implements PosRepository {
     for (const room of rooms) {
       await db.runAsync(
         `INSERT OR REPLACE INTO floor_rooms (
-          id, store_id, name, sort_order, cols, rows, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          id, store_id, name, sort_order, cols, rows,
+          background_color, background_image_uri, background_opacity,
+          table_overlay_opacity, background_fit, canvas_aspect_ratio,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         room.id,
         storeId,
         room.name,
         room.sortOrder,
         room.cols,
         room.rows,
+        room.backgroundColor ?? null,
+        room.backgroundImageUri ?? null,
+        room.backgroundOpacity ?? null,
+        room.tableOverlayOpacity ?? null,
+        room.backgroundFit ?? null,
+        room.canvasAspectRatio ?? null,
         now,
         now
       );
@@ -616,8 +625,9 @@ export class SqlitePosRepository implements PosRepository {
         await db.runAsync(
           `INSERT OR REPLACE INTO floor_elements (
             id, room_id, element_type, label, x, y, span_w, span_h,
-            rotation_deg, color, created_at, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+            rotation_deg, color, canvas_x, canvas_y, canvas_w, canvas_h,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
           el.id,
           room.id,
           el.type,
@@ -628,6 +638,10 @@ export class SqlitePosRepository implements PosRepository {
           el.spanH,
           el.rotationDeg ?? 0,
           el.color ?? null,
+          el.canvasX ?? null,
+          el.canvasY ?? null,
+          el.canvasW ?? null,
+          el.canvasH ?? null,
           now,
           now
         );
@@ -660,8 +674,9 @@ export class SqlitePosRepository implements PosRepository {
         `INSERT OR REPLACE INTO dining_tables (
           id, store_id, room_id, zone, name, capacity, sort_order,
           color, shape, grid_x, grid_y, span_w, span_h, rotation_deg,
+          canvas_x, canvas_y, canvas_w, canvas_h,
           is_active, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
         tbl.id,
         tbl.storeId || storeId,
         tbl.roomId ?? null,
@@ -676,6 +691,10 @@ export class SqlitePosRepository implements PosRepository {
         tbl.spanW ?? null,
         tbl.spanH ?? null,
         tbl.rotationDeg ?? 0,
+        tbl.canvasX ?? null,
+        tbl.canvasY ?? null,
+        tbl.canvasW ?? null,
+        tbl.canvasH ?? null,
         now,
         now
       );
@@ -824,8 +843,9 @@ export class SqlitePosRepository implements PosRepository {
         `INSERT OR REPLACE INTO dining_tables (
           id, store_id, room_id, zone, name, capacity, sort_order,
           color, shape, grid_x, grid_y, span_w, span_h, rotation_deg,
+          canvas_x, canvas_y, canvas_w, canvas_h,
           is_active, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
         tbl.id,
         tbl.storeId || catalog.storeId,
         tbl.roomId ?? null,
@@ -840,6 +860,10 @@ export class SqlitePosRepository implements PosRepository {
         tbl.spanW ?? null,
         tbl.spanH ?? null,
         tbl.rotationDeg ?? 0,
+        tbl.canvasX ?? null,
+        tbl.canvasY ?? null,
+        tbl.canvasW ?? null,
+        tbl.canvasH ?? null,
         now,
         now
       );
@@ -1724,6 +1748,10 @@ export class SqlitePosRepository implements PosRepository {
       span_w: number | null;
       span_h: number | null;
       rotation_deg: number | null;
+      canvas_x: number | null;
+      canvas_y: number | null;
+      canvas_w: number | null;
+      canvas_h: number | null;
     }>(
       'SELECT * FROM dining_tables WHERE store_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC',
       storeId
@@ -1907,6 +1935,10 @@ export class SqlitePosRepository implements PosRepository {
       spanW: row.span_w ?? undefined,
       spanH: row.span_h ?? undefined,
       rotationDeg: row.rotation_deg ?? 0,
+      canvasX: row.canvas_x ?? undefined,
+      canvasY: row.canvas_y ?? undefined,
+      canvasW: row.canvas_w ?? undefined,
+      canvasH: row.canvas_h ?? undefined,
     }));
 
     const products: SeedProductMeta[] = productRows.map((row) => ({
@@ -2121,8 +2153,14 @@ export class SqlitePosRepository implements PosRepository {
       sort_order: number;
       cols: number;
       rows: number;
+      background_color: string | null;
+      background_image_uri: string | null;
+      background_opacity: number | null;
+      table_overlay_opacity: number | null;
+      background_fit: string | null;
+      canvas_aspect_ratio: number | null;
     }>(
-      'SELECT id, name, sort_order, cols, rows FROM floor_rooms WHERE store_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC',
+      'SELECT id, name, sort_order, cols, rows, background_color, background_image_uri, background_opacity, table_overlay_opacity, background_fit, canvas_aspect_ratio FROM floor_rooms WHERE store_id = ? AND deleted_at IS NULL ORDER BY sort_order ASC',
       storeId
     );
     const elementRows = await db.getAllAsync<{
@@ -2136,6 +2174,10 @@ export class SqlitePosRepository implements PosRepository {
       span_h: number;
       rotation_deg: number;
       color: string | null;
+      canvas_x: number | null;
+      canvas_y: number | null;
+      canvas_w: number | null;
+      canvas_h: number | null;
     }>('SELECT * FROM floor_elements WHERE deleted_at IS NULL');
 
     const elementsByRoomId = new Map<string, FloorElement[]>();
@@ -2152,6 +2194,10 @@ export class SqlitePosRepository implements PosRepository {
         spanH: el.span_h,
         rotationDeg: el.rotation_deg ?? 0,
         color: el.color ?? undefined,
+        canvasX: el.canvas_x ?? undefined,
+        canvasY: el.canvas_y ?? undefined,
+        canvasW: el.canvas_w ?? undefined,
+        canvasH: el.canvas_h ?? undefined,
       });
       elementsByRoomId.set(el.room_id, list);
     }
@@ -2163,6 +2209,22 @@ export class SqlitePosRepository implements PosRepository {
       cols: r.cols,
       rows: r.rows,
       elements: elementsByRoomId.get(r.id) ?? [],
+      backgroundColor: r.background_color ?? undefined,
+      backgroundImageUri: r.background_image_uri ?? undefined,
+      backgroundOpacity:
+        typeof r.background_opacity === 'number' ? r.background_opacity : undefined,
+      tableOverlayOpacity:
+        typeof r.table_overlay_opacity === 'number'
+          ? r.table_overlay_opacity
+          : undefined,
+      backgroundFit:
+        r.background_fit === 'COVER' || r.background_fit === 'CONTAIN'
+          ? r.background_fit
+          : undefined,
+      canvasAspectRatio:
+        typeof r.canvas_aspect_ratio === 'number'
+          ? r.canvas_aspect_ratio
+          : undefined,
     }));
 
     if (floorRooms.length === 0) {

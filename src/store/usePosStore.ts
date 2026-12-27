@@ -41,9 +41,8 @@ import {
   buildDefaultOnlineMenuConfig,
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
-  DEFAULT_RECEIPT_QR_LABEL,
   mergeOnlineMenuConfig,
-  resolveReceiptOnlineMenuQrUrl,
+  resolveReceiptQrPayload,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
@@ -144,8 +143,10 @@ import {
   clampBackgroundOpacity,
   clampCanvasAspectRatio,
   clampFloorGridConfig,
+  clampTableOverlayOpacity,
   DEFAULT_FLOOR_COLS,
   DEFAULT_FLOOR_ROWS,
+  expandRoomCanvas,
   getDefaultElementSpan,
   getDefaultTableSpan,
   hasFreeCanvasCoords,
@@ -168,6 +169,7 @@ import {
   setElementRotationOnFreeCanvas,
   setTableRotationOnFreeCanvas,
   type FloorBackgroundFit,
+  type FloorCanvasExpandDirection,
   type FloorElement,
   type FloorElementType,
   type FloorRoom,
@@ -669,10 +671,15 @@ interface PosStoreState {
       backgroundColor?: string | null;
       backgroundImageUri?: string | null;
       backgroundOpacity?: number;
+      tableOverlayOpacity?: number;
       backgroundFit?: FloorBackgroundFit;
       canvasAspectRatio?: number;
     }
   ) => void;
+  expandFloorRoomCanvas: (
+    roomId: string,
+    direction: FloorCanvasExpandDirection
+  ) => boolean;
   deleteFloorRoom: (
     roomId: string,
     options?: { mode?: 'MOVE_TABLES' | 'DELETE_TABLES'; targetRoomId?: string }
@@ -2658,16 +2665,16 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           order.tableId && catalog
             ? (catalog.tables.find((t) => t.id === order.tableId)?.name ?? null)
             : null;
-        const receiptQrUrl =
+        const receiptQr =
           kind !== 'KITCHEN'
-            ? resolveReceiptOnlineMenuQrUrl({
+            ? resolveReceiptQrPayload({
                 store: storeProfile,
                 onlineMenuConfig: get().onlineMenuConfig,
                 tableName,
+                orderDisplayNumber: order.displayNumber,
+                orderTotalCents: order.totalCents,
               })
             : null;
-        const receiptQrLabel =
-          storeProfile.receiptOnlineMenuQrLabel?.trim() || DEFAULT_RECEIPT_QR_LABEL;
         const payload = buildEscPosPayload(lines, {
           openCashDrawer:
             openCashDrawer ?? (kind === 'RECEIPT' && target.opensCashDrawer),
@@ -2678,8 +2685,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
             kind !== 'KITCHEN' && storeProfile.receiptShowLogo !== false
               ? (storeProfile.thermalLogoRaster ?? null)
               : null,
-          qrData: receiptQrUrl,
-          qrLabel: receiptQrUrl ? receiptQrLabel : null,
+          qrData: receiptQr?.url ?? null,
+          qrLabel: receiptQr?.label ?? null,
           qrModuleSize: target.paperWidthMm === 58 ? 4 : 5,
         });
         const payloadBase64 = encodeEscPosPayloadBase64(payload);
@@ -5987,6 +5994,10 @@ export const usePosStore = create<PosStoreState>((set, get) => {
               patch.backgroundOpacity !== undefined
                 ? clampBackgroundOpacity(patch.backgroundOpacity)
                 : r.backgroundOpacity,
+            tableOverlayOpacity:
+              patch.tableOverlayOpacity !== undefined
+                ? clampTableOverlayOpacity(patch.tableOverlayOpacity)
+                : r.tableOverlayOpacity,
             backgroundFit:
               patch.backgroundFit !== undefined
                 ? normalizeBackgroundFit(patch.backgroundFit)
@@ -5999,6 +6010,28 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         }),
       });
       broadcastSharedCatalogUpdate('FLOOR');
+    },
+
+    expandFloorRoomCanvas: (roomId, direction) => {
+      const { catalog, floorRooms } = get();
+      if (!catalog) return false;
+      const room = floorRooms.find((r) => r.id === roomId);
+      if (!room) return false;
+      const roomTables = catalog.tables.filter((t) => t.roomId === roomId);
+      const result = expandRoomCanvas(room, roomTables, direction, 1.2);
+      if (!result.expanded) return false;
+      const updatedById = new Map(result.tables.map((t) => [t.id, t]));
+      set({
+        floorRooms: floorRooms.map((r) =>
+          r.id === roomId ? result.room : r
+        ),
+        catalog: {
+          ...catalog,
+          tables: catalog.tables.map((t) => updatedById.get(t.id) ?? t),
+        },
+      });
+      broadcastSharedCatalogUpdate('FLOOR');
+      return true;
     },
 
     deleteFloorRoom: (roomId, options) => {

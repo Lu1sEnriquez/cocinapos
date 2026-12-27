@@ -234,7 +234,9 @@
     mesaPill: document.getElementById('mesa-pill'),
     storeBranch: document.getElementById('store-branch'),
     storeMeta: document.getElementById('store-meta'),
+    tableReadonlyHint: document.getElementById('table-readonly-hint'),
     heroActions: document.getElementById('hero-actions'),
+    whatsappCta: document.getElementById('whatsapp-cta'),
     reviewsCta: document.getElementById('reviews-cta'),
     searchInput: document.getElementById('search-input'),
     searchClear: document.getElementById('search-clear'),
@@ -431,7 +433,13 @@
   }
 
   function isCartEnabled() {
-    return Boolean(state.snapshot && state.snapshot.store && state.snapshot.store.enableWhatsappCart);
+    var store = state.snapshot && state.snapshot.store;
+    if (!store || !store.enableWhatsappCart) return false;
+    // Table QR scans (?mesa=X) default to read-only menu unless store explicitly enables table WhatsApp orders
+    if (state.mesa && store.allowTableWhatsappOrders !== true) {
+      return false;
+    }
+    return true;
   }
 
   // =========================================================================
@@ -639,12 +647,42 @@
     els.storeMeta.innerHTML = metaItems.join('');
 
     var safeReviewsUrl = sanitizeHttpUrl(store.googleReviewsUrl);
+    var waDigits = String(store.whatsappPhone || '').replace(/\D/g, '');
+    var isReadonlyTable = Boolean(state.mesa && !isCartEnabled());
+
+    if (els.tableReadonlyHint) {
+      if (isReadonlyTable) {
+        els.tableReadonlyHint.classList.remove('hidden');
+      } else {
+        els.tableReadonlyHint.classList.add('hidden');
+      }
+    }
+
+    var hasAnyHeroAction = false;
+    if (els.whatsappCta) {
+      if (waDigits && !isReadonlyTable) {
+        var waMsg = encodeURIComponent(
+          'Hola ' + (store.name || '') + ', vi su menú digital y me gustaría hacer un pedido.'
+        );
+        els.whatsappCta.href = 'https://wa.me/' + waDigits + '?text=' + waMsg;
+        els.whatsappCta.classList.remove('hidden');
+        hasAnyHeroAction = true;
+      } else {
+        els.whatsappCta.classList.add('hidden');
+      }
+    }
+
     if (safeReviewsUrl) {
       els.reviewsCta.href = safeReviewsUrl;
       els.reviewsCta.classList.remove('hidden');
-      els.heroActions.classList.remove('hidden');
+      hasAnyHeroAction = true;
     } else {
       els.reviewsCta.classList.add('hidden');
+    }
+
+    if (hasAnyHeroAction) {
+      els.heroActions.classList.remove('hidden');
+    } else {
       els.heroActions.classList.add('hidden');
     }
 

@@ -18,6 +18,7 @@ import {
 } from '@/domain/tables/floorMap';
 import { ModalSafeAreaView, ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
+import { ColorPickerControl } from './ColorPickerControl';
 import { TableShapeSvg } from './TableShapeSvg';
 
 const SHAPE_OPTIONS: { id: TableShape; label: string }[] = [
@@ -28,11 +29,11 @@ const SHAPE_OPTIONS: { id: TableShape; label: string }[] = [
 ];
 
 const SPAN_OPTIONS: { spanW: number; spanH: number; label: string }[] = [
-  { spanW: 2, spanH: 2, label: 'Normal (1)' },
-  { spanW: 4, spanH: 2, label: 'Ancha (2)' },
-  { spanW: 6, spanH: 2, label: 'Larga (3)' },
+  { spanW: 2, spanH: 2, label: 'Normal' },
+  { spanW: 4, spanH: 2, label: 'Ancha' },
+  { spanW: 6, spanH: 2, label: 'Larga' },
   { spanW: 2, spanH: 4, label: 'Vertical' },
-  { spanW: 4, spanH: 4, label: 'Grande (4)' },
+  { spanW: 4, spanH: 4, label: 'Grande' },
 ];
 
 const QUICK_CAPACITIES = [2, 4, 6, 8, 10, 12];
@@ -188,10 +189,12 @@ function TableEditorForm({
             width={previewW}
             height={previewH}
             showChairs={showChairs}
-            showZoneAndCapacity
           />
           <Text style={[styles.previewHint, { color: colors.inkMuted }]}>
-            Vista previa · {capacity} {capacity === 1 ? 'silla' : 'sillas'}
+            Vista previa
+            {showChairs
+              ? ` · ${capacity} ${capacity === 1 ? 'silla' : 'sillas'}`
+              : ''}
           </Text>
         </View>
 
@@ -412,22 +415,14 @@ function TableEditorForm({
 
           <View style={styles.field}>
             <Text style={[styles.label, { color: colors.ink }]}>Color</Text>
-            <View style={styles.swatchRow}>
-              {TABLE_COLOR_PRESETS.map((hex) => (
-                <Pressable
-                  key={hex}
-                  onPress={() => setColor(hex)}
-                  style={[
-                    styles.colorDot,
-                    { backgroundColor: hex },
-                    color === hex && styles.colorDotSelected,
-                  ]}>
-                  {color === hex ? (
-                    <Check size={14} color="#FFFFFF" strokeWidth={3} />
-                  ) : null}
-                </Pressable>
-              ))}
-            </View>
+            <ColorPickerControl
+              value={color}
+              presets={TABLE_COLOR_PRESETS}
+              swatchSize={30}
+              onChange={(hex) => {
+                if (hex) setColor(hex);
+              }}
+            />
           </View>
         </View>
       </ScrollView>

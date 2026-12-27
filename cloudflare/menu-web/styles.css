@@ -310,6 +310,30 @@ button {
   gap: 5px;
 }
 
+.table-readonly-hint {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, rgba(15, 76, 92, 0.08));
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.btn-whatsapp-hero {
+  background: #16a34a;
+  color: #ffffff;
+  border: 1px solid #15803d;
+}
+
+.btn-whatsapp-hero:hover {
+  background: #15803d;
+}
+
 .store-meta a {
   color: inherit;
   text-decoration: none;

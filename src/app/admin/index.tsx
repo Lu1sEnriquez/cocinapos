@@ -219,9 +219,15 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     moveTableOnFloor,
     resizeTableOnFloor,
     rotateTableOnFloor,
+    moveTableOnCanvas,
+    resizeTableOnCanvas,
+    rotateTableOnCanvas,
+    setTableRotation,
     duplicateTableOnFloor,
     addFloorRoom,
     renameFloorRoom,
+    updateFloorRoomAppearance,
+    expandFloorRoomCanvas,
     deleteFloorRoom,
     addFloorElement,
     duplicateFloorElement,
@@ -229,6 +235,10 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     moveFloorElement,
     resizeFloorElement,
     rotateFloorElement,
+    moveFloorElementOnCanvas,
+    resizeFloorElementOnCanvas,
+    rotateFloorElementOnCanvas,
+    setFloorElementRotation,
     deleteFloorElement,
     moveTableOrder,
     deleteTable,
@@ -313,8 +323,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
     draftReceipt.receiptShowPhone !== savedReceipt.receiptShowPhone ||
     draftReceipt.receiptShowOrderNotes !== savedReceipt.receiptShowOrderNotes ||
     draftReceipt.receiptShowOnlineMenuQr !== savedReceipt.receiptShowOnlineMenuQr ||
+    draftReceipt.receiptQrMode !== savedReceipt.receiptQrMode ||
     draftReceipt.receiptOnlineMenuQrLabel.trim() !==
       savedReceipt.receiptOnlineMenuQrLabel.trim() ||
+    draftReceipt.receiptBillingWhatsappPhone.trim() !==
+      savedReceipt.receiptBillingWhatsappPhone.trim() ||
     draftReceipt.thermalLogoSourceUrl !== savedReceipt.thermalLogoSourceUrl ||
     draftReceipt.thermalLogoMode !== savedReceipt.thermalLogoMode ||
     draftReceipt.thermalLogoThreshold !== savedReceipt.thermalLogoThreshold ||
@@ -421,8 +434,11 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         receiptShowPhone: draftReceipt.receiptShowPhone,
         receiptShowOrderNotes: draftReceipt.receiptShowOrderNotes,
         receiptShowOnlineMenuQr: draftReceipt.receiptShowOnlineMenuQr,
+        receiptQrMode: draftReceipt.receiptQrMode,
         receiptOnlineMenuQrLabel:
           draftReceipt.receiptOnlineMenuQrLabel.trim(),
+        receiptBillingWhatsappPhone:
+          draftReceipt.receiptBillingWhatsappPhone.trim(),
         thermalLogoSourceUrl: draftReceipt.thermalLogoSourceUrl,
         thermalLogoMode: draftReceipt.thermalLogoMode,
         thermalLogoThreshold: draftReceipt.thermalLogoThreshold,
@@ -548,7 +564,9 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           receiptShowPhone: true,
           receiptShowOrderNotes: false,
           receiptShowOnlineMenuQr: false,
+          receiptQrMode: 'ONLINE_MENU',
           receiptOnlineMenuQrLabel: 'Escanea para ver el menú y pedir por WhatsApp',
+          receiptBillingWhatsappPhone: '',
           thermalLogoSourceUrl: null,
           thermalLogoMode: DEFAULT_THERMAL_LOGO_OPTIONS.mode,
           thermalLogoThreshold: DEFAULT_THERMAL_LOGO_OPTIONS.threshold,
@@ -1203,6 +1221,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
             catalog={catalog}
             storeProfile={storeProfile}
             tables={catalog.tables}
+            localDeviceIp={nativeHostIp}
             onSaveConfig={updateOnlineMenuConfig}
             onPublish={publishOnlineMenu}
             onToast={setToast}
@@ -2023,8 +2042,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                   <Text style={[styles.panelSub, { color: colors.inkSecondary }]}>
                     {floorRooms.length} {floorRooms.length === 1 ? 'sala' : 'salas'}{' '}
                     independientes (Sala principal, Terraza, Piso 2...). Abre el mapa para
-                    verlo y entra en modo edición para mover mesas, dibujar paredes o
-                    administrar salas.
+                    verlo y entra en modo edición para acomodar mesas en lienzo libre,
+                    subir una foto o plano de fondo y administrar salas.
                   </Text>
                 </View>
               </View>
@@ -2121,6 +2140,14 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
               {catalog.tables.map((tbl, tblIdx) => {
                 const tblAccent = tbl.color ?? colors.primary;
                 const isRound = tbl.shape === 'ROUND' || tbl.shape === 'OVAL';
+                const shapeLabel =
+                  tbl.shape === 'ROUND'
+                    ? 'Redonda'
+                    : tbl.shape === 'OVAL'
+                      ? 'Óvalo'
+                      : tbl.shape === 'RECTANGLE'
+                        ? 'Rectangular'
+                        : 'Cuadrada';
 
                 return (
                   <View
@@ -2150,7 +2177,7 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                         <Text
                           style={[styles.prodMeta, { color: colors.inkSecondary }]}
                           numberOfLines={1}>
-                          {tbl.zone || 'Sala'} · {tbl.capacity} pers.
+                          {tbl.zone || 'Sala'} · {shapeLabel}
                         </Text>
                       </View>
                     </View>
@@ -2459,6 +2486,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
         }}
         onAddRoom={addFloorRoom}
         onRenameRoom={renameFloorRoom}
+        onUpdateRoomAppearance={updateFloorRoomAppearance}
+        onExpandRoomCanvas={expandFloorRoomCanvas}
         onDeleteRoom={deleteFloorRoom}
         onDeleteTable={deleteTable}
         onMoveTable={(tableId, gridX, gridY) => {
@@ -2473,6 +2502,17 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           rotateTableOnFloor(tableId);
           setToast('Mesa rotada');
         }}
+        onMoveTableFree={(tableId, cx, cy, options) => {
+          moveTableOnCanvas(tableId, cx, cy, options);
+        }}
+        onResizeTableFree={(tableId, cw, ch, options) => {
+          resizeTableOnCanvas(tableId, cw, ch, options);
+        }}
+        onRotateTableFree={(tableId) => {
+          rotateTableOnCanvas(tableId);
+          setToast('Mesa rotada');
+        }}
+        onSetTableRotation={setTableRotation}
         onDuplicateTable={(tableId) => {
           const cloned = duplicateTableOnFloor(tableId);
           return cloned ? cloned.id : null;
@@ -2496,6 +2536,17 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
           rotateFloorElement(roomId, elementId);
           setToast('Elemento rotado');
         }}
+        onMoveElementFree={(roomId, elementId, cx, cy, options) => {
+          moveFloorElementOnCanvas(roomId, elementId, cx, cy, options);
+        }}
+        onResizeElementFree={(roomId, elementId, cw, ch, options) => {
+          resizeFloorElementOnCanvas(roomId, elementId, cw, ch, options);
+        }}
+        onRotateElementFree={(roomId, elementId) => {
+          rotateFloorElementOnCanvas(roomId, elementId);
+          setToast('Elemento rotado');
+        }}
+        onSetElementRotation={setFloorElementRotation}
         onDeleteElement={deleteFloorElement}
         onOpenNewTable={(roomId) => {
           setFloorTargetRoomId(roomId);

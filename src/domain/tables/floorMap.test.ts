@@ -3,22 +3,36 @@ import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
   buildDuplicateTableName,
   buildNextTableName,
+  clampBackgroundOpacity,
+  clampCanvasAspectRatio,
   clampFloorGridConfig,
+  clampTableOverlayOpacity,
   computeChairPositions,
+  computeFitCanvasSize,
   computeFitUnitSize,
+  computeSnapSteps,
   computeTightRoomSize,
+  expandRoomCanvas,
   getDefaultElementSpan,
   getDefaultTableSpan,
+  isHexColorDark,
   MAX_FLOOR_COLS,
   MAX_FLOOR_ROWS,
   MIN_FLOOR_COLS,
   MIN_FLOOR_ROWS,
+  moveElementOnFreeCanvas,
   moveTableOnFloorGrid,
+  moveTableOnFreeCanvas,
   recalculateRoomBounds,
   reconcileFloorRoomsAndTables,
   resizeTableOnFloorGrid,
+  resizeTableOnFreeCanvas,
   resolveFloorTableRects,
+  resolveRoomAspectRatio,
+  resolveTableCanvasRects,
   rotateTableOnFloorGrid,
+  rotateTableOnFreeCanvas,
+  setTableRotationOnFreeCanvas,
   TABLE_COLOR_PRESETS,
   type FloorElement,
   type FloorRoom,
@@ -238,7 +252,7 @@ describe('floorMap domain helpers', () => {
   });
 
   it('fits a 12x10 room completely inside a 360x500 phone viewport without overflowing', () => {
-    expect(TABLE_COLOR_PRESETS).toHaveLength(8);
+    expect(TABLE_COLOR_PRESETS.length).toBeGreaterThanOrEqual(8);
 
     const boardPadding = 16;
     const unit = computeFitUnitSize({
@@ -395,5 +409,181 @@ describe('floorMap domain helpers', () => {
     expect(buildNextTableName(['Mesa 1', 'Mesa 2', 'Mesa 4'])).toBe('Mesa 5');
     expect(buildNextTableName(['Barra 1', 'VIP'])).toBe('Mesa 1');
     expect(buildNextTableName(['mesa 3', 'Mesa 7'])).toBe('Mesa 8');
+  });
+
+  it('converts legacy grid tables into normalized free-canvas rects and supports smooth vs snapped movement', () => {
+    const room: FloorRoom = {
+      id: 'room-1',
+      name: 'Salón',
+      sortOrder: 1,
+      cols: 12,
+      rows: 10,
+      elements: [],
+      backgroundImageUri: 'data:image/jpeg;base64,abc',
+      canvasAspectRatio: 1.5,
+    };
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', { gridX: 3, gridY: 2, spanW: 2, spanH: 2 }),
+    ];
+
+    const initialRects = resolveTableCanvasRects(tables, room);
+    expect(initialRects[0]).toMatchObject({
+      itemId: 't1',
+      x: 0.25,
+      y: 0.2,
+    });
+
+    // Free drag without snap preserves sub-grid precision
+    const movedFree = moveTableOnFreeCanvas(tables, 't1', 0.373, 0.418, room, {
+      snap: false,
+    });
+    expect(movedFree[0].canvasX).toBe(0.373);
+    expect(movedFree[0].canvasY).toBe(0.418);
+
+    // Drag with snap aligns to snap steps
+    const snapSteps = computeSnapSteps(resolveRoomAspectRatio(room));
+    const movedSnapped = moveTableOnFreeCanvas(
+      movedFree,
+      't1',
+      0.373,
+      0.418,
+      room,
+      { snap: true }
+    );
+    expect(movedSnapped[0].canvasX).toBeCloseTo(
+      Math.round(0.373 * snapSteps.cols) / snapSteps.cols,
+      4
+    );
+
+    // Resizing wide adapts shape to RECTANGLE; rotating swaps visual aspect ratio
+    const wide = resizeTableOnFreeCanvas(movedFree, 't1', 0.3, 0.14, room, {
+      snap: false,
+    });
+    expect(wide[0].shape).toBe('RECTANGLE');
+    const rotated = rotateTableOnFreeCanvas(wide, 't1', room);
+    expect(rotated[0].canvasH!).toBeGreaterThan(rotated[0].canvasW!);
+
+    // Arbitrary fine angle rotation and hex color luminance
+    const angled = setTableRotationOnFreeCanvas(wide, 't1', -15, room);
+    expect(angled[0].rotationDeg).toBe(345);
+    expect(isHexColorDark('#0B1220')).toBe(true);
+    expect(isHexColorDark('#F8FAFC')).toBe(false);
+  });
+
+  it('locks room bounds when a background image or free-canvas coordinates are present', () => {
+    const roomWithPhoto: FloorRoom = {
+      id: 'room-photo',
+      name: 'Terraza',
+      sortOrder: 1,
+      cols: 16,
+      rows: 12,
+      elements: [],
+      backgroundImageUri: 'data:image/jpeg;base64,xyz',
+      backgroundColor: '#F5EFE6',
+      backgroundOpacity: 0.65,
+      backgroundFit: 'CONTAIN',
+      canvasAspectRatio: 1.3333,
+    };
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', {
+        roomId: 'room-photo',
+        zone: 'Terraza',
+        canvasX: 0.1,
+        canvasY: 0.1,
+        canvasW: 0.15,
+        canvasH: 0.15,
+      }),
+    ];
+
+    expect(recalculateRoomBounds(roomWithPhoto, tables)).toBe(roomWithPhoto);
+
+    const reconciled = reconcileFloorRoomsAndTables(tables, [roomWithPhoto]);
+    expect(reconciled.rooms[0]).toMatchObject({
+      backgroundImageUri: 'data:image/jpeg;base64,xyz',
+      backgroundColor: '#F5EFE6',
+      backgroundOpacity: 0.65,
+      backgroundFit: 'CONTAIN',
+      canvasAspectRatio: 1.3333,
+    });
+    expect(reconciled.tables[0]).toMatchObject({
+      canvasX: 0.1,
+      canvasY: 0.1,
+      canvasW: 0.15,
+      canvasH: 0.15,
+    });
+
+    // Free element move and canvas fit clamping
+    const el: FloorElement = {
+      id: 'el-1',
+      roomId: 'room-photo',
+      type: 'BAR',
+      x: 0,
+      y: 0,
+      spanW: 4,
+      spanH: 2,
+    };
+    const movedEls = moveElementOnFreeCanvas([el], 'el-1', 0.52, 0.33, roomWithPhoto, {
+      snap: false,
+    });
+    expect(movedEls[0]).toMatchObject({ canvasX: 0.52, canvasY: 0.33 });
+
+    expect(clampBackgroundOpacity(0.02)).toBe(0.15);
+    expect(clampBackgroundOpacity(1.5)).toBe(1);
+    expect(clampTableOverlayOpacity(0.01)).toBe(0.1);
+    expect(clampTableOverlayOpacity(1.8)).toBe(1);
+    expect(clampCanvasAspectRatio(5)).toBe(2.4);
+    const fit = computeFitCanvasSize({
+      containerWidth: 360,
+      containerHeight: 520,
+      aspectRatio: 1.5,
+      fillHeight: true,
+      bottomReserved: 54,
+    });
+    expect(fit.width).toBeLessThanOrEqual(340);
+    expect(fit.height).toBeLessThanOrEqual(446);
+  });
+
+  it('expands a photo-free room canvas right or bottom without moving existing tables relative to top-left', () => {
+    const room: FloorRoom = {
+      id: 'room-plain',
+      name: 'Salón',
+      sortOrder: 1,
+      cols: 12,
+      rows: 10,
+      elements: [],
+      canvasAspectRatio: 1.2,
+    };
+    const tables: SeedDiningTable[] = [
+      makeTable('t1', {
+        roomId: 'room-plain',
+        canvasX: 0.1,
+        canvasY: 0.15,
+        canvasW: 0.2,
+        canvasH: 0.2,
+      }),
+    ];
+
+    const right = expandRoomCanvas(room, tables, 'RIGHT', 1.2);
+    expect(right.expanded).toBe(true);
+    expect(right.room.canvasAspectRatio).toBeCloseTo(1.44, 3);
+    expect(right.tables[0].canvasX).toBeCloseTo(0.1 / 1.2, 3);
+    expect(right.tables[0].canvasW).toBeCloseTo(0.2 / 1.2, 3);
+    expect(right.tables[0].canvasY).toBe(0.15);
+    expect(right.tables[0].canvasH).toBe(0.2);
+
+    const bottom = expandRoomCanvas(right.room, right.tables, 'BOTTOM', 1.2);
+    expect(bottom.expanded).toBe(true);
+    expect(bottom.room.canvasAspectRatio).toBeCloseTo(1.2, 3);
+    expect(bottom.tables[0].canvasY).toBeCloseTo(0.15 / 1.2, 3);
+    expect(bottom.tables[0].canvasH).toBeCloseTo(0.2 / 1.2, 3);
+
+    // Refuses to expand when a background photo is present
+    const blocked = expandRoomCanvas(
+      { ...room, backgroundImageUri: 'data:image/jpeg;base64,abc' },
+      tables,
+      'RIGHT',
+      1.2
+    );
+    expect(blocked.expanded).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import {
   DoorOpen,
   Maximize2,
@@ -20,16 +21,24 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import {
-  computeFitUnitSize,
-  MAX_FLOOR_COLS,
-  MAX_FLOOR_ROWS,
+  clampBackgroundOpacity,
+  clampTableOverlayOpacity,
+  computeFitCanvasSize,
+  computeSnapSteps,
+  isHexColorDark,
+  MAX_CANVAS_ITEM_SIZE,
   MAX_FLOOR_ZOOM,
-  MAX_TABLE_SPAN,
+  MIN_CANVAS_ITEM_SIZE,
   MIN_FLOOR_ZOOM,
-  MIN_TABLE_SPAN,
-  resolveFloorTableRectsWithBounds,
+  normalizeBackgroundFit,
+  normalizeRotationDeg,
+  resolveElementCanvasRect,
+  resolveRoomAspectRatio,
+  resolveTableCanvasRects,
+  snapNormalizedValue,
+  type CanvasRect,
+  type FloorBackgroundFit,
   type FloorElement,
-  type TableGridRect,
 } from '@/domain/tables/floorMap';
 import { useAppTheme } from '@/ui/useAppTheme';
 import {
@@ -37,43 +46,65 @@ import {
   type FloorTableVisualStatus,
 } from './TableShapeSvg';
 
-const BOARD_PADDING = 16;
+const EDIT_BOARD_PADDING = 10;
 
 interface FloorMapViewProps {
   tables: readonly SeedDiningTable[];
   elements?: readonly FloorElement[];
   gridCols: number;
   gridRows: number;
+  backgroundColor?: string | null;
+  backgroundImageUri?: string | null;
+  backgroundOpacity?: number;
+  tableOverlayOpacity?: number;
+  backgroundFit?: FloorBackgroundFit;
+  canvasAspectRatio?: number;
+  snapToGrid?: boolean;
   editable?: boolean;
   showChairs?: boolean;
   fillHeight?: boolean;
   showZoomControls?: boolean;
+  /** Raises the floating zoom bar without shrinking or shifting the canvas layout. */
+  zoomBarBottomOffset?: number;
   selectedTableId?: string | null;
   selectedElementId?: string | null;
   dimmedTableIds?: ReadonlySet<string>;
   statusByTableId?: ReadonlyMap<string, FloorTableVisualStatus>;
   showZoneAndCapacity?: boolean;
+  onPressCanvas?: () => void;
   onPressTable?: (tableId: string) => void;
   onPressElement?: (elementId: string) => void;
   onMoveTable?: (tableId: string, gridX: number, gridY: number) => void;
   onResizeTable?: (tableId: string, spanW: number, spanH: number) => void;
+  onMoveTableFree?: (tableId: string, canvasX: number, canvasY: number) => void;
+  onResizeTableFree?: (tableId: string, canvasW: number, canvasH: number) => void;
   onRotateTable?: (tableId: string) => void;
+  onSetTableRotation?: (tableId: string, rotationDeg: number) => void;
   onMoveElement?: (elementId: string, x: number, y: number) => void;
   onResizeElement?: (elementId: string, spanW: number, spanH: number) => void;
+  onMoveElementFree?: (elementId: string, canvasX: number, canvasY: number) => void;
+  onResizeElementFree?: (elementId: string, canvasW: number, canvasH: number) => void;
   onRotateElement?: (elementId: string) => void;
+  onSetElementRotation?: (elementId: string, rotationDeg: number) => void;
 }
 
 interface BoxInteractionCfg {
   itemId: string;
-  rect: TableGridRect;
-  unitSize: number;
+  rect: CanvasRect;
+  rotationDeg: number;
+  canvasW: number;
+  canvasH: number;
+  snapCols: number;
+  snapRows: number;
+  snapEnabled: boolean;
   editable: boolean;
   onPress: () => void;
   onRotate?: () => void;
+  onSetRotation?: (rotationDeg: number) => void;
   onLockScroll: (locked: boolean) => void;
-  onHoverPreview: (preview: TableGridRect | null) => void;
-  onDropAt: (gridX: number, gridY: number) => void;
-  onResizeAt: (spanW: number, spanH: number) => void;
+  onHoverPreview: (preview: CanvasRect | null) => void;
+  onDropAt: (canvasX: number, canvasY: number) => void;
+  onResizeAt: (canvasW: number, canvasH: number) => void;
 }
 
 const boxCfgRegistry = new Map<symbol, BoxInteractionCfg>();
@@ -113,49 +144,66 @@ function createPinchGestureSession() {
   return { id, gesture };
 }
 
-function snapDropCoord(
-  rect: TableGridRect,
-  unitSize: number,
+function resolveDropCanvasPos(
+  rect: CanvasRect,
+  canvasW: number,
+  canvasH: number,
   dx: number,
-  dy: number
+  dy: number,
+  snapCols: number,
+  snapRows: number,
+  snapEnabled: boolean
 ): { x: number; y: number } {
-  const x = Math.max(
-    0,
-    Math.min(MAX_FLOOR_COLS - rect.spanW, rect.x + Math.round(dx / unitSize))
-  );
-  const y = Math.max(
-    0,
-    Math.min(MAX_FLOOR_ROWS - rect.spanH, rect.y + Math.round(dy / unitSize))
-  );
+  const rawX = rect.x + dx / Math.max(1, canvasW);
+  const rawY = rect.y + dy / Math.max(1, canvasH);
+  const snappedX = snapEnabled ? snapNormalizedValue(rawX, snapCols) : rawX;
+  const snappedY = snapEnabled ? snapNormalizedValue(rawY, snapRows) : rawY;
+  const x = Math.round(Math.max(0, Math.min(1 - rect.w, snappedX)) * 10000) / 10000;
+  const y = Math.round(Math.max(0, Math.min(1 - rect.h, snappedY)) * 10000) / 10000;
   return { x, y };
 }
 
-function snapResizeSpan(
-  rect: TableGridRect,
-  unitSize: number,
+function resolveResizeCanvasSize(
+  rect: CanvasRect,
+  canvasW: number,
+  canvasH: number,
   dx: number,
-  dy: number
-): { spanW: number; spanH: number } {
-  const maxW = Math.min(MAX_TABLE_SPAN, MAX_FLOOR_COLS - rect.x);
-  const maxH = Math.min(MAX_TABLE_SPAN, MAX_FLOOR_ROWS - rect.y);
-  const spanW = Math.max(
-    MIN_TABLE_SPAN,
-    Math.min(maxW, rect.spanW + Math.round(dx / unitSize))
-  );
-  const spanH = Math.max(
-    MIN_TABLE_SPAN,
-    Math.min(maxH, rect.spanH + Math.round(dy / unitSize))
-  );
-  return { spanW, spanH };
+  dy: number,
+  rotationDeg: number,
+  snapCols: number,
+  snapRows: number,
+  snapEnabled: boolean
+): { w: number; h: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cosA = Math.cos(rad);
+  const sinA = Math.sin(rad);
+  const localDx = dx * cosA + dy * sinA;
+  const localDy = -dx * sinA + dy * cosA;
+  const maxW = Math.min(MAX_CANVAS_ITEM_SIZE, 1 - rect.x);
+  const maxH = Math.min(MAX_CANVAS_ITEM_SIZE, 1 - rect.y);
+  const rawW = rect.w + localDx / Math.max(1, canvasW);
+  const rawH = rect.h + localDy / Math.max(1, canvasH);
+  const snappedW = snapEnabled ? snapNormalizedValue(rawW, snapCols) : rawW;
+  const snappedH = snapEnabled ? snapNormalizedValue(rawH, snapRows) : rawH;
+  const w =
+    Math.round(Math.max(MIN_CANVAS_ITEM_SIZE, Math.min(maxW, snappedW)) * 10000) /
+    10000;
+  const h =
+    Math.round(Math.max(MIN_CANVAS_ITEM_SIZE, Math.min(maxH, snappedH)) * 10000) /
+    10000;
+  return { w, h };
 }
 
 function createBoxInteractionSession(
   setIsDragging: (dragging: boolean) => void,
-  setIsResizing: (resizing: boolean) => void
+  setIsResizing: (resizing: boolean) => void,
+  setLiveSize: (size: { w: number; h: number } | null) => void,
+  setLiveRotation: (deg: number | null) => void
 ) {
   const id = Symbol('floor-box');
   const pan = new Animated.ValueXY({ x: 0, y: 0 });
   const scale = new Animated.Value(1);
+  let rotateStartDeg = 0;
 
   const dragResponder = PanResponder.create({
     onStartShouldSetPanResponder: (evt) => {
@@ -177,23 +225,29 @@ function createBoxInteractionSession(
       if (evt.nativeEvent.touches.length >= 2) return;
       const cfg = boxCfgRegistry.get(id);
       if (!cfg?.editable) return;
-      if (Math.hypot(gesture.dx, gesture.dy) > 6) {
+      if (Math.hypot(gesture.dx, gesture.dy) > 5) {
         setIsDragging(true);
-        scale.setValue(1.04);
+        scale.setValue(1.03);
         pan.setValue({ x: gesture.dx, y: gesture.dy });
-        const { x, y } = snapDropCoord(
-          cfg.rect,
-          cfg.unitSize,
-          gesture.dx,
-          gesture.dy
-        );
-        cfg.onHoverPreview({
-          tableId: cfg.itemId,
-          x,
-          y,
-          spanW: cfg.rect.spanW,
-          spanH: cfg.rect.spanH,
-        });
+        if (cfg.snapEnabled) {
+          const { x, y } = resolveDropCanvasPos(
+            cfg.rect,
+            cfg.canvasW,
+            cfg.canvasH,
+            gesture.dx,
+            gesture.dy,
+            cfg.snapCols,
+            cfg.snapRows,
+            cfg.snapEnabled
+          );
+          cfg.onHoverPreview({
+            itemId: cfg.itemId,
+            x,
+            y,
+            w: cfg.rect.w,
+            h: cfg.rect.h,
+          });
+        }
       }
     },
     onPanResponderRelease: (_evt, gesture) => {
@@ -204,17 +258,21 @@ function createBoxInteractionSession(
       cfg?.onHoverPreview(null);
       cfg?.onLockScroll(false);
       if (!cfg) return;
-      if (Math.hypot(gesture.dx, gesture.dy) <= 6) {
+      if (Math.hypot(gesture.dx, gesture.dy) <= 5) {
         cfg.onPress();
         return;
       }
-      const { x, y } = snapDropCoord(
+      const { x, y } = resolveDropCanvasPos(
         cfg.rect,
-        cfg.unitSize,
+        cfg.canvasW,
+        cfg.canvasH,
         gesture.dx,
-        gesture.dy
+        gesture.dy,
+        cfg.snapCols,
+        cfg.snapRows,
+        cfg.snapEnabled
       );
-      if (x !== cfg.rect.x || y !== cfg.rect.y) {
+      if (Math.abs(x - cfg.rect.x) > 0.0005 || Math.abs(y - cfg.rect.y) > 0.0005) {
         cfg.onDropAt(x, y);
       }
     },
@@ -233,65 +291,119 @@ function createBoxInteractionSession(
     onStartShouldSetPanResponderCapture: () => true,
     onMoveShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       const cfg = boxCfgRegistry.get(id);
       if (!cfg) return;
       cfg.onLockScroll(true);
       setIsResizing(true);
-      cfg.onHoverPreview({ ...cfg.rect });
+      setLiveSize({ w: cfg.rect.w, h: cfg.rect.h });
     },
     onPanResponderMove: (_evt, gesture) => {
       const cfg = boxCfgRegistry.get(id);
       if (!cfg) return;
-      const { spanW, spanH } = snapResizeSpan(
+      const { w, h } = resolveResizeCanvasSize(
         cfg.rect,
-        cfg.unitSize,
+        cfg.canvasW,
+        cfg.canvasH,
         gesture.dx,
-        gesture.dy
+        gesture.dy,
+        cfg.rotationDeg,
+        cfg.snapCols,
+        cfg.snapRows,
+        cfg.snapEnabled
       );
-      cfg.onHoverPreview({
-        tableId: cfg.itemId,
-        x: cfg.rect.x,
-        y: cfg.rect.y,
-        spanW,
-        spanH,
-      });
+      setLiveSize({ w, h });
     },
     onPanResponderRelease: (_evt, gesture) => {
       const cfg = boxCfgRegistry.get(id);
       setIsResizing(false);
-      cfg?.onHoverPreview(null);
+      setLiveSize(null);
       cfg?.onLockScroll(false);
       if (!cfg) return;
-      const { spanW, spanH } = snapResizeSpan(
+      const { w, h } = resolveResizeCanvasSize(
         cfg.rect,
-        cfg.unitSize,
+        cfg.canvasW,
+        cfg.canvasH,
         gesture.dx,
-        gesture.dy
+        gesture.dy,
+        cfg.rotationDeg,
+        cfg.snapCols,
+        cfg.snapRows,
+        cfg.snapEnabled
       );
-      if (spanW !== cfg.rect.spanW || spanH !== cfg.rect.spanH) {
-        cfg.onResizeAt(spanW, spanH);
+      if (Math.abs(w - cfg.rect.w) > 0.0005 || Math.abs(h - cfg.rect.h) > 0.0005) {
+        cfg.onResizeAt(w, h);
       }
     },
     onPanResponderTerminate: () => {
       const cfg = boxCfgRegistry.get(id);
       setIsResizing(false);
-      cfg?.onHoverPreview(null);
+      setLiveSize(null);
       cfg?.onLockScroll(false);
     },
   });
+
+  const computeDragAngle = (
+    cfg: BoxInteractionCfg,
+    dx: number,
+    dy: number
+  ): number => {
+    const hw = Math.max(16, (cfg.rect.w * cfg.canvasW) / 2);
+    const hh = Math.max(16, (cfg.rect.h * cfg.canvasH) / 2);
+    const startRad = (rotateStartDeg * Math.PI) / 180;
+    const cosS = Math.cos(startRad);
+    const sinS = Math.sin(startRad);
+    // Top-right corner (hw, -hh) rotated into screen coordinates
+    const startX = hw * cosS + hh * sinS;
+    const startY = hw * sinS - hh * cosS;
+    const curX = startX + dx;
+    const curY = startY + dy;
+    const deltaDeg =
+      ((Math.atan2(curY, curX) - Math.atan2(startY, startX)) * 180) / Math.PI;
+    const raw = rotateStartDeg + deltaDeg;
+    const snapped = cfg.snapEnabled ? Math.round(raw / 15) * 15 : Math.round(raw);
+    return normalizeRotationDeg(snapped);
+  };
 
   const rotateResponder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onStartShouldSetPanResponderCapture: () => true,
     onMoveShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponderCapture: () => true,
-    onPanResponderRelease: (_evt, gesture) => {
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
       const cfg = boxCfgRegistry.get(id);
       if (!cfg) return;
-      if (Math.hypot(gesture.dx, gesture.dy) <= 12) {
+      rotateStartDeg = cfg.rotationDeg;
+      cfg.onLockScroll(true);
+    },
+    onPanResponderMove: (_evt, gesture) => {
+      const cfg = boxCfgRegistry.get(id);
+      if (!cfg || !cfg.onSetRotation) return;
+      if (Math.hypot(gesture.dx, gesture.dy) > 6) {
+        setLiveRotation(computeDragAngle(cfg, gesture.dx, gesture.dy));
+      }
+    },
+    onPanResponderRelease: (_evt, gesture) => {
+      const cfg = boxCfgRegistry.get(id);
+      setLiveRotation(null);
+      cfg?.onLockScroll(false);
+      if (!cfg) return;
+      if (Math.hypot(gesture.dx, gesture.dy) <= 6) {
+        cfg.onRotate?.();
+        return;
+      }
+      if (cfg.onSetRotation) {
+        cfg.onSetRotation(computeDragAngle(cfg, gesture.dx, gesture.dy));
+      } else {
         cfg.onRotate?.();
       }
+    },
+    onPanResponderTerminate: () => {
+      const cfg = boxCfgRegistry.get(id);
+      setLiveRotation(null);
+      cfg?.onLockScroll(false);
     },
   });
 
@@ -307,35 +419,50 @@ function createBoxInteractionSession(
 
 interface DraggableBoxSlotProps {
   itemId: string;
-  rect: TableGridRect;
-  unitSize: number;
+  rect: CanvasRect;
+  rotationDeg: number;
+  boardPadding: number;
+  canvasW: number;
+  canvasH: number;
+  snapCols: number;
+  snapRows: number;
+  snapEnabled: boolean;
   editable: boolean;
   isSelected: boolean;
   baseZIndex: number;
   primaryColor: string;
   onPress: () => void;
   onRotate?: () => void;
+  onSetRotation?: (rotationDeg: number) => void;
   onLockScroll: (locked: boolean) => void;
-  onHoverPreview: (preview: TableGridRect | null) => void;
-  onDropAt: (gridX: number, gridY: number) => void;
-  onResizeAt: (spanW: number, spanH: number) => void;
+  onHoverPreview: (preview: CanvasRect | null) => void;
+  onDropAt: (canvasX: number, canvasY: number) => void;
+  onResizeAt: (canvasW: number, canvasH: number) => void;
   renderContent: (dims: {
     width: number;
     height: number;
     isDragging: boolean;
+    liveRotationDeg: number | null;
   }) => ReactNode;
 }
 
 function DraggableBoxSlot({
   itemId,
   rect,
-  unitSize,
+  rotationDeg,
+  boardPadding,
+  canvasW,
+  canvasH,
+  snapCols,
+  snapRows,
+  snapEnabled,
   editable,
   isSelected,
   baseZIndex,
   primaryColor,
   onPress,
   onRotate,
+  onSetRotation,
   onLockScroll,
   onHoverPreview,
   onDropAt,
@@ -344,18 +471,31 @@ function DraggableBoxSlot({
 }: DraggableBoxSlotProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
+  const [liveSize, setLiveSize] = useState<{ w: number; h: number } | null>(null);
+  const [liveRotation, setLiveRotation] = useState<number | null>(null);
   const [session] = useState(() =>
-    createBoxInteractionSession(setIsDragging, setIsResizing)
+    createBoxInteractionSession(
+      setIsDragging,
+      setIsResizing,
+      setLiveSize,
+      setLiveRotation
+    )
   );
 
   useEffect(() => {
     boxCfgRegistry.set(session.id, {
       itemId,
       rect,
-      unitSize,
+      rotationDeg,
+      canvasW,
+      canvasH,
+      snapCols,
+      snapRows,
+      snapEnabled,
       editable,
       onPress,
       onRotate,
+      onSetRotation,
       onLockScroll,
       onHoverPreview,
       onDropAt,
@@ -368,20 +508,31 @@ function DraggableBoxSlot({
     session.id,
     itemId,
     rect,
-    unitSize,
+    rotationDeg,
+    canvasW,
+    canvasH,
+    snapCols,
+    snapRows,
+    snapEnabled,
     editable,
     onPress,
     onRotate,
+    onSetRotation,
     onLockScroll,
     onHoverPreview,
     onDropAt,
     onResizeAt,
   ]);
 
-  const itemW = rect.spanW * unitSize;
-  const itemH = rect.spanH * unitSize;
-  const baseLeft = BOARD_PADDING + rect.x * unitSize;
-  const baseTop = BOARD_PADDING + rect.y * unitSize;
+  const activeW = liveSize ? liveSize.w : rect.w;
+  const activeH = liveSize ? liveSize.h : rect.h;
+  const activeRotation = normalizeRotationDeg(
+    liveRotation !== null ? liveRotation : rotationDeg
+  );
+  const itemW = Math.max(22, activeW * canvasW);
+  const itemH = Math.max(22, activeH * canvasH);
+  const baseLeft = boardPadding + rect.x * canvasW;
+  const baseTop = boardPadding + rect.y * canvasH;
 
   return (
     <Animated.View
@@ -393,36 +544,72 @@ function DraggableBoxSlot({
           top: baseTop,
           width: itemW,
           height: itemH,
-          zIndex: isDragging || isResizing ? 45 : isSelected ? 30 : baseZIndex,
+          zIndex:
+            isDragging || isResizing || liveRotation !== null
+              ? 45
+              : isSelected
+                ? 30
+                : baseZIndex,
           transform: [
             { translateX: session.pan.x },
             { translateY: session.pan.y },
             { scale: session.scale },
+            ...(activeRotation ? [{ rotate: `${activeRotation}deg` }] : []),
           ],
         },
       ]}>
       {editable ? (
         <View style={styles.tableHitbox}>
-          {renderContent({ width: itemW, height: itemH, isDragging })}
+          {renderContent({
+            width: itemW,
+            height: itemH,
+            isDragging,
+            liveRotationDeg: liveRotation,
+          })}
         </View>
       ) : (
         <Pressable
           onPress={onPress}
           style={({ pressed }) => [styles.tableHitbox, pressed && { opacity: 0.85 }]}>
-          {renderContent({ width: itemW, height: itemH, isDragging: false })}
+          {renderContent({
+            width: itemW,
+            height: itemH,
+            isDragging: false,
+            liveRotationDeg: null,
+          })}
         </Pressable>
       )}
 
+      {liveRotation !== null ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.liveAngleBadge,
+            activeRotation
+              ? { transform: [{ rotate: `${-activeRotation}deg` }] }
+              : undefined,
+          ]}>
+          <Text style={styles.liveAngleBadgeText}>{liveRotation}°</Text>
+        </View>
+      ) : null}
+
       {editable && isSelected && !isDragging ? (
         <>
-          {onRotate ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.selectionFrame,
+              { borderColor: primaryColor },
+            ]}
+          />
+          {onRotate || onSetRotation ? (
             <View {...session.rotateHandlers} style={styles.rotateHandleWrap}>
               <View
                 style={[
                   styles.rotateHandleDot,
                   { backgroundColor: '#0F172A', borderColor: primaryColor },
                 ]}>
-                <RotateCw size={12} color="#FFFFFF" />
+                <RotateCw size={13} color="#FFFFFF" />
               </View>
             </View>
           ) : null}
@@ -430,7 +617,7 @@ function DraggableBoxSlot({
           <View {...session.resizeHandlers} style={styles.resizeHandleWrap}>
             <View
               style={[styles.resizeHandleDot, { backgroundColor: primaryColor }]}>
-              <MoveDiagonal2 size={12} color="#FFFFFF" />
+              <MoveDiagonal2 size={13} color="#FFFFFF" />
             </View>
           </View>
         </>
@@ -581,31 +768,49 @@ export function FloorMapView({
   elements = [],
   gridCols,
   gridRows,
+  backgroundColor = null,
+  backgroundImageUri = null,
+  backgroundOpacity,
+  tableOverlayOpacity,
+  backgroundFit,
+  canvasAspectRatio,
+  snapToGrid,
   editable = false,
   showChairs = false,
   fillHeight = false,
   showZoomControls = true,
+  zoomBarBottomOffset = 0,
   selectedTableId = null,
   selectedElementId = null,
   dimmedTableIds,
   statusByTableId,
   showZoneAndCapacity = true,
+  onPressCanvas,
   onPressTable,
   onPressElement,
   onMoveTable,
   onResizeTable,
+  onMoveTableFree,
+  onResizeTableFree,
   onRotateTable,
+  onSetTableRotation,
   onMoveElement,
   onResizeElement,
+  onMoveElementFree,
+  onResizeElementFree,
   onRotateElement,
+  onSetElementRotation,
 }: FloorMapViewProps) {
   const { colors, isDark } = useAppTheme();
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
-  const [hoverPreview, setHoverPreview] = useState<TableGridRect | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<CanvasRect | null>(null);
   const [scrollLocked, setScrollLocked] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pinchSession] = useState(() => createPinchGestureSession());
+
+  const hasPhoto = Boolean(backgroundImageUri);
+  const effectiveSnap = snapToGrid ?? !hasPhoto;
 
   useEffect(() => {
     const prev = pinchCfgRegistry.get(pinchSession.id);
@@ -623,45 +828,22 @@ export function FloorMapView({
     };
   }, [pinchSession.id]);
 
-  const resolved = useMemo(
+  const aspectRatio = useMemo(
     () =>
-      resolveFloorTableRectsWithBounds(tables, {
+      resolveRoomAspectRatio({
         cols: gridCols,
         rows: gridRows,
+        canvasAspectRatio,
       }),
-    [tables, gridCols, gridRows]
+    [gridCols, gridRows, canvasAspectRatio]
   );
 
-  const contentBounds = useMemo(() => {
-    let maxElRight = 0;
-    let maxElBottom = 0;
-    for (const el of elements) {
-      maxElRight = Math.max(maxElRight, el.x + el.spanW);
-      maxElBottom = Math.max(maxElBottom, el.y + el.spanH);
-    }
-    return {
-      cols: Math.min(MAX_FLOOR_COLS, Math.max(resolved.cols, maxElRight)),
-      rows: Math.min(MAX_FLOOR_ROWS, Math.max(resolved.rows, maxElBottom)),
-    };
-  }, [resolved.cols, resolved.rows, elements]);
+  const snapSteps = useMemo(() => computeSnapSteps(aspectRatio), [aspectRatio]);
 
-  const displayCols = useMemo(() => {
-    const extra = editable ? 2 : 0;
-    const previewRight = hoverPreview ? hoverPreview.x + hoverPreview.spanW : 0;
-    return Math.min(
-      MAX_FLOOR_COLS,
-      Math.max(contentBounds.cols + extra, previewRight)
-    );
-  }, [contentBounds.cols, editable, hoverPreview]);
-
-  const displayRows = useMemo(() => {
-    const extra = editable ? 2 : 0;
-    const previewBottom = hoverPreview ? hoverPreview.y + hoverPreview.spanH : 0;
-    return Math.min(
-      MAX_FLOOR_ROWS,
-      Math.max(contentBounds.rows + extra, previewBottom)
-    );
-  }, [contentBounds.rows, editable, hoverPreview]);
+  const tableCanvasRects = useMemo(
+    () => resolveTableCanvasRects(tables, { cols: gridCols, rows: gridRows }),
+    [tables, gridCols, gridRows]
+  );
 
   const handleLayout = (evt: LayoutChangeEvent) => {
     const nextWidth = Math.floor(evt.nativeEvent.layout.width);
@@ -674,54 +856,68 @@ export function FloorMapView({
     }
   };
 
-  const baseUnitSize = computeFitUnitSize({
+  const boardPadding = editable ? EDIT_BOARD_PADDING : 0;
+  const isEdgeToEdge = !editable || fillHeight;
+
+  const baseCanvas = computeFitCanvasSize({
     containerWidth: containerWidth > 0 ? containerWidth : 360,
     containerHeight,
-    cols: editable ? contentBounds.cols : displayCols,
-    rows: editable ? contentBounds.rows : displayRows,
-    boardPadding: BOARD_PADDING,
-    bottomReserved: showZoomControls ? 54 : 0,
-    editable,
+    aspectRatio,
+    boardPadding,
+    bottomReserved: 0,
     fillHeight,
-    minBaseUnit: editable ? 26 : 16,
-    maxBaseUnit: 72,
   });
-  const unitSize = Math.max(
-    12,
-    Math.min(120, Math.round(baseUnitSize * zoom))
-  );
+
+  const canvasW = Math.max(160, Math.round(baseCanvas.width * zoom));
+  const canvasH = Math.max(120, Math.round(baseCanvas.height * zoom));
 
   const handleFitRoom = () => {
     setZoom(1);
   };
 
-  const boardWidth = BOARD_PADDING * 2 + displayCols * unitSize;
-  const boardHeight =
-    BOARD_PADDING +
-    displayRows * unitSize +
-    (showZoomControls ? 62 : BOARD_PADDING);
+  const boardWidth = boardPadding * 2 + canvasW;
+  const boardHeight = boardPadding * 2 + canvasH;
 
   const rectByTableId = useMemo(
-    () => new Map(resolved.rects.map((r) => [r.tableId, r])),
-    [resolved.rects]
+    () => new Map(tableCanvasRects.map((r) => [r.itemId, r])),
+    [tableCanvasRects]
   );
 
-  const floorBg = isDark ? '#0B1220' : '#EAEFF5';
-  const subtleGuide = isDark
-    ? 'rgba(148, 163, 184, 0.08)'
-    : 'rgba(15, 23, 42, 0.055)';
+  const defaultFloorBg = isDark ? '#0B1220' : '#EAEFF5';
+  const resolvedCanvasBg = backgroundColor || defaultFloorBg;
+  const resolvedSurfaceDark = isHexColorDark(backgroundColor) ?? isDark;
+  const resolvedOpacity = clampBackgroundOpacity(backgroundOpacity);
+  const resolvedTableOverlayOpacity =
+    typeof tableOverlayOpacity === 'number'
+      ? clampTableOverlayOpacity(tableOverlayOpacity)
+      : undefined;
+  const resolvedFit = normalizeBackgroundFit(backgroundFit);
+  const bgImageSource = useMemo(
+    () => (backgroundImageUri ? { uri: backgroundImageUri } : null),
+    [backgroundImageUri]
+  );
+  const bgScaleX = canvasW / Math.max(1, baseCanvas.width);
+  const bgScaleY = canvasH / Math.max(1, baseCanvas.height);
 
-  const majorCols = Math.ceil(displayCols / 2);
-  const majorRows = Math.ceil(displayRows / 2);
+  const subtleGuide = resolvedSurfaceDark
+    ? 'rgba(226, 232, 240, 0.14)'
+    : 'rgba(15, 23, 42, 0.08)';
+
+  const guideCols = Math.ceil(snapSteps.cols / 2);
+  const guideRows = Math.ceil(snapSteps.rows / 2);
+  const guideCellW = canvasW / guideCols;
+  const guideCellH = canvasH / guideRows;
 
   return (
     <View
       onLayout={handleLayout}
       style={[
         styles.outerFrame,
+        isEdgeToEdge && styles.outerEdgeToEdge,
         fillHeight && styles.outerFill,
         {
-          backgroundColor: floorBg,
+          backgroundColor:
+            isEdgeToEdge && hasPhoto ? resolvedCanvasBg : defaultFloorBg,
           borderColor: colors.border,
         },
       ]}>
@@ -731,12 +927,12 @@ export function FloorMapView({
             scrollEnabled={!scrollLocked}
             style={fillHeight ? styles.outerFill : undefined}
             contentContainerStyle={styles.vScrollContent}
-            showsVerticalScrollIndicator={fillHeight}>
+            showsVerticalScrollIndicator={fillHeight && zoom > 1.02}>
             <ScrollView
               horizontal
               scrollEnabled={!scrollLocked}
               style={styles.hScroll}
-              showsHorizontalScrollIndicator
+              showsHorizontalScrollIndicator={zoom > 1.02}
               contentContainerStyle={styles.hScrollContent}>
               <View
                 style={[
@@ -746,32 +942,68 @@ export function FloorMapView({
                     height: boardHeight,
                   },
                 ]}>
-                {editable
-                  ? Array.from({ length: majorRows }).map((_, rIdx) =>
-                      Array.from({ length: majorCols }).map((__, cIdx) => (
-                        <View
-                          key={`g-${cIdx}-${rIdx}`}
-                          pointerEvents="none"
-                          style={[
-                            styles.gridGuide,
-                            {
-                              left: BOARD_PADDING + cIdx * unitSize * 2,
-                              top: BOARD_PADDING + rIdx * unitSize * 2,
-                              width: Math.min(
-                                unitSize * 2,
-                                (displayCols - cIdx * 2) * unitSize
-                              ),
-                              height: Math.min(
-                                unitSize * 2,
-                                (displayRows - rIdx * 2) * unitSize
-                              ),
-                              borderColor: subtleGuide,
-                            },
-                          ]}
-                        />
-                      ))
-                    )
-                  : null}
+                {/* Fixed room canvas frame (anchored identically in Edit, POS, and Waiter) */}
+                <Pressable
+                  disabled={!editable || !onPressCanvas}
+                  onPress={onPressCanvas}
+                  style={[
+                    styles.canvasSurface,
+                    !editable && styles.canvasSurfaceFlush,
+                    {
+                      left: boardPadding,
+                      top: boardPadding,
+                      width: canvasW,
+                      height: canvasH,
+                      backgroundColor: resolvedCanvasBg,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  {bgImageSource ? (
+                    <Image
+                      source={bgImageSource}
+                      recyclingKey={backgroundImageUri ?? undefined}
+                      contentFit={resolvedFit === 'COVER' ? 'cover' : 'contain'}
+                      cachePolicy="memory-disk"
+                      allowDownscaling={false}
+                      transition={0}
+                      style={[
+                        styles.bgImageLayer,
+                        {
+                          width: baseCanvas.width,
+                          height: baseCanvas.height,
+                          left: (canvasW - baseCanvas.width) / 2,
+                          top: (canvasH - baseCanvas.height) / 2,
+                          opacity: resolvedOpacity,
+                          transform: [
+                            { scaleX: bgScaleX },
+                            { scaleY: bgScaleY },
+                          ],
+                        },
+                      ]}
+                    />
+                  ) : null}
+
+                  {editable && effectiveSnap
+                    ? Array.from({ length: guideRows }).map((_, rIdx) =>
+                        Array.from({ length: guideCols }).map((__, cIdx) => (
+                          <View
+                            key={`g-${cIdx}-${rIdx}`}
+                            pointerEvents="none"
+                            style={[
+                              styles.gridGuide,
+                              {
+                                left: cIdx * guideCellW,
+                                top: rIdx * guideCellH,
+                                width: guideCellW,
+                                height: guideCellH,
+                                borderColor: subtleGuide,
+                              },
+                            ]}
+                          />
+                        ))
+                      )
+                    : null}
+                </Pressable>
 
                 {editable && hoverPreview ? (
                   <View
@@ -779,10 +1011,10 @@ export function FloorMapView({
                     style={[
                       styles.snapPreviewBox,
                       {
-                        left: BOARD_PADDING + hoverPreview.x * unitSize,
-                        top: BOARD_PADDING + hoverPreview.y * unitSize,
-                        width: hoverPreview.spanW * unitSize,
-                        height: hoverPreview.spanH * unitSize,
+                        left: boardPadding + hoverPreview.x * canvasW,
+                        top: boardPadding + hoverPreview.y * canvasH,
+                        width: Math.max(24, hoverPreview.w * canvasW),
+                        height: Math.max(24, hoverPreview.h * canvasH),
                         borderColor: colors.primary,
                         backgroundColor: colors.primarySoft,
                       },
@@ -791,15 +1023,15 @@ export function FloorMapView({
                 ) : null}
 
                 {elements.map((el) => {
-                  const elRect: TableGridRect = {
-                    tableId: el.id,
-                    x: el.x,
-                    y: el.y,
-                    spanW: el.spanW,
-                    spanH: el.spanH,
-                  };
+                  const elRect = resolveElementCanvasRect(el, {
+                    cols: gridCols,
+                    rows: gridRows,
+                  });
                   const isSel = selectedElementId === el.id;
+                  const elPixelW = Math.max(24, elRect.w * canvasW);
+                  const elPixelH = Math.max(24, elRect.h * canvasH);
                   if (!editable) {
+                    const elRot = normalizeRotationDeg(el.rotationDeg ?? 0);
                     return (
                       <View
                         key={el.id}
@@ -807,17 +1039,20 @@ export function FloorMapView({
                         style={[
                           styles.tableSlotAbs,
                           {
-                            left: BOARD_PADDING + el.x * unitSize,
-                            top: BOARD_PADDING + el.y * unitSize,
-                            width: el.spanW * unitSize,
-                            height: el.spanH * unitSize,
+                            left: boardPadding + elRect.x * canvasW,
+                            top: boardPadding + elRect.y * canvasH,
+                            width: elPixelW,
+                            height: elPixelH,
                             zIndex: 3,
+                            ...(elRot
+                              ? { transform: [{ rotate: `${elRot}deg` }] }
+                              : {}),
                           },
                         ]}>
                         <FloorElementVisual
                           element={el}
-                          width={el.spanW * unitSize}
-                          height={el.spanH * unitSize}
+                          width={elPixelW}
+                          height={elPixelH}
                           isSelected={false}
                         />
                       </View>
@@ -828,7 +1063,13 @@ export function FloorMapView({
                       key={el.id}
                       itemId={el.id}
                       rect={elRect}
-                      unitSize={unitSize}
+                      rotationDeg={el.rotationDeg ?? 0}
+                      boardPadding={boardPadding}
+                      canvasW={canvasW}
+                      canvasH={canvasH}
+                      snapCols={snapSteps.cols}
+                      snapRows={snapSteps.rows}
+                      snapEnabled={effectiveSnap}
                       editable={editable}
                       isSelected={isSel}
                       baseZIndex={4}
@@ -837,13 +1078,42 @@ export function FloorMapView({
                       onRotate={
                         onRotateElement ? () => onRotateElement(el.id) : undefined
                       }
+                      onSetRotation={
+                        onSetElementRotation
+                          ? (deg) => onSetElementRotation(el.id, deg)
+                          : undefined
+                      }
                       onLockScroll={setScrollLocked}
                       onHoverPreview={setHoverPreview}
-                      onDropAt={(nx, ny) => onMoveElement?.(el.id, nx, ny)}
-                      onResizeAt={(sw, sh) => onResizeElement?.(el.id, sw, sh)}
-                      renderContent={({ width, height }) => (
+                      onDropAt={(cx, cy) => {
+                        if (onMoveElementFree) {
+                          onMoveElementFree(el.id, cx, cy);
+                        } else {
+                          onMoveElement?.(
+                            el.id,
+                            Math.round(cx * gridCols),
+                            Math.round(cy * gridRows)
+                          );
+                        }
+                      }}
+                      onResizeAt={(cw, ch) => {
+                        if (onResizeElementFree) {
+                          onResizeElementFree(el.id, cw, ch);
+                        } else {
+                          onResizeElement?.(
+                            el.id,
+                            Math.max(1, Math.round(cw * gridCols)),
+                            Math.max(1, Math.round(ch * gridRows))
+                          );
+                        }
+                      }}
+                      renderContent={({ width, height, liveRotationDeg }) => (
                         <FloorElementVisual
-                          element={el}
+                          element={
+                            liveRotationDeg !== null
+                              ? { ...el, rotationDeg: liveRotationDeg }
+                              : el
+                          }
                           width={width}
                           height={height}
                           isSelected={isSel}
@@ -862,7 +1132,13 @@ export function FloorMapView({
                       key={tbl.id}
                       itemId={tbl.id}
                       rect={rect}
-                      unitSize={unitSize}
+                      rotationDeg={tbl.rotationDeg ?? 0}
+                      boardPadding={boardPadding}
+                      canvasW={canvasW}
+                      canvasH={canvasH}
+                      snapCols={snapSteps.cols}
+                      snapRows={snapSteps.rows}
+                      snapEnabled={effectiveSnap}
                       editable={editable}
                       isSelected={isSel}
                       baseZIndex={12}
@@ -871,11 +1147,41 @@ export function FloorMapView({
                       onRotate={
                         onRotateTable ? () => onRotateTable(tbl.id) : undefined
                       }
+                      onSetRotation={
+                        onSetTableRotation
+                          ? (deg) => onSetTableRotation(tbl.id, deg)
+                          : undefined
+                      }
                       onLockScroll={setScrollLocked}
                       onHoverPreview={setHoverPreview}
-                      onDropAt={(gx, gy) => onMoveTable?.(tbl.id, gx, gy)}
-                      onResizeAt={(sw, sh) => onResizeTable?.(tbl.id, sw, sh)}
-                      renderContent={({ width, height, isDragging }) => (
+                      onDropAt={(cx, cy) => {
+                        if (onMoveTableFree) {
+                          onMoveTableFree(tbl.id, cx, cy);
+                        } else {
+                          onMoveTable?.(
+                            tbl.id,
+                            Math.round(cx * gridCols),
+                            Math.round(cy * gridRows)
+                          );
+                        }
+                      }}
+                      onResizeAt={(cw, ch) => {
+                        if (onResizeTableFree) {
+                          onResizeTableFree(tbl.id, cw, ch);
+                        } else {
+                          onResizeTable?.(
+                            tbl.id,
+                            Math.max(1, Math.round(cw * gridCols)),
+                            Math.max(1, Math.round(ch * gridRows))
+                          );
+                        }
+                      }}
+                      renderContent={({
+                        width,
+                        height,
+                        isDragging,
+                        liveRotationDeg,
+                      }) => (
                         <TableShapeSvg
                           table={tbl}
                           width={width}
@@ -885,6 +1191,12 @@ export function FloorMapView({
                           showZoneAndCapacity={showZoneAndCapacity}
                           isSelected={isSel}
                           isDragging={isDragging}
+                          overPhoto={hasPhoto}
+                          overlayOpacity={resolvedTableOverlayOpacity}
+                          rotationOverrideDeg={liveRotationDeg ?? undefined}
+                          parentRotated
+                          baseHeight={rect.h * baseCanvas.height}
+                          isDarkSurface={resolvedSurfaceDark}
                           dimmed={dimmedTableIds ? dimmedTableIds.has(tbl.id) : false}
                         />
                       )}
@@ -903,6 +1215,7 @@ export function FloorMapView({
           style={[
             styles.zoomBar,
             {
+              bottom: 12 + zoomBarBottomOffset,
               backgroundColor: colors.surface,
               borderColor: colors.borderStrong,
             },
@@ -956,6 +1269,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
+  outerEdgeToEdge: {
+    borderRadius: 0,
+    borderWidth: 0,
+  },
   outerFill: {
     flex: 1,
     borderRadius: 0,
@@ -980,6 +1297,19 @@ const styles = StyleSheet.create({
   boardCanvas: {
     position: 'relative',
   },
+  canvasSurface: {
+    position: 'absolute',
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  canvasSurfaceFlush: {
+    borderRadius: 0,
+    borderWidth: 0,
+  },
+  bgImageLayer: {
+    position: 'absolute',
+  },
   gridGuide: {
     position: 'absolute',
     borderRightWidth: 1,
@@ -1000,44 +1330,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  selectionFrame: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    bottom: -2,
+    left: -2,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderRadius: 10,
+  },
+  liveAngleBadge: {
+    position: 'absolute',
+    top: -32,
+    alignSelf: 'center',
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    zIndex: 70,
+  },
+  liveAngleBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
   rotateHandleWrap: {
     position: 'absolute',
-    right: -10,
-    top: -10,
-    width: 34,
-    height: 34,
+    right: -16,
+    top: -16,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 62,
   },
   rotateHandleDot: {
-    width: 24,
-    height: 24,
+    width: 28,
+    height: 28,
     borderRadius: 999,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
+    elevation: 5,
   },
   resizeHandleWrap: {
     position: 'absolute',
-    right: -10,
-    bottom: -10,
-    width: 34,
-    height: 34,
+    right: -16,
+    bottom: -16,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 60,
   },
   resizeHandleDot: {
-    width: 24,
-    height: 24,
+    width: 28,
+    height: 28,
     borderRadius: 999,
     borderWidth: 2,
     borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
+    elevation: 5,
   },
   elementWrap: {
     alignItems: 'center',

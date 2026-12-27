@@ -863,6 +863,12 @@ export default function WaiterScreen() {
                 elements={selectedRoom.elements}
                 gridCols={selectedRoom.cols}
                 gridRows={selectedRoom.rows}
+                backgroundColor={selectedRoom.backgroundColor}
+                backgroundImageUri={selectedRoom.backgroundImageUri}
+                backgroundOpacity={selectedRoom.backgroundOpacity}
+                tableOverlayOpacity={selectedRoom.tableOverlayOpacity}
+                backgroundFit={selectedRoom.backgroundFit}
+                canvasAspectRatio={selectedRoom.canvasAspectRatio}
                 editable={false}
                 fillHeight
                 showZoomControls
@@ -897,6 +903,12 @@ export default function WaiterScreen() {
                       elements={rm.elements}
                       gridCols={rm.cols}
                       gridRows={rm.rows}
+                      backgroundColor={rm.backgroundColor}
+                      backgroundImageUri={rm.backgroundImageUri}
+                      backgroundOpacity={rm.backgroundOpacity}
+                      tableOverlayOpacity={rm.tableOverlayOpacity}
+                      backgroundFit={rm.backgroundFit}
+                      canvasAspectRatio={rm.canvasAspectRatio}
                       editable={false}
                       showZoomControls={false}
                       showChairs={posLayoutPrefs.showFloorChairs}
@@ -3376,10 +3388,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   floorTopPad: {
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 6,
-    gap: 8,
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 4,
+    gap: 6,
   },
   floorCanvasFlex: {
     flex: 1,
@@ -3408,17 +3420,18 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   stackedRoomsContainer: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 0,
     paddingBottom: 16,
-    gap: 16,
+    gap: 14,
   },
   stackedRoomBlock: {
-    gap: 8,
+    gap: 6,
   },
   stackedRoomHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 12,
   },
   stackedRoomTitle: {
     fontSize: 15,

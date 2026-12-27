@@ -12,6 +12,7 @@ import {
   mergeOnlineMenuQrStyle,
   ONLINE_MENU_PROTOCOL,
   resolveReceiptOnlineMenuQrUrl,
+  resolveReceiptQrPayload,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
 } from './onlineMenu';
@@ -335,6 +336,55 @@ describe('onlineMenu domain helpers', () => {
           tableName: 'Mesa 4',
         })
       ).toBe('http://192.168.100.2:4173/tacos-luis?mesa=Mesa%204');
+    });
+
+    it('resolves all 4 receipt QR modes (ONLINE_MENU, WHATSAPP, BILLING_WHATSAPP, GOOGLE_REVIEWS)', () => {
+      const baseMenu = {
+        publicBaseUrl: 'https://cocinapos.pages.dev',
+        slug: 'tacos-luis',
+        lastPublishedUrl: null,
+        whatsappPhone: '526421362078',
+        googleReviewsUrl: 'https://g.page/r/tacosluis/review',
+      };
+
+      const billing = resolveReceiptQrPayload({
+        store: {
+          receiptShowOnlineMenuQr: true,
+          receiptQrMode: 'BILLING_WHATSAPP',
+          receiptBillingWhatsappPhone: '+52 662 999 0000',
+          organizationName: 'Tacos Luis',
+          phone: '6421362078',
+        },
+        onlineMenuConfig: baseMenu,
+        orderDisplayNumber: 'A-042',
+        orderTotalCents: 18500,
+      });
+      expect(billing?.mode).toBe('BILLING_WHATSAPP');
+      expect(billing?.url).toContain('https://wa.me/526629990000?text=');
+      expect(decodeURIComponent(billing!.url)).toContain('ticket #A-042');
+      expect(decodeURIComponent(billing!.url)).toContain('$185.00');
+
+      const wa = resolveReceiptQrPayload({
+        store: {
+          receiptShowOnlineMenuQr: true,
+          receiptQrMode: 'WHATSAPP',
+          organizationName: 'Tacos Luis',
+          phone: '',
+        },
+        onlineMenuConfig: baseMenu,
+      });
+      expect(wa?.url).toContain('https://wa.me/526421362078?text=');
+
+      const reviews = resolveReceiptQrPayload({
+        store: {
+          receiptShowOnlineMenuQr: true,
+          receiptQrMode: 'GOOGLE_REVIEWS',
+          organizationName: 'Tacos Luis',
+          phone: '',
+        },
+        onlineMenuConfig: baseMenu,
+      });
+      expect(reviews?.url).toBe('https://g.page/r/tacosluis/review');
     });
   });
 });

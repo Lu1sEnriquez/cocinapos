@@ -31,6 +31,18 @@ interface TableShapeSvgProps {
   isSelected?: boolean;
   isDragging?: boolean;
   dimmed?: boolean;
+  /** Enables translucent color-tinted overlay + high-contrast label pill over a floor photo. */
+  overPhoto?: boolean;
+  /** Controls the fill opacity of the table surface (0.1..1). */
+  overlayOpacity?: number;
+  /** Overrides table.rotationDeg during live interactive spin gestures. */
+  rotationOverrideDeg?: number;
+  /** When true, the parent container handles box rotation so SVG fills 100% and only the label counter-rotates. */
+  parentRotated?: boolean;
+  /** Unzoomed logical height used to keep detail visibility stable across zoom changes. */
+  baseHeight?: number;
+  /** Overrides theme darkness based on the actual room background color luminance. */
+  isDarkSurface?: boolean;
 }
 
 function withAlpha(hex: string, alpha: number): string {
@@ -50,12 +62,18 @@ export function TableShapeSvg({
   height,
   status,
   showChairs = false,
-  showZoneAndCapacity = true,
   isSelected = false,
   isDragging = false,
   dimmed = false,
+  overPhoto = false,
+  overlayOpacity,
+  rotationOverrideDeg,
+  parentRotated = false,
+  baseHeight,
+  isDarkSurface,
 }: TableShapeSvgProps) {
   const { colors, isDark } = useAppTheme();
+  const effectiveDark = isDarkSurface ?? isDark;
   const shape = normalizeTableShape(table.shape);
   const accentColor = table.color ?? colors.primary;
 
@@ -67,18 +85,32 @@ export function TableShapeSvg({
   // Minimal 1.5px inset lets adjacent tables sit flush ("pegaditas") side-by-side
   const insetPad = showChairs
     ? Math.max(4, Math.min(16, minDim * 0.16))
-    : 1.5;
+    : 1;
   const rawTableW = Math.max(18, width - insetPad * 2);
   const rawTableH = Math.max(18, height - insetPad * 2);
 
-  const rotationDeg = table.rotationDeg ?? 0;
+  const rawRot = rotationOverrideDeg ?? table.rotationDeg ?? 0;
+  const rotationDeg = ((rawRot % 360) + 360) % 360;
   let tableWidth = rawTableW;
   let tableHeight = rawTableH;
   if ((shape === 'SQUARE' || shape === 'ROUND') && Math.abs(rawTableW - rawTableH) <= 6) {
     const squareSide = Math.min(rawTableW, rawTableH);
-    const scaleFactor = rotationDeg === 45 && shape === 'SQUARE' ? 0.74 : 1;
-    tableWidth = Math.round(squareSide * scaleFactor);
-    tableHeight = Math.round(squareSide * scaleFactor);
+    tableWidth = Math.round(squareSide);
+    tableHeight = Math.round(squareSide);
+  }
+  if (!parentRotated && rotationDeg % 90 !== 0 && shape !== 'ROUND') {
+    const rad = (rotationDeg * Math.PI) / 180;
+    const cosA = Math.abs(Math.cos(rad));
+    const sinA = Math.abs(Math.sin(rad));
+    const rotBoundW = tableWidth * cosA + tableHeight * sinA;
+    const rotBoundH = tableWidth * sinA + tableHeight * cosA;
+    const fitScale = Math.min(
+      1,
+      rawTableW / Math.max(1, rotBoundW),
+      rawTableH / Math.max(1, rotBoundH)
+    );
+    tableWidth = Math.max(16, Math.round(tableWidth * fitScale));
+    tableHeight = Math.max(16, Math.round(tableHeight * fitScale));
   }
 
   const cx = width / 2;
@@ -105,37 +137,57 @@ export function TableShapeSvg({
         ? colors.warning
         : isOccupied
           ? accentColor
-          : withAlpha(accentColor, isDark ? 0.68 : 0.55);
+          : overPhoto
+            ? accentColor
+            : withAlpha(accentColor, effectiveDark ? 0.72 : 0.6);
 
   const strokeWidth = isSelected
-    ? 2.8
+    ? 3
     : isOccupied || hasReady
-      ? 2.4
-      : tableHeight < 48
-        ? 1.5
-        : 1.8;
+      ? overPhoto
+        ? 2.8
+        : 2.4
+      : overPhoto
+        ? 2.4
+        : tableHeight < 48
+          ? 1.5
+          : 1.8;
 
-  const tableFill = hasReady
-    ? isDark
-      ? '#064E3B'
-      : '#ECFDF5'
-    : hasHeld && isOccupied
-      ? isDark
-        ? '#451A03'
-        : '#FFFBEB'
-      : isOccupied
-        ? isDark
-          ? withAlpha(accentColor, 0.28)
-          : withAlpha(accentColor, 0.1)
-        : isDark
-          ? withAlpha(accentColor, 0.16)
-          : withAlpha(accentColor, 0.055);
+  const baseOverlayAlpha =
+    typeof overlayOpacity === 'number'
+      ? Math.max(0.1, Math.min(1, overlayOpacity))
+      : overPhoto
+        ? 0.4
+        : effectiveDark
+          ? 0.22
+          : 0.12;
+  const occupiedAlpha = Math.min(1, baseOverlayAlpha + 0.2);
+
+  const tableFill = overPhoto
+    ? hasReady
+      ? `rgba(16, 185, 129, ${Math.min(0.95, baseOverlayAlpha + 0.28)})`
+      : hasHeld && isOccupied
+        ? `rgba(245, 158, 11, ${Math.min(0.92, baseOverlayAlpha + 0.24)})`
+        : isOccupied
+          ? withAlpha(accentColor, occupiedAlpha)
+          : withAlpha(accentColor, baseOverlayAlpha)
+    : hasReady
+      ? effectiveDark
+        ? '#064E3B'
+        : '#ECFDF5'
+      : hasHeld && isOccupied
+        ? effectiveDark
+          ? '#451A03'
+          : '#FFFBEB'
+        : isOccupied
+          ? withAlpha(accentColor, occupiedAlpha)
+          : withAlpha(accentColor, baseOverlayAlpha);
 
   const chairFill = hasReady
     ? colors.success
     : isOccupied
       ? accentColor
-      : withAlpha(accentColor, isDark ? 0.65 : 0.45);
+      : withAlpha(accentColor, overPhoto ? 0.85 : effectiveDark ? 0.65 : 0.45);
 
   const isCompactHeight = tableHeight < 54;
   const isVeryCompactHeight = tableHeight < 44;
@@ -152,8 +204,6 @@ export function TableShapeSvg({
       ? colors.warning
       : accentColor;
 
-  const seatPillBg = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.06)';
-  const seatPillFg = isDark ? '#E2E8F0' : '#475569';
   const cornerRadius = Math.max(5, Math.min(shape === 'SQUARE' ? 9 : 12, Math.min(tableWidth, tableHeight) * 0.2));
 
   const tableMinDim = Math.min(tableWidth, tableHeight);
@@ -161,10 +211,10 @@ export function TableShapeSvg({
   const lengthScale =
     nameLen > 12 ? 0.72 : nameLen > 8 ? 0.82 : nameLen > 5 ? 0.92 : 1;
   const nameFontSize = Math.max(
-    8,
+    9,
     Math.min(
       15,
-      Math.round(Math.min(tableMinDim * 0.25, tableWidth * 0.19) * lengthScale)
+      Math.round(Math.min(tableMinDim * 0.27, tableWidth * 0.22) * lengthScale)
     )
   );
   const nameLineHeight = Math.max(9, Math.round(nameFontSize * 1.12));
@@ -176,7 +226,8 @@ export function TableShapeSvg({
     tableWidth - (isCircular ? overlayPadH * 2 + 4 : overlayPadH * 2)
   );
   const overlayMaxH = Math.max(18, tableHeight - (isVeryCompactHeight ? 4 : 8));
-  const showCapacityPill = showZoneAndCapacity && tableHeight >= 54;
+  const logicalHeight = baseHeight ?? tableHeight;
+  const showTopAccent = !overPhoto && !isOccupied && !hasReady && logicalHeight >= 34;
   const accentBarW = Math.max(10, Math.min(28, tableWidth * 0.42));
   const accentBarH = isVeryCompactHeight ? 2.5 : 3.5;
 
@@ -185,14 +236,17 @@ export function TableShapeSvg({
       style={[
         styles.container,
         { width, height },
-        !isDark && styles.lightShadow,
+        (!effectiveDark || overPhoto) && styles.lightShadow,
+        overPhoto && styles.photoOverlayShadow,
         dimmed && styles.dimmed,
         isDragging && styles.draggingShadow,
       ]}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
         <G
           transform={
-            rotationDeg ? `rotate(${rotationDeg} ${cx} ${cy})` : undefined
+            !parentRotated && rotationDeg
+              ? `rotate(${rotationDeg} ${cx} ${cy})`
+              : undefined
           }>
           {chairs.map((chair, idx) => (
             <G
@@ -248,7 +302,7 @@ export function TableShapeSvg({
             />
           )}
 
-          {!isOccupied && !hasReady && tableHeight >= 34 ? (
+          {showTopAccent ? (
             isCircular ? (
               <Circle
                 cx={cx}
@@ -279,9 +333,12 @@ export function TableShapeSvg({
             width: overlayW,
             maxHeight: overlayMaxH,
             paddingHorizontal: isVeryCompactHeight ? 1 : 2,
-            paddingTop: !isOccupied && !hasReady && tableHeight >= 34 ? 2 : 0,
+            paddingTop: showTopAccent ? 2 : 0,
             gap: isVeryCompactHeight ? 0.5 : isCompactHeight ? 1 : 2,
           },
+          parentRotated && rotationDeg
+            ? { transform: [{ rotate: `${-rotationDeg}deg` }] }
+            : undefined,
         ]}>
         {badgeText ? (
           <View
@@ -307,55 +364,56 @@ export function TableShapeSvg({
           </View>
         ) : null}
 
-        <Text
-          style={[
-            styles.tableName,
-            {
-              color: isDark ? '#F8FAFC' : '#0F172A',
-              fontSize: nameFontSize,
-              lineHeight: nameLineHeight,
-            },
-          ]}
-          numberOfLines={2}
-          adjustsFontSizeToFit
-          minimumFontScale={0.55}>
-          {table.name}
-        </Text>
-
-        {isOccupied && typeof status?.totalCents === 'number' ? (
+        <View
+          style={
+            overPhoto
+              ? [
+                  styles.photoLabelBadge,
+                  {
+                    paddingHorizontal: isVeryCompactHeight ? 4 : 6,
+                    paddingVertical: isVeryCompactHeight ? 1 : 2,
+                  },
+                ]
+              : undefined
+          }>
           <Text
             style={[
-              styles.totalText,
+              styles.tableName,
               {
-                color: hasReady ? colors.success : accentColor,
-                fontSize: isVeryCompactHeight ? 8 : isCompactHeight ? 9.5 : 12,
+                color: overPhoto
+                  ? '#FFFFFF'
+                  : effectiveDark
+                    ? '#F8FAFC'
+                    : '#0F172A',
+                fontSize: nameFontSize,
+                lineHeight: nameLineHeight,
               },
             ]}
-            numberOfLines={1}
+            numberOfLines={2}
             adjustsFontSizeToFit
-            minimumFontScale={0.6}>
-            {formatCurrencyCents(status.totalCents)}
+            minimumFontScale={0.55}>
+            {table.name}
           </Text>
-        ) : showCapacityPill ? (
-          <View
-            style={[
-              styles.seatChip,
-              {
-                backgroundColor: seatPillBg,
-                paddingHorizontal: tableHeight < 68 ? 4.5 : 6,
-                paddingVertical: tableHeight < 68 ? 0.5 : 1,
-              },
-            ]}>
+        </View>
+
+        {isOccupied && typeof status?.totalCents === 'number' ? (
+          <View style={overPhoto ? styles.photoTotalBadge : undefined}>
             <Text
               style={[
-                styles.seatChipText,
+                styles.totalText,
                 {
-                  color: seatPillFg,
-                  fontSize: tableHeight < 68 ? 8.5 : 10,
+                  color: overPhoto
+                    ? '#FFFFFF'
+                    : hasReady
+                      ? colors.success
+                      : accentColor,
+                  fontSize: isVeryCompactHeight ? 8 : isCompactHeight ? 9.5 : 12,
                 },
               ]}
-              numberOfLines={1}>
-              {table.capacity}p
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.6}>
+              {formatCurrencyCents(status.totalCents)}
             </Text>
           </View>
         ) : null}
@@ -384,6 +442,21 @@ const styles = StyleSheet.create({
           shadowOffset: { width: 0, height: 2 },
           elevation: 2,
         },
+  photoOverlayShadow:
+    Platform.OS === 'web'
+      ? {
+          shadowColor: '#000000',
+          shadowOpacity: 0.24,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 2 },
+        }
+      : {
+          shadowColor: '#000000',
+          shadowOpacity: 0.26,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 2 },
+          elevation: 5,
+        },
   dimmed: {
     opacity: 0.24,
   },
@@ -396,6 +469,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 2,
     paddingTop: 2,
+  },
+  photoLabelBadge: {
+    backgroundColor: 'rgba(15, 23, 42, 0.84)',
+    borderRadius: 6,
+    maxWidth: '100%',
+  },
+  photoTotalBadge: {
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 0.5,
   },
   statusPill: {
     paddingHorizontal: 6,
@@ -421,14 +505,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
     textAlign: 'center',
-  },
-  seatChip: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 999,
-  },
-  seatChipText: {
-    fontSize: 10,
-    fontWeight: '700',
   },
 });
