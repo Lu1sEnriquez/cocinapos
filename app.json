@@ -3,6 +3,14 @@
     "name": "CocinaPOS",
     "slug": "cocina-pos",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/3c16abe7-7497-46b5-bfb9-f574a9c92da8",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "cocina",

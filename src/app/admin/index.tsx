@@ -59,6 +59,7 @@ import {
   MAX_FLOOR_ROWS,
 } from '@/domain/tables/floorMap';
 import type { KdsMode } from '@/domain/types';
+import { AppUpdatesCard } from '@/features/admin/AppUpdatesCard';
 import { KdsScreensPanel } from '@/features/admin/KdsScreensPanel';
 import { LanSyncPanel } from '@/features/admin/LanSyncPanel';
 import { OnlineMenuPanel } from '@/features/admin/OnlineMenuPanel';
@@ -1950,6 +1951,8 @@ function StoreSettingsContent({ initialTab }: { initialTab: StoreConfigTab | nul
                 Restablecer configuración general por defecto
               </Text>
             </Pressable>
+
+            <AppUpdatesCard onToast={setToast} />
 
             <Pressable
               onPress={() => {
