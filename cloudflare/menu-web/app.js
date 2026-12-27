@@ -281,20 +281,9 @@
           active: true,
         },
       ],
-      promoWheel: {
-        enabled: true,
-        title: '¡Gira y gana un beneficio!',
-        minOrderCents: 12000,
-        cooldownDays: 7,
-        prizes: [
-          { id: 'wp-1', label: '10% OFF', type: 'PERCENT', value: 10, color: '#EA580C', weight: 22 },
-          { id: 'wp-2', label: 'Envío gratis', type: 'FREE_DELIVERY', value: 0, color: '#16A34A', weight: 22 },
-          { id: 'wp-3', label: '5% OFF', type: 'PERCENT', value: 5, color: '#0F4C5C', weight: 24 },
-          { id: 'wp-4', label: '$15 OFF', type: 'FIXED_CENTS', value: 1500, color: '#D97706', weight: 14 },
-          { id: 'wp-5', label: 'Agua gratis', type: 'FREE_ITEM', value: 0, color: '#2563EB', weight: 10 },
-          { id: 'wp-6', label: 'Suerte luego', type: 'NONE', value: 0, color: '#64748B', weight: 8 },
-        ],
-      },
+      deliveryFeeMode: 'ZONES_OR_FIXED',
+      storeLat: 27.0706,
+      storeLng: -109.4437,
     },
     categories: [
       { id: 'cat-combos', name: 'Combos', color: '#16A34A', sortOrder: 1 },
@@ -744,7 +733,6 @@
       couponInput: '',
       couponError: '',
       appliedCoupon: null,
-      wheelPrize: null,
       notes: '',
       error: '',
       errorField: null,
@@ -754,9 +742,13 @@
       lastSentCount: 0,
       lastSentTotalCents: 0,
     },
-    wheelSpinning: false,
-    wheelRotationDeg: 0,
-    wheelLastResult: null,
+    mapPicker: {
+      loaded: false,
+      loadingPromise: null,
+      instance: null,
+      lat: null,
+      lng: null,
+    },
     freeDeliveryWasUnlocked: false,
     toastTimer: null,
   };
@@ -798,12 +790,11 @@
     cartBarTotal: document.getElementById('cart-bar-total'),
     cartBarProgressTrack: document.getElementById('cart-bar-progress-track'),
     cartBarProgressFill: document.getElementById('cart-bar-progress-fill'),
-    wheelFab: document.getElementById('wheel-fab'),
-    wheelFabLabel: document.getElementById('wheel-fab-label'),
-    wheelModal: document.getElementById('wheel-modal'),
-    wheelModalTitle: document.getElementById('wheel-modal-title'),
-    wheelModalSub: document.getElementById('wheel-modal-sub'),
-    wheelModalBody: document.getElementById('wheel-modal-body'),
+    mapPickerModal: document.getElementById('map-picker-modal'),
+    mapCanvas: document.getElementById('leaflet-map-canvas'),
+    mapCoords: document.getElementById('map-picker-coords'),
+    mapGpsLocateBtn: document.getElementById('map-gps-locate-btn'),
+    confirmMapPinBtn: document.getElementById('confirm-map-pin-btn'),
     productModal: document.getElementById('product-modal'),
     productModalBody: document.getElementById('product-modal-body'),
     productModalFooter: document.getElementById('product-modal-footer'),
@@ -1070,6 +1061,7 @@
         address: (form.address || '').trim(),
         references: (form.references || '').trim(),
         deliveryZoneId: form.deliveryZoneId || '',
+        gpsUrl: form.gpsUrl || '',
         paymentMethod: form.paymentMethod || 'efectivo',
       };
       localStorage.setItem(CUSTOMER_PROFILE_KEY, JSON.stringify(payload));
@@ -1405,19 +1397,35 @@
     return null;
   }
 
+  function getStoreDeliveryFeeMode(store) {
+    var mode = store && store.deliveryFeeMode;
+    if (mode === 'CONFIRM_AT_POS' || mode === 'EXTERNAL_COURIER') return mode;
+    return 'ZONES_OR_FIXED';
+  }
+
   function computeDeliveryFeeSummary(store, form, subtotalCents) {
     if (form.orderType !== 'delivery') {
-      return { zone: null, feeCents: 0, isFreeUnlocked: false, missingForFreeCents: 0 };
+      return {
+        mode: 'ZONES_OR_FIXED',
+        zone: null,
+        feeCents: 0,
+        isFreeUnlocked: false,
+        missingForFreeCents: 0,
+      };
     }
-    var zone = getSelectedDeliveryZone(store, form);
-    var rawFee = zone ? Math.max(0, Number(zone.feeCents) || 0) : 0;
+    var mode = getStoreDeliveryFeeMode(store);
+    var zone = mode === 'ZONES_OR_FIXED' ? getSelectedDeliveryZone(store, form) : null;
+    var rawFee = mode === 'ZONES_OR_FIXED' && zone ? Math.max(0, Number(zone.feeCents) || 0) : 0;
     var freeOver =
-      typeof store.freeDeliveryOverCents === 'number' && store.freeDeliveryOverCents > 0
+      mode !== 'EXTERNAL_COURIER' &&
+      typeof store.freeDeliveryOverCents === 'number' &&
+      store.freeDeliveryOverCents > 0
         ? store.freeDeliveryOverCents
         : 0;
     var isFreeUnlocked = freeOver > 0 && subtotalCents >= freeOver;
     var missingForFreeCents = freeOver > 0 ? Math.max(0, freeOver - subtotalCents) : 0;
     return {
+      mode: mode,
       zone: zone,
       feeCents: isFreeUnlocked ? 0 : rawFee,
       isFreeUnlocked: isFreeUnlocked,
@@ -1425,69 +1433,8 @@
     };
   }
 
-  function getWheelStorageKey() {
-    return 'cocina_wheel_v1_' + (state.slug || 'default');
-  }
-
-  function loadWheelState() {
-    try {
-      var raw = localStorage.getItem(getWheelStorageKey());
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch (_err) {
-      return null;
-    }
-  }
-
-  function saveWheelState(record) {
-    try {
-      localStorage.setItem(getWheelStorageKey(), JSON.stringify(record));
-    } catch (_err) {
-      // Ignore storage failures.
-    }
-  }
-
-  function isWheelSpinEligible(store) {
-    var wheel = store && store.promoWheel;
-    if (!wheel || !wheel.enabled || !Array.isArray(wheel.prizes) || wheel.prizes.length < 2) {
-      return false;
-    }
-    var saved = loadWheelState();
-    if (!saved || !saved.spunAt) return true;
-    var cooldownMs = Math.max(1, Number(wheel.cooldownDays) || 7) * 86400000;
-    return Date.now() - saved.spunAt >= cooldownMs;
-  }
-
-  function getActiveSavedWheelPrize(store) {
-    var wheel = store && store.promoWheel;
-    if (!wheel || !wheel.enabled) return null;
-    var saved = loadWheelState();
-    if (!saved || !saved.prize || saved.redeemed || saved.prize.type === 'NONE') return null;
-    var cooldownMs = Math.max(1, Number(wheel.cooldownDays) || 7) * 86400000;
-    if (saved.spunAt && Date.now() - saved.spunAt >= cooldownMs) return null;
-    return saved.prize;
-  }
-
-  function computeActivePromoSummary(store, form, subtotalCents, rawDeliveryFeeCents) {
-    // Explicit coupon takes precedence; otherwise use active wheel prize if won
-    var source = null;
-    var promoObj = null;
-    var minOrderCents = 0;
-
-    if (form.appliedCoupon) {
-      source = 'coupon';
-      promoObj = form.appliedCoupon;
-      minOrderCents = Number(promoObj.minOrderCents) || 0;
-    } else if (form.wheelPrize && form.wheelPrize.type !== 'NONE') {
-      source = 'wheel';
-      promoObj = form.wheelPrize;
-      minOrderCents =
-        store && store.promoWheel && Number(store.promoWheel.minOrderCents) > 0
-          ? Number(store.promoWheel.minOrderCents)
-          : 0;
-    }
-
+  function computeActivePromoSummary(_store, form, subtotalCents, rawDeliveryFeeCents) {
+    var promoObj = form.appliedCoupon || null;
     if (!promoObj) {
       return {
         hasPromo: false,
@@ -1503,12 +1450,13 @@
       };
     }
 
+    var minOrderCents = Number(promoObj.minOrderCents) || 0;
     var minMissingCents = minOrderCents > 0 ? Math.max(0, minOrderCents - subtotalCents) : 0;
     if (minMissingCents > 0) {
       return {
         hasPromo: true,
-        source: source,
-        codeOrLabel: source === 'coupon' ? promoObj.code : promoObj.label,
+        source: 'coupon',
+        codeOrLabel: promoObj.code,
         label: promoObj.label || promoObj.code || 'Promoción',
         type: promoObj.type,
         value: Number(promoObj.value) || 0,
@@ -1539,8 +1487,8 @@
 
     return {
       hasPromo: true,
-      source: source,
-      codeOrLabel: source === 'coupon' ? promoObj.code : promoObj.label,
+      source: 'coupon',
+      codeOrLabel: promoObj.code,
       label: promoObj.label || promoObj.code || 'Promoción',
       type: promoObj.type,
       value: Number(promoObj.value) || 0,
@@ -1551,231 +1499,216 @@
     };
   }
 
-  function renderWheelFab() {
-    if (!els.wheelFab) return;
-    var store = state.snapshot && state.snapshot.store;
-    if (!isCartEnabled() || !store || !store.promoWheel || !store.promoWheel.enabled) {
-      els.wheelFab.classList.add('hidden');
+  function canonicalizeWhatsappOrderBody(rawText) {
+    var rawLines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n');
+    var kept = [];
+    for (var i = 0; i < rawLines.length; i += 1) {
+      var clean = rawLines[i]
+        .replace(/\*/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!clean) continue;
+      if (/^[-─_]{3,}$/.test(clean)) continue;
+      if (/^Ref:\s*#[A-Z0-9_-]+\s*[·•\-]\s*[A-Z0-9]{4,10}$/i.test(clean)) break;
+      if (/^C[oó]digo de sistema/i.test(clean)) break;
+      if (/^\[POS:/i.test(clean)) break;
+      kept.push(clean.normalize('NFC').toLowerCase());
+    }
+    return kept.join('\n');
+  }
+
+  function computeWhatsappOrderSignature(rawText) {
+    var canonical = canonicalizeWhatsappOrderBody(rawText);
+    var h1 = 0x811c9dc5;
+    var h2 = 0x01000193;
+    for (var i = 0; i < canonical.length; i += 1) {
+      var ch = canonical.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= ch ^ ((i + 1) & 0xff);
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    var p1 = (h1 >>> 0).toString(36).toUpperCase().padStart(3, '0').slice(-3);
+    var p2 = (h2 >>> 0).toString(36).toUpperCase().padStart(3, '0').slice(-3);
+    return p1 + p2;
+  }
+
+  function parseCoordsFromGpsUrl(url) {
+    var match = String(url || '').match(/[?&]q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    var lat = Number.parseFloat(match[1]);
+    var lng = Number.parseFloat(match[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return { lat: lat, lng: lng };
+  }
+
+  function loadLeafletAssets() {
+    if (window.L && typeof window.L.map === 'function') {
+      return Promise.resolve(window.L);
+    }
+    if (state.mapPicker.loadingPromise) {
+      return state.mapPicker.loadingPromise;
+    }
+    state.mapPicker.loadingPromise = new Promise(function (resolve, reject) {
+      if (!document.getElementById('leaflet-css-cdn')) {
+        var link = document.createElement('link');
+        link.id = 'leaflet-css-cdn';
+        link.rel = 'stylesheet';
+        link.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(link);
+      }
+      var script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+      script.async = true;
+      script.onload = function () {
+        if (window.L && typeof window.L.map === 'function') {
+          state.mapPicker.loaded = true;
+          resolve(window.L);
+        } else {
+          state.mapPicker.loadingPromise = null;
+          reject(new Error('Leaflet failed to initialize'));
+        }
+      };
+      script.onerror = function () {
+        state.mapPicker.loadingPromise = null;
+        reject(new Error('No se pudo cargar el mapa'));
+      };
+      document.head.appendChild(script);
+    });
+    return state.mapPicker.loadingPromise;
+  }
+
+  function updateMapCoordsDisplay(lat, lng) {
+    state.mapPicker.lat = Number(lat);
+    state.mapPicker.lng = Number(lng);
+    if (els.mapCoords) {
+      els.mapCoords.textContent =
+        'Pin fijado en: ' +
+        state.mapPicker.lat.toFixed(6) +
+        ', ' +
+        state.mapPicker.lng.toFixed(6);
+    }
+  }
+
+  function locateUserOnMap(showErrors) {
+    if (!navigator.geolocation) {
+      if (showErrors) showToast('Tu navegador no soporta GPS');
       return;
     }
-    var activePrize = getActiveSavedWheelPrize(store);
-    var canSpin = isWheelSpinEligible(store);
-    if (!canSpin && !activePrize) {
-      els.wheelFab.classList.add('hidden');
-      return;
+    if (els.mapGpsLocateBtn) {
+      els.mapGpsLocateBtn.disabled = true;
     }
-    if (els.wheelFabLabel) {
-      els.wheelFabLabel.textContent = activePrize
-        ? 'Premio: ' + activePrize.label
-        : 'Gira y gana';
-    }
-    els.wheelFab.classList.toggle('has-prize', Boolean(activePrize));
-    els.wheelFab.classList.remove('hidden');
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        if (els.mapGpsLocateBtn) els.mapGpsLocateBtn.disabled = false;
+        var lat = Number(pos.coords.latitude);
+        var lng = Number(pos.coords.longitude);
+        updateMapCoordsDisplay(lat, lng);
+        if (state.mapPicker.instance) {
+          state.mapPicker.instance.setView([lat, lng], 17, { animate: true });
+        }
+      },
+      function () {
+        if (els.mapGpsLocateBtn) els.mapGpsLocateBtn.disabled = false;
+        if (showErrors) {
+          showToast('No se pudo obtener tu GPS. Mueve el mapa manualmente.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
   }
 
-  function polarToCartesian(cx, cy, r, angleDeg) {
-    var rad = ((angleDeg - 90) * Math.PI) / 180;
-    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-  }
+  function openMapPickerModal(autoLocateIfEmpty) {
+    if (!els.mapPickerModal || !els.mapCanvas) return;
+    var store = (state.snapshot && state.snapshot.store) || {};
+    var existingCoords = parseCoordsFromGpsUrl(state.checkoutForm.gpsUrl);
+    var defaultLat = existingCoords
+      ? existingCoords.lat
+      : typeof store.storeLat === 'number' && Number.isFinite(store.storeLat)
+        ? store.storeLat
+        : 27.0706;
+    var defaultLng = existingCoords
+      ? existingCoords.lng
+      : typeof store.storeLng === 'number' && Number.isFinite(store.storeLng)
+        ? store.storeLng
+        : -109.4437;
 
-  function buildWheelSvg(prizes) {
-    var count = prizes.length;
-    var sliceDeg = 360 / count;
-    var cx = 140;
-    var cy = 140;
-    var r = 132;
-    var parts = [
-      '<svg class="promo-wheel-svg" viewBox="0 0 280 280" width="268" height="268" aria-hidden="true">',
-    ];
+    els.mapPickerModal.classList.remove('hidden');
+    if (els.mapCoords) els.mapCoords.textContent = 'Cargando mapa interactivo...';
 
-    prizes.forEach(function (prize, idx) {
-      var start = idx * sliceDeg;
-      var end = start + sliceDeg;
-      var p1 = polarToCartesian(cx, cy, r, start);
-      var p2 = polarToCartesian(cx, cy, r, end);
-      var largeArc = sliceDeg > 180 ? 1 : 0;
-      var d =
-        'M ' +
-        cx +
-        ' ' +
-        cy +
-        ' L ' +
-        p1.x.toFixed(2) +
-        ' ' +
-        p1.y.toFixed(2) +
-        ' A ' +
-        r +
-        ' ' +
-        r +
-        ' 0 ' +
-        largeArc +
-        ' 1 ' +
-        p2.x.toFixed(2) +
-        ' ' +
-        p2.y.toFixed(2) +
-        ' Z';
-      var fill = sanitizeColor(prize.color, '#0F4C5C');
-      parts.push('<path d="' + d + '" fill="' + escapeHtml(fill) + '" stroke="#ffffff" stroke-width="2" />');
+    loadLeafletAssets()
+      .then(function (L) {
+        if (!state.mapPicker.instance) {
+          var map = L.map(els.mapCanvas, {
+            center: [defaultLat, defaultLng],
+            zoom: existingCoords ? 17 : 14,
+            zoomControl: true,
+          });
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap',
+            maxZoom: 19,
+          }).addTo(map);
+          map.on('move', function () {
+            var c = map.getCenter();
+            updateMapCoordsDisplay(c.lat, c.lng);
+          });
+          map.on('movestart', function () {
+            var pin = els.mapPickerModal && els.mapPickerModal.querySelector('.map-center-pin');
+            if (pin) pin.classList.add('dragging');
+          });
+          map.on('moveend', function () {
+            var pin = els.mapPickerModal && els.mapPickerModal.querySelector('.map-center-pin');
+            if (pin) pin.classList.remove('dragging');
+            var c = map.getCenter();
+            updateMapCoordsDisplay(c.lat, c.lng);
+          });
+          state.mapPicker.instance = map;
+        } else {
+          state.mapPicker.instance.setView([defaultLat, defaultLng], existingCoords ? 17 : 15);
+        }
 
-      var mid = start + sliceDeg / 2;
-      var tp = polarToCartesian(cx, cy, r * 0.63, mid);
-      parts.push(
-        '<text x="' +
-          tp.x.toFixed(1) +
-          '" y="' +
-          tp.y.toFixed(1) +
-          '" fill="#ffffff" font-size="11.5" font-weight="800" text-anchor="middle" dominant-baseline="middle" transform="rotate(' +
-          (mid - 90).toFixed(1) +
-          ' ' +
-          tp.x.toFixed(1) +
-          ' ' +
-          tp.y.toFixed(1) +
-          ')">' +
-          escapeHtml(String(prize.label || '').slice(0, 15)) +
-          '</text>',
-      );
-    });
+        updateMapCoordsDisplay(defaultLat, defaultLng);
+        setTimeout(function () {
+          if (state.mapPicker.instance) {
+            state.mapPicker.instance.invalidateSize();
+          }
+        }, 120);
 
-    parts.push('<circle cx="140" cy="140" r="24" fill="#ffffff" stroke="#e5e7eb" stroke-width="3" />');
-    parts.push('<circle cx="140" cy="140" r="9" fill="var(--primary)" />');
-    parts.push('</svg>');
-    return parts.join('');
-  }
-
-  function renderWheelModal() {
-    var store = state.snapshot && state.snapshot.store;
-    var wheel = store && store.promoWheel;
-    if (!wheel || !els.wheelModalBody) return;
-
-    if (els.wheelModalTitle) {
-      els.wheelModalTitle.textContent = wheel.title || '¡Gira y gana!';
-    }
-    if (els.wheelModalSub) {
-      els.wheelModalSub.textContent =
-        wheel.minOrderCents > 0
-          ? 'Válido en pedidos desde ' + formatCents(wheel.minOrderCents) + ' · 1 giro cada ' + (wheel.cooldownDays || 7) + ' días'
-          : 'Prueba tu suerte y aplica tu beneficio directo al carrito';
-    }
-
-    var activePrize = getActiveSavedWheelPrize(store);
-    var canSpin = isWheelSpinEligible(store);
-    var resultPrize = state.wheelLastResult || activePrize;
-
-    var resultHtml = '';
-    if (resultPrize && !state.wheelSpinning) {
-      var won = resultPrize.type !== 'NONE';
-      resultHtml =
-        '<div class="wheel-result-card' +
-        (won ? ' won' : '') +
-        '">' +
-        '<div class="wheel-result-badge">' +
-        (won ? '¡FELICIDADES! GANASTE' : '¡CASI LO LOGRAS!') +
-        '</div>' +
-        '<div class="wheel-result-label">' +
-        escapeHtml(resultPrize.label) +
-        '</div>' +
-        (won
-          ? '<p class="wheel-result-note">' +
-            (wheel.minOrderCents > 0
-              ? 'Se aplica automáticamente en tu carrito al juntar ' + formatCents(wheel.minOrderCents) + '.'
-              : 'Ya quedó guardado y se aplicará automáticamente en tu carrito.') +
-            '</p>' +
-            '<button type="button" class="btn btn-primary" id="wheel-use-prize-btn">Usar premio en mi pedido</button>'
-          : '<p class="wheel-result-note">Vuelve en unos días para intentarlo de nuevo.</p>') +
-        '</div>';
-    }
-
-    els.wheelModalBody.innerHTML =
-      '<div class="wheel-stage">' +
-      '<div class="wheel-pointer" aria-hidden="true"></div>' +
-      '<div id="promo-wheel-rotator" class="promo-wheel-rotator" style="transform:rotate(' +
-      state.wheelRotationDeg.toFixed(1) +
-      'deg)">' +
-      buildWheelSvg(wheel.prizes) +
-      '</div>' +
-      '</div>' +
-      resultHtml +
-      (canSpin && !resultPrize
-        ? '<button type="button" class="btn btn-primary wheel-spin-btn" id="wheel-spin-btn"' +
-          (state.wheelSpinning ? ' disabled' : '') +
-          '>' +
-          ICONS.gift(17) +
-          '<span>' +
-          (state.wheelSpinning ? 'Girando...' : '¡Girar ruleta!') +
-          '</span></button>'
-        : '');
-  }
-
-  function openWheelModal() {
-    var store = state.snapshot && state.snapshot.store;
-    if (!store || !store.promoWheel || !store.promoWheel.enabled || !els.wheelModal) return;
-    state.wheelLastResult = getActiveSavedWheelPrize(store);
-    renderWheelModal();
-    els.wheelModal.classList.remove('hidden');
-    document.body.classList.add('modal-open');
-  }
-
-  function handleSpinWheel() {
-    var store = state.snapshot && state.snapshot.store;
-    var wheel = store && store.promoWheel;
-    if (!wheel || state.wheelSpinning || !isWheelSpinEligible(store)) return;
-
-    var prizes = wheel.prizes || [];
-    if (prizes.length < 2) return;
-
-    // Weighted random selection
-    var totalWeight = prizes.reduce(function (sum, p) {
-      return sum + Math.max(1, Number(p.weight) || 10);
-    }, 0);
-    var r = Math.random() * totalWeight;
-    var winningIdx = 0;
-    for (var i = 0; i < prizes.length; i += 1) {
-      r -= Math.max(1, Number(prizes[i].weight) || 10);
-      if (r <= 0) {
-        winningIdx = i;
-        break;
-      }
-    }
-
-    var winner = prizes[winningIdx];
-    var sliceDeg = 360 / prizes.length;
-    var centerAngle = winningIdx * sliceDeg + sliceDeg / 2;
-    // Land top pointer (0 deg) right on centerAngle
-    var targetOffset = (360 - centerAngle) % 360;
-    var jitter = (Math.random() - 0.5) * (sliceDeg * 0.45);
-    var baseSpins = 360 * 5;
-    var currentMod = state.wheelRotationDeg % 360;
-    var delta = baseSpins + ((targetOffset - currentMod + 360) % 360) + jitter;
-
-    state.wheelSpinning = true;
-    state.wheelLastResult = null;
-    renderWheelModal();
-
-    requestAnimationFrame(function () {
-      state.wheelRotationDeg += delta;
-      var rotator = document.getElementById('promo-wheel-rotator');
-      if (rotator) {
-        rotator.style.transform = 'rotate(' + state.wheelRotationDeg.toFixed(1) + 'deg)';
-      }
-    });
-
-    setTimeout(function () {
-      state.wheelSpinning = false;
-      state.wheelLastResult = winner;
-      saveWheelState({
-        spunAt: Date.now(),
-        prize: winner,
-        redeemed: winner.type === 'NONE',
+        if (autoLocateIfEmpty && !existingCoords) {
+          locateUserOnMap(false);
+        }
+      })
+      .catch(function () {
+        els.mapPickerModal.classList.add('hidden');
+        if (!navigator.geolocation) {
+          showToast('No se pudo cargar el mapa ni acceder al GPS.');
+          return;
+        }
+        state.checkoutForm.gpsLoading = true;
+        renderCartModal();
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            var lat = Number(pos.coords.latitude).toFixed(6);
+            var lng = Number(pos.coords.longitude).toFixed(6);
+            state.checkoutForm.gpsUrl = 'https://maps.google.com/?q=' + lat + ',' + lng;
+            state.checkoutForm.gpsLoading = false;
+            renderCartModal();
+            showToast('Ubicación GPS adjunta al pedido');
+          },
+          function () {
+            state.checkoutForm.gpsLoading = false;
+            renderCartModal();
+            showToast('No se pudo obtener tu ubicación. Revisa los permisos.');
+          },
+          { enableHighAccuracy: true, timeout: 10000 },
+        );
       });
-      if (winner.type !== 'NONE') {
-        state.checkoutForm.wheelPrize = winner;
-        showToast('¡Ganaste: ' + winner.label + '!');
-      } else {
-        showToast('¡Casi! Gracias por participar');
-      }
-      renderWheelFab();
-      renderWheelModal();
-    }, 4300);
+  }
+
+  function closeMapPickerModal() {
+    if (els.mapPickerModal) {
+      els.mapPickerModal.classList.add('hidden');
+    }
   }
 
   function buildPosImportPayload(orderRef, form, cartItems, deliverySummary, promoSummary) {
@@ -2028,6 +1961,9 @@
       if (!state.checkoutForm.deliveryZoneId && savedProfile.deliveryZoneId) {
         state.checkoutForm.deliveryZoneId = savedProfile.deliveryZoneId;
       }
+      if (!state.checkoutForm.gpsUrl && savedProfile.gpsUrl) {
+        state.checkoutForm.gpsUrl = savedProfile.gpsUrl;
+      }
       if (
         savedProfile.paymentMethod === 'efectivo' ||
         savedProfile.paymentMethod === 'tarjeta' ||
@@ -2057,8 +1993,6 @@
     els.appContent.classList.remove('hidden');
     els.demoBanner.classList.toggle('hidden', !isDemo);
 
-    state.checkoutForm.wheelPrize = getActiveSavedWheelPrize(snapshot.store);
-
     renderHero();
     renderCategoryBar();
     renderRepeatOrderBanner();
@@ -2066,7 +2000,6 @@
     renderCombosSpotlight();
     renderCatalog();
     renderCartBar();
-    renderWheelFab();
   }
 
   function showError(title, message) {
@@ -3121,6 +3054,15 @@
   }
 
   function closeModals(forceCloseAll) {
+    if (
+      !forceCloseAll &&
+      els.mapPickerModal &&
+      !els.mapPickerModal.classList.contains('hidden')
+    ) {
+      closeMapPickerModal();
+      return;
+    }
+
     var wasEditingCartLine =
       !forceCloseAll &&
       Boolean(
@@ -3131,7 +3073,7 @@
 
     els.productModal.classList.add('hidden');
     els.cartModal.classList.add('hidden');
-    if (els.wheelModal) els.wheelModal.classList.add('hidden');
+    closeMapPickerModal();
     document.body.classList.remove('modal-open');
     state.activeProduct = null;
     state.modalDraft = null;
@@ -4140,6 +4082,7 @@
     }
     if (
       form.orderType === 'delivery' &&
+      getStoreDeliveryFeeMode(store) === 'ZONES_OR_FIXED' &&
       Array.isArray(store.deliveryZones) &&
       store.deliveryZones.length > 0 &&
       !getSelectedDeliveryZone(store, form)
@@ -4547,6 +4490,7 @@
     var freeDeliveryProgressHtml = '';
     if (
       form.orderType === 'delivery' &&
+      deliverySummary.mode !== 'EXTERNAL_COURIER' &&
       typeof store.freeDeliveryOverCents === 'number' &&
       store.freeDeliveryOverCents > 0
     ) {
@@ -4595,7 +4539,10 @@
 
     var extraFieldsHtml = '';
     if (form.orderType === 'delivery') {
-      var zones = Array.isArray(store.deliveryZones) ? store.deliveryZones : [];
+      var zones =
+        deliverySummary.mode === 'ZONES_OR_FIXED' && Array.isArray(store.deliveryZones)
+          ? store.deliveryZones
+          : [];
       if (zones.length > 0) {
         extraFieldsHtml +=
           '<div class="field field-checkout' +
@@ -4671,17 +4618,23 @@
         (form.gpsUrl
           ? '<span class="gps-attached-pill">' +
             ICONS.mapPin(13) +
-            '<span>Ubicación GPS adjunta</span>' +
+            '<span>Ubicación fijada en mapa</span>' +
+            '<button type="button" class="gps-edit-btn" id="open-map-picker-btn">Mover pin</button>' +
             '<button type="button" class="gps-clear-btn" id="clear-gps-btn" aria-label="Quitar GPS">&times;</button>' +
             '</span>'
-          : '<button type="button" class="gps-btn" id="capture-gps-btn"' +
+          : '<button type="button" class="gps-btn" id="open-map-picker-btn"' +
             (form.gpsLoading ? ' disabled' : '') +
             '>' +
-            ICONS.navigation(13) +
+            ICONS.mapPin(13) +
             '<span>' +
-            (form.gpsLoading ? 'Obteniendo ubicación...' : 'Adjuntar mi ubicación (GPS)') +
+            (form.gpsLoading ? 'Obteniendo ubicación...' : 'Ubicar en el mapa / Mi GPS') +
             '</span></button>') +
         '</div>' +
+        (deliverySummary.mode === 'CONFIRM_AT_POS' && !deliverySummary.isFreeUnlocked
+          ? '<div class="delivery-mode-hint">El costo de envío se confirma al recibir tu pedido según tu ubicación.</div>'
+          : deliverySummary.mode === 'EXTERNAL_COURIER'
+            ? '<div class="delivery-mode-hint">El envío lo cobra directamente el repartidor al entregar.</div>'
+            : '') +
         '</div>' +
         '<div class="field field-checkout">' +
         '<label for="checkout-references">Referencias (opcional)</label>' +
@@ -4929,15 +4882,27 @@
     }
 
     var deliveryRowHtml = '';
-    if (form.orderType === 'delivery' && deliverySummary.zone) {
-      deliveryRowHtml =
-        '<div class="summary-sub-row"><span>Envío (' +
-        escapeHtml(deliverySummary.zone.name) +
-        ')</span><span>' +
-        (effectiveDeliveryFeeCents > 0
-          ? escapeHtml(formatCents(effectiveDeliveryFeeCents))
-          : 'Gratis') +
-        '</span></div>';
+    if (form.orderType === 'delivery') {
+      if (deliverySummary.mode === 'EXTERNAL_COURIER') {
+        deliveryRowHtml =
+          '<div class="summary-sub-row"><span>Envío</span><span>Lo cobra el repartidor</span></div>';
+      } else if (deliverySummary.mode === 'CONFIRM_AT_POS') {
+        deliveryRowHtml =
+          '<div class="summary-sub-row"><span>Envío</span><span>' +
+          (deliverySummary.isFreeUnlocked || promoSummary.grantsFreeDelivery
+            ? 'Gratis'
+            : 'Por confirmar') +
+          '</span></div>';
+      } else if (deliverySummary.zone) {
+        deliveryRowHtml =
+          '<div class="summary-sub-row"><span>Envío (' +
+          escapeHtml(deliverySummary.zone.name) +
+          ')</span><span>' +
+          (effectiveDeliveryFeeCents > 0
+            ? escapeHtml(formatCents(effectiveDeliveryFeeCents))
+            : 'Gratis') +
+          '</span></div>';
+      }
     }
 
     els.cartModalFooter.innerHTML =
@@ -5006,26 +4971,29 @@
     }
 
     var lines = [];
-    lines.push('*PEDIDO WEB #' + orderRef + '* — ' + store.name);
-    lines.push('Tipo: ' + orderLabel);
+    lines.push('*PEDIDO WEB #' + orderRef + '*');
+    lines.push(store.name);
+    lines.push('');
+
+    var entregaLine = orderLabel;
     if (form.scheduleMode === 'scheduled' && form.scheduledSlot) {
       var schMin = parseHhmmToMinutes(form.scheduledSlot);
-      lines.push(
-        'Entrega: AGENDADO ' +
-          (schMin !== null ? formatMinutesTo12h(schMin) : form.scheduledSlot),
-      );
+      entregaLine +=
+        ' · AGENDADO ' +
+        (schMin !== null ? formatMinutesTo12h(schMin) : form.scheduledSlot);
     }
-    lines.push('Cliente: ' + form.customerName.trim());
+    lines.push('*Entrega:* ' + entregaLine);
+    lines.push('*Cliente:* ' + form.customerName.trim());
     if (form.customerPhone && form.customerPhone.trim()) {
-      lines.push('Tel: ' + form.customerPhone.trim());
+      lines.push('*Tel:* ' + form.customerPhone.trim());
     }
     if (form.orderType === 'delivery') {
       if (deliverySummary.zone) {
         lines.push(
-          'Colonia: ' +
+          '*Colonia:* ' +
             deliverySummary.zone.name +
-            (deliverySummary.feeCents > 0
-              ? ' (+' + formatCents(deliverySummary.feeCents) + ')'
+            (effectiveDeliveryFeeCents > 0
+              ? ' (+' + formatCents(effectiveDeliveryFeeCents) + ')'
               : ' (Envío gratis)'),
         );
       }
@@ -5033,15 +5001,17 @@
       if (form.references && form.references.trim()) {
         dirLine += ' (' + form.references.trim() + ')';
       }
-      lines.push('Dir: ' + dirLine);
+      lines.push('*Dirección:* ' + dirLine);
       if (form.gpsUrl) {
-        lines.push('Ubicación: ' + form.gpsUrl);
+        lines.push('*Mapa:* ' + form.gpsUrl);
       }
     }
-    lines.push('Pago: ' + paymentLabel);
-    lines.push('---');
+    lines.push('*Pago:* ' + paymentLabel);
+    lines.push('');
+    lines.push('*Pedido:*');
 
-    state.cart.forEach(function (item) {
+    state.cart.forEach(function (item, itemIdx) {
+      if (itemIdx > 0) lines.push('');
       var variantText = item.variantName ? ' (' + item.variantName + ')' : '';
       lines.push(
         '• ' +
@@ -5071,46 +5041,46 @@
       }
     });
 
-    lines.push('---');
+    lines.push('');
     if (promoSummary.hasPromo && promoSummary.minMissingCents === 0) {
-      var promoPrefix = promoSummary.source === 'wheel' ? 'Premio ruleta: ' : 'Promo: ';
       lines.push(
-        promoPrefix +
+        '*Cupón:* ' +
           promoSummary.codeOrLabel +
           (promoSummary.discountCents > 0
             ? ' (-' + formatCents(promoSummary.discountCents) + ')'
             : ' (' + promoSummary.label + ')'),
       );
     }
-    if (form.orderType === 'delivery' && deliverySummary.zone) {
-      lines.push(
-        'Envío (' +
-          deliverySummary.zone.name +
-          '): ' +
-          (effectiveDeliveryFeeCents > 0 ? formatCents(effectiveDeliveryFeeCents) : 'Gratis'),
-      );
+    if (form.orderType === 'delivery') {
+      if (deliverySummary.mode === 'EXTERNAL_COURIER') {
+        lines.push('*Envío:* Lo cobra el repartidor');
+      } else if (deliverySummary.mode === 'CONFIRM_AT_POS') {
+        lines.push(
+          '*Envío:* ' +
+            (deliverySummary.isFreeUnlocked || promoSummary.grantsFreeDelivery
+              ? 'Gratis'
+              : 'Por confirmar'),
+        );
+      } else if (deliverySummary.zone) {
+        lines.push(
+          '*Envío (' +
+            deliverySummary.zone.name +
+            '):* ' +
+            (effectiveDeliveryFeeCents > 0 ? formatCents(effectiveDeliveryFeeCents) : 'Gratis'),
+        );
+      } else if (deliverySummary.isFreeUnlocked || promoSummary.grantsFreeDelivery) {
+        lines.push('*Envío:* Gratis');
+      }
     }
     if (form.notes.trim()) {
-      lines.push('Notas: ' + form.notes.trim());
+      lines.push('*Notas:* ' + form.notes.trim());
     }
-    lines.push('*Total estimado: ' + formatCents(grandTotalCents) + '*');
+    lines.push('*Total estimado:* ' + formatCents(grandTotalCents));
 
-    var posPayload = buildPosImportPayload(
-      orderRef,
-      form,
-      state.cart,
-      {
-        zone: deliverySummary.zone,
-        feeCents: effectiveDeliveryFeeCents,
-      },
-      promoSummary,
-    );
-    var encodedPos = encodeBase64Url(JSON.stringify(posPayload));
-    if (encodedPos) {
-      lines.push('---');
-      lines.push('Código de sistema (no borrar):');
-      lines.push('[POS:' + encodedPos + ']');
-    }
+    var bodyForSig = lines.join('\n');
+    var integrityCode = computeWhatsappOrderSignature(bodyForSig);
+    lines.push('');
+    lines.push('Ref: #' + orderRef + ' · ' + integrityCode);
 
     var waMessage = lines.join('\n');
     var waUrl = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(waMessage);
@@ -5118,16 +5088,6 @@
     // Save customer profile and last order for 1-click repeat before clearing cart.
     saveCustomerProfile();
     saveLastOrder(state.cart, totals.totalCents, totals.count);
-
-    // Mark wheel prize as redeemed if used
-    if (promoSummary.source === 'wheel' && promoSummary.minMissingCents === 0) {
-      var savedWheel = loadWheelState();
-      if (savedWheel) {
-        savedWheel.redeemed = true;
-        saveWheelState(savedWheel);
-      }
-      form.wheelPrize = null;
-    }
 
     // Always clear the cart after sending so the next order starts clean.
     state.cart = [];
@@ -5149,7 +5109,6 @@
 
     renderRepeatOrderBanner();
     renderCartBar();
-    renderWheelFab();
     renderFeaturedPromo();
     renderCombosSpotlight();
     renderCatalog();
@@ -5250,23 +5209,27 @@
 
     els.cartBarBtn.addEventListener('click', openCartModal);
 
-    if (els.wheelFab) {
-      els.wheelFab.addEventListener('click', openWheelModal);
+    if (els.mapGpsLocateBtn) {
+      els.mapGpsLocateBtn.addEventListener('click', function () {
+        locateUserOnMap(true);
+      });
     }
 
-    if (els.wheelModalBody) {
-      els.wheelModalBody.addEventListener('click', function (evt) {
-        if (evt.target.closest('#wheel-spin-btn')) {
-          handleSpinWheel();
-          return;
-        }
-        if (evt.target.closest('#wheel-use-prize-btn')) {
-          closeModals(true);
-          if (state.cart.length > 0) {
-            openCartModal();
-          } else {
-            showToast('Premio guardado — agrega platillos para usarlo');
-          }
+    if (els.confirmMapPinBtn) {
+      els.confirmMapPinBtn.addEventListener('click', function () {
+        if (
+          typeof state.mapPicker.lat === 'number' &&
+          typeof state.mapPicker.lng === 'number'
+        ) {
+          state.checkoutForm.gpsUrl =
+            'https://maps.google.com/?q=' +
+            state.mapPicker.lat.toFixed(6) +
+            ',' +
+            state.mapPicker.lng.toFixed(6);
+          saveCustomerProfile();
+          closeMapPickerModal();
+          renderCartModal();
+          showToast('Ubicación confirmada en el mapa');
         }
       });
     }
@@ -5274,14 +5237,18 @@
     document.addEventListener('click', function (evt) {
       var closeTrigger = evt.target.closest('[data-close-modal]');
       if (closeTrigger) {
-        closeModals();
+        if (closeTrigger.getAttribute('data-close-modal') === 'map') {
+          closeMapPickerModal();
+        } else {
+          closeModals();
+        }
         return;
       }
-      if (
-        evt.target === els.productModal ||
-        evt.target === els.cartModal ||
-        evt.target === els.wheelModal
-      ) {
+      if (evt.target === els.mapPickerModal) {
+        closeMapPickerModal();
+        return;
+      }
+      if (evt.target === els.productModal || evt.target === els.cartModal) {
         closeModals();
       }
     });
@@ -5647,29 +5614,8 @@
         return;
       }
 
-      if (evt.target.closest('#capture-gps-btn')) {
-        if (!navigator.geolocation) {
-          showToast('Tu navegador no soporta ubicación GPS');
-          return;
-        }
-        state.checkoutForm.gpsLoading = true;
-        renderCartModal();
-        navigator.geolocation.getCurrentPosition(
-          function (pos) {
-            var lat = Number(pos.coords.latitude).toFixed(6);
-            var lng = Number(pos.coords.longitude).toFixed(6);
-            state.checkoutForm.gpsUrl = 'https://maps.google.com/?q=' + lat + ',' + lng;
-            state.checkoutForm.gpsLoading = false;
-            renderCartModal();
-            showToast('Ubicación GPS adjunta al pedido');
-          },
-          function () {
-            state.checkoutForm.gpsLoading = false;
-            renderCartModal();
-            showToast('No se pudo obtener tu ubicación. Revisa los permisos.');
-          },
-          { enableHighAccuracy: true, timeout: 10000 },
-        );
+      if (evt.target.closest('#open-map-picker-btn')) {
+        openMapPickerModal(true);
         return;
       }
 

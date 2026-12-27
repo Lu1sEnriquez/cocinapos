@@ -50,9 +50,12 @@ export interface OnlineMenuStore {
     allowScheduledOrders: boolean;
     days: Record<string, { open: boolean; from: string; to: string }>;
   } | null;
+  deliveryFeeMode?: 'ZONES_OR_FIXED' | 'CONFIRM_AT_POS' | 'EXTERNAL_COURIER';
   deliveryZones?: { id: string; name: string; feeCents: number }[];
   freeDeliveryOverCents?: number | null;
   minDeliveryOrderCents?: number | null;
+  storeLat?: number | null;
+  storeLng?: number | null;
   bankTransfer?: {
     enabled: boolean;
     bankName: string;
