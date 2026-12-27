@@ -1,12 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   ClipboardPaste,
   ExternalLink,
+  FileText,
   MapPin,
+  MessageCircle,
   Minus,
+  Pencil,
   Phone,
   Plus,
   ShoppingBag,
@@ -14,9 +18,10 @@ import {
   Trash2,
   Truck,
   User,
+  UtensilsCrossed,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -31,19 +36,36 @@ import {
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedCustomer, TaqueriaCatalogSnapshot } from '@/data/seed/taqueriaSeed';
-import type {
-  OnlineMenuCoupon,
-  OnlineMenuDeliveryFeeMode,
+import {
+  buildComboOrderItems,
+  resolveEffectiveModifiers,
+  type ComboSlotSelection,
+  type GroupModifierInput,
+} from '@/domain/combos/builder';
+import {
+  sanitizeWhatsappPhone,
+  type OnlineMenuCoupon,
+  type OnlineMenuDeliveryFeeMode,
+  type OnlineMenuDeliveryZone,
 } from '@/domain/online-menu/onlineMenu';
 import {
+  buildWhatsappCorrectionReplyMessage,
+  buildWhatsappImportAudit,
+  buildWhatsappReplyUrl,
   parseWhatsappOrderMessage,
   type ParsedWhatsappImportItem,
   type ParsedWhatsappOrder,
 } from '@/domain/online-menu/whatsappImport';
+import { resolveVariantConfig } from '@/domain/pricing/calculator';
+import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
+import type { OrderItemDraft } from '@/domain/types';
 import type { ImportWhatsappOrderParams } from '@/store/usePosStore';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
+import { resolveProductImageSource } from '@/utils/productImage';
+import { ComboBuilderModal } from './ComboBuilderModal';
+import { EditOrderItemModal } from './EditOrderItemModal';
 
 interface WhatsappImportModalProps {
   visible: boolean;
@@ -51,7 +73,10 @@ interface WhatsappImportModalProps {
   customers: readonly SeedCustomer[];
   orders: readonly PersistedOrderRecord[];
   coupons?: readonly OnlineMenuCoupon[];
+  deliveryZones?: readonly OnlineMenuDeliveryZone[];
   deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
+  freeDeliveryOverCents?: number | null;
+  storeName?: string;
   hasActiveOrderWithItems: boolean;
   activeOrderTitle?: string;
   onClose: () => void;
@@ -60,6 +85,169 @@ interface WhatsappImportModalProps {
     orderDisplayNumber: string;
     customerAction: 'CREATED' | 'UPDATED' | 'MATCHED' | 'NONE';
   }>;
+}
+
+interface ItemDetailEditOverride {
+  variantId: string;
+  variantName: string | null;
+  quantity: number;
+  notes: string | null;
+  modifierInputs: GroupModifierInput[];
+  comboSlotSelections: ComboSlotSelection[] | null;
+  modifierSummaryLines: string[];
+  unitPriceCents: number;
+}
+
+function buildVariantLabelFromVariant(
+  option1?: string | null,
+  option2?: string | null
+): string | null {
+  const parts = [option1, option2]
+    .map((p) => (p ?? '').trim())
+    .filter((p) => p.length > 0 && p.toLowerCase() !== 'estándar');
+  return parts.length > 0 ? parts.join(' / ') : null;
+}
+
+function buildComboSummaryLinesFromSelections(
+  catalog: TaqueriaCatalogSnapshot,
+  comboProductId: string,
+  slotSelections: readonly ComboSlotSelection[]
+): string[] {
+  const slots = catalog.comboSlots
+    .filter((s) => s.comboProductId === comboProductId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const productsById = new Map(catalog.products.map((p) => [p.product.id, p]));
+  const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+  const modsById = new Map(catalog.modifiers.map((m) => [m.id, m]));
+  const selBySlot = new Map(slotSelections.map((s) => [s.slotId, s]));
+  const lines: string[] = [];
+
+  for (const slot of slots) {
+    const sel = selBySlot.get(slot.id);
+    if (!sel || sel.picks.length === 0) continue;
+    const summarizePick = (pick: ComboSlotSelection['picks'][number]) => {
+      const variant = variantsById.get(pick.variantId);
+      const prod = variant ? productsById.get(variant.productId) : undefined;
+      const vLabel = variant
+        ? buildVariantLabelFromVariant(variant.option1Value, variant.option2Value)
+        : null;
+      const baseName = prod?.product.name ?? 'Opción';
+      const optName = vLabel ? `${baseName} (${vLabel})` : baseName;
+      const modNames = (pick.modifierInputs ?? [])
+        .flatMap((g) => g.selections)
+        .map((s) => modsById.get(s.modifierId)?.name)
+        .filter((n): n is string => Boolean(n));
+      return modNames.length > 0 ? `${optName} (${modNames.join(', ')})` : optName;
+    };
+
+    if (sel.mode === 'GROUPED_IDENTICAL') {
+      const qtyPrefix = slot.requiredQty > 1 ? `${slot.requiredQty}x ` : '';
+      lines.push(`${slot.name}: ${qtyPrefix}${summarizePick(sel.picks[0])}`);
+    } else {
+      const parts = sel.picks.map((p, idx) => `#${idx + 1} ${summarizePick(p)}`);
+      lines.push(`${slot.name}: ${parts.join(' · ')}`);
+    }
+  }
+  return lines;
+}
+
+function buildDraftOrderItemForSingleEdit(
+  item: ParsedWhatsappImportItem & { effectiveQty: number },
+  catalog: TaqueriaCatalogSnapshot
+): OrderItemDraft | null {
+  if (!item.productId || !item.variantId) return null;
+  const attachedGroupIds = catalog.productModifierGroups
+    .filter((l) => l.productId === item.productId)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((l) => l.modifierGroupId);
+  let seq = 0;
+  const modifiers = resolveEffectiveModifiers({
+    orderItemId: item.key,
+    itemQuantity: item.effectiveQty,
+    attachedGroupIds,
+    modifierGroups: catalog.modifierGroups,
+    modifiers: catalog.modifiers,
+    groupInputs: item.modifierInputs,
+    idGenerator: () => `wa-mod-${++seq}`,
+  });
+  return {
+    id: item.key,
+    orderId: 'wa-preview',
+    kitchenBatchId: null,
+    parentItemId: null,
+    comboSlotId: null,
+    productId: item.productId,
+    variantId: item.variantId,
+    stationId: null,
+    productNameSnapshot: item.productName,
+    variantNameSnapshot: item.variantName,
+    seatNumber: 1,
+    courseNumber: 1,
+    quantity: item.effectiveQty,
+    unitPriceCents: item.recalculatedUnitPriceCents,
+    allocatedPriceCents: item.recalculatedUnitPriceCents * item.effectiveQty,
+    unitCostCents: 0,
+    discountCents: 0,
+    taxCents: 0,
+    totalCents: item.recalculatedUnitPriceCents * item.effectiveQty,
+    prepMinutes: 0,
+    prepStatus: 'DRAFT',
+    fireAt: null,
+    startedAt: null,
+    readyAt: null,
+    servedAt: null,
+    notes: item.notes,
+    hasAllergy: modifiers.some((m) => m.isAllergy),
+    voidReason: null,
+    voidedBy: null,
+    voidedAt: null,
+    modifiers,
+  };
+}
+
+function buildDraftOrderItemsForComboEdit(
+  item: ParsedWhatsappImportItem & { effectiveQty: number },
+  catalog: TaqueriaCatalogSnapshot,
+  diningOptionId: string | null
+): { parent: OrderItemDraft; children: OrderItemDraft[] } | null {
+  if (!item.productId || !item.variantId || !item.comboSlotSelections) return null;
+  const comboMeta = catalog.products.find((p) => p.product.id === item.productId);
+  const comboVariant = catalog.variants.find((v) => v.id === item.variantId);
+  if (!comboMeta || !comboVariant) return null;
+
+  const productsById = new Map(catalog.products.map((p) => [p.product.id, p.product]));
+  const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+  const modGroupsByProduct = new Map<string, string[]>();
+  for (const link of catalog.productModifierGroups) {
+    const list = modGroupsByProduct.get(link.productId) ?? [];
+    list.push(link.modifierGroupId);
+    modGroupsByProduct.set(link.productId, list);
+  }
+  let seq = 0;
+  try {
+    const built = buildComboOrderItems({
+      orderId: 'wa-preview',
+      storeId: catalog.storeId,
+      diningOptionId,
+      comboProduct: comboMeta.product,
+      comboVariant,
+      comboQuantity: item.effectiveQty,
+      notes: item.notes,
+      slots: catalog.comboSlots.filter((s) => s.comboProductId === item.productId),
+      slotOptions: catalog.comboSlotOptions,
+      slotSelections: item.comboSlotSelections,
+      productsById,
+      variantsById,
+      overrides: catalog.overrides,
+      modifierGroupIdsByProductId: modGroupsByProduct,
+      modifierGroups: catalog.modifierGroups,
+      modifiers: catalog.modifiers,
+      idGenerator: () => `wa-cmb-${++seq}`,
+    });
+    return { parent: built.parentItem, children: built.childItems };
+  } catch {
+    return null;
+  }
 }
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -73,7 +261,10 @@ function WhatsappImportContent({
   customers,
   orders,
   coupons = [],
+  deliveryZones = [],
   deliveryFeeMode = 'ZONES_OR_FIXED',
+  freeDeliveryOverCents = null,
+  storeName,
   hasActiveOrderWithItems,
   activeOrderTitle,
   onClose,
@@ -84,35 +275,177 @@ function WhatsappImportContent({
   const isFullScreen = width < 780;
 
   const [rawText, setRawText] = useState('');
+  const [showRawEditor, setShowRawEditor] = useState(false);
+  const [autoDetectedFromClipboard, setAutoDetectedFromClipboard] = useState(false);
   const [targetMode, setTargetMode] = useState<'NEW_ORDER' | 'APPEND_ACTIVE'>(
     'NEW_ORDER'
   );
   const [excludedKeys, setExcludedKeys] = useState<Record<string, boolean>>({});
   const [qtyOverrides, setQtyOverrides] = useState<Record<string, number>>({});
+  const [itemDetailEdits, setItemDetailEdits] = useState<
+    Record<string, ItemDetailEditOverride>
+  >({});
+  const [editingItemKey, setEditingItemKey] = useState<string | null>(null);
   const [deliveryFeeOverrideInput, setDeliveryFeeOverrideInput] = useState<string | null>(null);
   const [externalCourierOverride, setExternalCourierOverride] = useState<boolean | null>(null);
+  const [manualFreeDeliveryOverride, setManualFreeDeliveryOverride] = useState<boolean | null>(null);
+  const [selectedZoneOverrideId, setSelectedZoneOverrideId] = useState<string | null>(null);
+  const [manualPhoneInput, setManualPhoneInput] = useState<string | null>(null);
+  const [editingPhone, setEditingPhone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
 
-  const parsed: ParsedWhatsappOrder | null = useMemo(
-    () => parseWhatsappOrderMessage(rawText, catalog, customers, orders, coupons),
-    [rawText, catalog, customers, orders, coupons]
+  const resetLocalOverrides = () => {
+    setExcludedKeys({});
+    setQtyOverrides({});
+    setItemDetailEdits({});
+    setEditingItemKey(null);
+    setDeliveryFeeOverrideInput(null);
+    setExternalCourierOverride(null);
+    setManualFreeDeliveryOverride(null);
+    setSelectedZoneOverrideId(null);
+    setManualPhoneInput(null);
+    setEditingPhone(false);
+  };
+
+  // Auto-read clipboard on modal mount when it looks like a WhatsApp order
+  useEffect(() => {
+    let cancelled = false;
+    const tryAutoPaste = async () => {
+      try {
+        let clipText = '';
+        if (Platform.OS === 'web') {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+            clipText = await navigator.clipboard.readText();
+          }
+        } else {
+          clipText = await Clipboard.getStringAsync();
+        }
+        if (cancelled || !clipText || !clipText.trim()) return;
+        const looksLikeOrder =
+          /PEDIDO\s+WEB\s+#/i.test(clipText) ||
+          /\[POS:/i.test(clipText) ||
+          /Ref:\s*#[A-Z0-9_-]+\s*[·•\-]\s*[A-Z0-9]{4,10}/i.test(clipText) ||
+          /(?:^|\n)[•*\-]?\s*\d+\s*[xX×]\s+\S+/m.test(clipText);
+        if (looksLikeOrder) {
+          setRawText(clipText);
+          setAutoDetectedFromClipboard(true);
+          setShowRawEditor(false);
+        }
+      } catch {
+        // Silent — user can tap "Pegar del portapapeles" manually
+      }
+    };
+    void tryAutoPaste();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activeDeliveryZones = useMemo(
+    () =>
+      deliveryZones.filter(
+        (z) => (z as OnlineMenuDeliveryZone & { isActive?: boolean }).isActive !== false
+      ),
+    [deliveryZones]
   );
+
+  const parsed: ParsedWhatsappOrder | null = useMemo(
+    () =>
+      parseWhatsappOrderMessage(rawText, catalog, customers, orders, coupons, {
+        deliveryZones: activeDeliveryZones,
+        deliveryFeeMode,
+        freeDeliveryOverCents,
+      }),
+    [
+      rawText,
+      catalog,
+      customers,
+      orders,
+      coupons,
+      activeDeliveryZones,
+      deliveryFeeMode,
+      freeDeliveryOverCents,
+    ]
+  );
+
+  const productMetaById = useMemo(
+    () => new Map(catalog.products.map((p) => [p.product.id, p])),
+    [catalog.products]
+  );
+
+  const parsedDiningOptionId = parsed?.diningOptionId ?? null;
+
+  const channelMarkupBps = useMemo(() => {
+    if (!parsedDiningOptionId) return 0;
+    const opt = catalog.diningOptions.find((d) => d.id === parsedDiningOptionId);
+    return opt?.priceMarkupBps ?? 0;
+  }, [catalog.diningOptions, parsedDiningOptionId]);
 
   const effectiveItems = useMemo(() => {
     if (!parsed) return [];
-    return parsed.items.map((item) => {
-      const qty = Math.max(1, qtyOverrides[item.key] ?? item.quantity);
-      const selected = item.status === 'READY' && !excludedKeys[item.key];
+    const mapped = parsed.items.map((item) => {
+      const edited = itemDetailEdits[item.key];
+      const baseItem = edited
+        ? {
+            ...item,
+            variantId: edited.variantId,
+            variantName: edited.variantName,
+            quantity: edited.quantity,
+            notes: edited.notes,
+            modifierInputs: edited.modifierInputs,
+            comboSlotSelections: edited.comboSlotSelections,
+            modifierSummaryLines: edited.modifierSummaryLines,
+            recalculatedUnitPriceCents: edited.unitPriceCents,
+            recalculatedLineTotalCents: edited.unitPriceCents * edited.quantity,
+          }
+        : item;
+      const qty = Math.max(1, qtyOverrides[item.key] ?? baseItem.quantity);
+      const selected = baseItem.status === 'READY' && !excludedKeys[item.key];
+      const product = baseItem.productId
+        ? productMetaById.get(baseItem.productId) ?? null
+        : null;
       return {
-        ...item,
+        ...baseItem,
+        isEdited: Boolean(edited),
+        product,
         effectiveQty: qty,
-        effectiveTotalCents: item.recalculatedUnitPriceCents * qty,
+        effectiveTotalCents: baseItem.recalculatedUnitPriceCents * qty,
         selected,
       };
     });
-  }, [parsed, qtyOverrides, excludedKeys]);
+    // Pin unmatched/unavailable items to the top so cashier never misses them
+    return mapped.sort((a, b) => {
+      const aProblem = a.status !== 'READY' ? 0 : 1;
+      const bProblem = b.status !== 'READY' ? 0 : 1;
+      return aProblem - bProblem;
+    });
+  }, [parsed, qtyOverrides, excludedKeys, itemDetailEdits, productMetaById]);
+
+  const editingItem = useMemo(
+    () =>
+      editingItemKey
+        ? effectiveItems.find((i) => i.key === editingItemKey) ?? null
+        : null,
+    [editingItemKey, effectiveItems]
+  );
+
+  const editingSingleDraft = useMemo(
+    () =>
+      editingItem && !editingItem.isCombo
+        ? buildDraftOrderItemForSingleEdit(editingItem, catalog)
+        : null,
+    [editingItem, catalog]
+  );
+
+  const editingComboDraft = useMemo(
+    () =>
+      editingItem && editingItem.isCombo
+        ? buildDraftOrderItemsForComboEdit(editingItem, catalog, parsedDiningOptionId)
+        : null,
+    [editingItem, catalog, parsedDiningOptionId]
+  );
 
   const selectedItems = useMemo(
     () => effectiveItems.filter((item) => item.selected),
@@ -130,60 +463,182 @@ function WhatsappImportContent({
   );
 
   const isDeliveryOrder = parsed?.channel === 'delivery';
-  const isDeliveryFree = Boolean(
-    isDeliveryOrder &&
-      (parsed?.deliveryFeeStatus === 'FREE' || parsed?.promo?.grantsFreeDelivery)
+  const selectedZoneOverride = useMemo(
+    () =>
+      selectedZoneOverrideId
+        ? activeDeliveryZones.find((z) => z.id === selectedZoneOverrideId) ?? null
+        : null,
+    [selectedZoneOverrideId, activeDeliveryZones]
   );
+  const effectiveDeliveryZoneName =
+    selectedZoneOverride?.name ?? parsed?.deliveryZoneName ?? null;
+
   const isExternalCourier =
     externalCourierOverride !== null
       ? externalCourierOverride
       : Boolean(
           isDeliveryOrder &&
-            !isDeliveryFree &&
-            (parsed?.deliveryFeeStatus === 'EXTERNAL_COURIER' ||
-              deliveryFeeMode === 'EXTERNAL_COURIER')
+            parsed?.deliveryFeeStatus === 'EXTERNAL_COURIER'
         );
+
+  const matchedActiveCoupon = useMemo(() => {
+    if (!parsed?.promo?.verifiedInCatalog || parsed.promo.source !== 'coupon') {
+      return null;
+    }
+    return (
+      coupons.find(
+        (c) =>
+          c.active !== false &&
+          c.code.toUpperCase() === parsed.promo!.codeOrLabel.toUpperCase()
+      ) ?? null
+    );
+  }, [parsed, coupons]);
+
+  const couponMeetsCurrentSubtotal = Boolean(
+    matchedActiveCoupon &&
+      (!matchedActiveCoupon.minOrderCents ||
+        selectedTotalCents >= matchedActiveCoupon.minOrderCents)
+  );
+
+  const couponGrantsFreeDeliveryNow = Boolean(
+    couponMeetsCurrentSubtotal && matchedActiveCoupon?.type === 'FREE_DELIVERY'
+  );
+
+  const hasFreeDeliveryThreshold =
+    deliveryFeeMode !== 'EXTERNAL_COURIER' &&
+    typeof freeDeliveryOverCents === 'number' &&
+    freeDeliveryOverCents > 0;
+
+  const meetsFreeDeliveryThresholdNow = Boolean(
+    hasFreeDeliveryThreshold && selectedTotalCents >= freeDeliveryOverCents!
+  );
+
+  const isDeliveryFree = useMemo(() => {
+    if (!isDeliveryOrder || isExternalCourier) return false;
+    if (manualFreeDeliveryOverride !== null) return manualFreeDeliveryOverride;
+    if (couponGrantsFreeDeliveryNow || meetsFreeDeliveryThresholdNow) return true;
+    if (selectedZoneOverride) return selectedZoneOverride.feeCents === 0;
+    if (deliveryFeeOverrideInput !== null) return false;
+    // If free delivery originally came from threshold or promo, re-evaluate against live subtotal
+    if (
+      parsed?.deliveryFeeSource === 'FREE_THRESHOLD' ||
+      parsed?.deliveryFeeSource === 'PROMO_FREE'
+    ) {
+      return false;
+    }
+    return Boolean(parsed?.deliveryFeeStatus === 'FREE');
+  }, [
+    isDeliveryOrder,
+    isExternalCourier,
+    manualFreeDeliveryOverride,
+    couponGrantsFreeDeliveryNow,
+    meetsFreeDeliveryThresholdNow,
+    selectedZoneOverride,
+    deliveryFeeOverrideInput,
+    parsed?.deliveryFeeSource,
+    parsed?.deliveryFeeStatus,
+  ]);
 
   const effectiveDeliveryFeeCents = useMemo(() => {
     if (!isDeliveryOrder || isDeliveryFree || isExternalCourier) return 0;
+    if (selectedZoneOverride) return selectedZoneOverride.feeCents;
     if (deliveryFeeOverrideInput !== null) {
       const trimmed = deliveryFeeOverrideInput.trim();
       if (!trimmed) return 0;
       const val = Number.parseFloat(trimmed.replace(',', '.'));
       return Number.isFinite(val) && val > 0 ? Math.round(val * 100) : 0;
     }
+    if (
+      parsed?.matchedDeliveryZone &&
+      (parsed.deliveryFeeSource === 'FREE_THRESHOLD' ||
+        parsed.deliveryFeeSource === 'PROMO_FREE')
+    ) {
+      return parsed.matchedDeliveryZone.feeCents;
+    }
     return parsed?.deliveryFeeCents ?? 0;
   }, [
     isDeliveryOrder,
     isDeliveryFree,
     isExternalCourier,
+    selectedZoneOverride,
     deliveryFeeOverrideInput,
-    parsed?.deliveryFeeCents,
+    parsed,
   ]);
+
+  const hasExplicitDeliveryResolution = Boolean(
+    isDeliveryFree ||
+      isExternalCourier ||
+      selectedZoneOverride !== null ||
+      effectiveDeliveryFeeCents > 0
+  );
 
   const needsDeliveryFeeInput = Boolean(
     isDeliveryOrder &&
-      !isDeliveryFree &&
-      !isExternalCourier &&
-      effectiveDeliveryFeeCents === 0 &&
+      !hasExplicitDeliveryResolution &&
       (parsed?.deliveryFeeStatus === 'PENDING_CONFIRM' ||
+        parsed?.deliveryFeeSource === 'UNRECOGNIZED_ZONE' ||
+        parsed?.deliveryFeeSource === 'NEEDS_MANUAL' ||
+        parsed?.deliveryFeeSource === 'FREE_THRESHOLD' ||
+        parsed?.deliveryFeeSource === 'PROMO_FREE' ||
         deliveryFeeMode === 'CONFIRM_AT_POS' ||
-        !parsed?.deliveryZoneName)
+        !effectiveDeliveryZoneName)
   );
 
   const verifiedCouponDiscountCents = useMemo(() => {
-    if (!parsed?.promo?.verifiedInCatalog || parsed.promo.grantsFreeDelivery) {
-      return 0;
+    if (!matchedActiveCoupon || !couponMeetsCurrentSubtotal) return 0;
+    if (matchedActiveCoupon.type === 'PERCENT') {
+      return Math.min(
+        selectedTotalCents,
+        Math.round((selectedTotalCents * matchedActiveCoupon.value) / 100)
+      );
     }
-    return Math.min(selectedTotalCents, Math.max(0, parsed.promo.estimatedDiscountCents));
-  }, [parsed?.promo, selectedTotalCents]);
+    if (matchedActiveCoupon.type === 'FIXED_CENTS') {
+      return Math.min(selectedTotalCents, matchedActiveCoupon.value);
+    }
+    return 0;
+  }, [matchedActiveCoupon, couponMeetsCurrentSubtotal, selectedTotalCents]);
 
   const finalImportTotalCents = Math.max(
     0,
     selectedTotalCents - verifiedCouponDiscountCents + effectiveDeliveryFeeCents
   );
 
-  const handleOpenGpsMap = async (url: string) => {
+  const effectiveCustomerPhone = useMemo(() => {
+    if (manualPhoneInput !== null) {
+      const sanitized = sanitizeWhatsappPhone(manualPhoneInput);
+      return sanitized.length >= 7 ? sanitized : null;
+    }
+    return parsed?.customer.phone ?? parsed?.customer.matchedCustomer?.phone ?? null;
+  }, [manualPhoneInput, parsed?.customer.phone, parsed?.customer.matchedCustomer?.phone]);
+
+  const audit = useMemo(() => {
+    if (!parsed) return null;
+    return buildWhatsappImportAudit({
+      parsed,
+      items: effectiveItems.map((i) => ({
+        productName: i.productName,
+        variantName: i.variantName,
+        quantity: i.effectiveQty,
+        status: i.status,
+        selected: i.selected,
+        claimedLineTotalCents: i.claimedLineTotalCents,
+        effectiveTotalCents: i.effectiveTotalCents,
+      })),
+      effectiveDeliveryFeeCents,
+      isExternalCourier,
+      verifiedCouponDiscountCents,
+      finalTotalCents: finalImportTotalCents,
+    });
+  }, [
+    parsed,
+    effectiveItems,
+    effectiveDeliveryFeeCents,
+    isExternalCourier,
+    verifiedCouponDiscountCents,
+    finalImportTotalCents,
+  ]);
+
+  const handleOpenExternalUrl = async (url: string, failMsg: string) => {
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.open(url, '_blank', 'noopener,noreferrer');
@@ -191,8 +646,38 @@ function WhatsappImportContent({
         await Linking.openURL(url);
       }
     } catch {
-      setErrorMsg('No se pudo abrir el mapa en este dispositivo.');
+      setErrorMsg(failMsg);
     }
+  };
+
+  const handleOpenGpsMap = async (url: string) => {
+    await handleOpenExternalUrl(url, 'No se pudo abrir el mapa en este dispositivo.');
+  };
+
+  const handleReplyViaWhatsapp = async () => {
+    if (!parsed || !audit) return;
+    const replyMessage = buildWhatsappCorrectionReplyMessage({
+      storeName,
+      customerName: parsed.customer.name,
+      orderRef: parsed.orderRef,
+      diffs: audit.diffs,
+      subtotalCents: selectedTotalCents,
+      deliveryFeeCents: effectiveDeliveryFeeCents,
+      deliveryZoneName: effectiveDeliveryZoneName,
+      isDeliveryOrder,
+      isExternalCourier,
+      couponLabel:
+        parsed.promo && parsed.promo.verifiedInCatalog
+          ? `Cupón ${parsed.promo.codeOrLabel}`
+          : null,
+      discountCents: verifiedCouponDiscountCents,
+      finalTotalCents: finalImportTotalCents,
+    });
+    const url = buildWhatsappReplyUrl(effectiveCustomerPhone, replyMessage);
+    await handleOpenExternalUrl(
+      url,
+      'No se pudo abrir WhatsApp en este dispositivo.'
+    );
   };
 
   const handlePasteFromClipboard = async () => {
@@ -214,10 +699,9 @@ function WhatsappImportContent({
         return;
       }
       setRawText(text);
-      setExcludedKeys({});
-      setQtyOverrides({});
-      setDeliveryFeeOverrideInput(null);
-      setExternalCourierOverride(null);
+      setAutoDetectedFromClipboard(false);
+      setShowRawEditor(false);
+      resetLocalOverrides();
     } catch {
       setClipboardHint(
         'No se pudo leer el portapapeles automáticamente. Pega el mensaje directo en el recuadro.'
@@ -240,7 +724,13 @@ function WhatsappImportContent({
 
   const handleConfirm = async () => {
     if (!parsed || selectedItems.length === 0) {
-      setErrorMsg('Selecciona al menos un producto válido para agregar al TPV.');
+      setErrorMsg('Selecciona al menos un producto válido para cargar al pedido.');
+      return;
+    }
+    if (needsDeliveryFeeInput) {
+      setErrorMsg(
+        'Falta confirmar el costo de envío: elige una colonia, captura el monto o marca Gratis / Repartidor.'
+      );
       return;
     }
     setSubmitting(true);
@@ -253,25 +743,26 @@ function WhatsappImportContent({
         tableId: parsed.matchedTableId,
         customer: {
           name: parsed.customer.name,
-          phone: parsed.customer.phone,
+          phone: effectiveCustomerPhone,
           address: parsed.customer.address,
           references: parsed.customer.references,
         },
         paymentMethod: parsed.paymentMethod,
         cashChangeFor: parsed.cashChangeFor,
         scheduledTime: parsed.scheduledTime,
-        deliveryZoneName: parsed.deliveryZoneName,
+        deliveryZoneName: effectiveDeliveryZoneName,
         deliveryFeeCents: effectiveDeliveryFeeCents,
         includeDeliveryLine: isDeliveryOrder && !isExternalCourier,
-        deliveryLineLabel: isDeliveryFree
-          ? parsed.deliveryZoneName
-            ? `Envío a domicilio (${parsed.deliveryZoneName} · Gratis)`
-            : 'Envío a domicilio (Gratis)'
-          : effectiveDeliveryFeeCents > 0
-            ? parsed.deliveryZoneName
-              ? `Envío a domicilio (${parsed.deliveryZoneName})`
-              : 'Envío a domicilio'
-            : 'Envío a domicilio (Por confirmar)',
+        deliveryLineLabel:
+          effectiveDeliveryFeeCents === 0 && isDeliveryFree
+            ? effectiveDeliveryZoneName
+              ? `Envío a domicilio (${effectiveDeliveryZoneName} · Gratis)`
+              : 'Envío a domicilio (Gratis)'
+            : effectiveDeliveryFeeCents > 0
+              ? effectiveDeliveryZoneName
+                ? `Envío a domicilio (${effectiveDeliveryZoneName})`
+                : 'Envío a domicilio'
+              : 'Envío a domicilio (Por confirmar)',
         gpsUrl: parsed.gpsUrl,
         promoLabel:
           parsed.promo && parsed.promo.verifiedInCatalog
@@ -338,7 +829,7 @@ function WhatsappImportContent({
               <Text
                 style={[styles.subtitle, { color: colors.inkMuted }]}
                 numberOfLines={1}>
-                Pega el mensaje del cliente para revisar y cargar al TPV
+                Revisa el pedido del cliente antes de cargarlo
               </Text>
             </View>
           </View>
@@ -353,17 +844,35 @@ function WhatsappImportContent({
                 onPress={() => void handlePasteFromClipboard()}
                 style={[styles.pastePrimaryBtn, { backgroundColor: '#16A34A' }]}>
                 <ClipboardPaste size={16} color="#FFFFFF" />
-                <Text style={styles.pastePrimaryText}>Pegar del portapapeles</Text>
+                <Text style={styles.pastePrimaryText}>
+                  {parsed ? 'Pegar otro' : 'Pegar del portapapeles'}
+                </Text>
               </Pressable>
+
+              {parsed ? (
+                <Pressable
+                  onPress={() => setShowRawEditor((prev) => !prev)}
+                  style={[
+                    styles.clearBtn,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}>
+                  <FileText size={14} color={colors.inkSecondary} />
+                  <Text style={[styles.clearBtnText, { color: colors.inkSecondary }]}>
+                    {showRawEditor ? 'Ocultar texto' : 'Ver texto'}
+                  </Text>
+                </Pressable>
+              ) : null}
 
               {rawText.trim().length > 0 ? (
                 <Pressable
                   onPress={() => {
                     setRawText('');
-                    setExcludedKeys({});
-                    setQtyOverrides({});
-                    setDeliveryFeeOverrideInput(null);
-                    setExternalCourierOverride(null);
+                    setAutoDetectedFromClipboard(false);
+                    setShowRawEditor(true);
+                    resetLocalOverrides();
                     setErrorMsg(null);
                     setClipboardHint(null);
                   }}
@@ -382,28 +891,36 @@ function WhatsappImportContent({
               ) : null}
             </View>
 
-            <TextInput
-              value={rawText}
-              onChangeText={(txt) => {
-                setRawText(txt);
-                setDeliveryFeeOverrideInput(null);
-                setExternalCourierOverride(null);
-                setErrorMsg(null);
-                setClipboardHint(null);
-              }}
-              multiline
-              textAlignVertical="top"
-              placeholder="Pega aquí el mensaje de WhatsApp del menú web..."
-              placeholderTextColor={colors.inkMuted}
-              style={[
-                styles.pasteInput,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
+            {autoDetectedFromClipboard && parsed && !showRawEditor ? (
+              <Text style={[styles.autoClipBanner, { color: '#15803D' }]}>
+                ✓ Pedido detectado automáticamente del portapapeles
+              </Text>
+            ) : null}
+
+            {!parsed || showRawEditor ? (
+              <TextInput
+                value={rawText}
+                onChangeText={(txt) => {
+                  setRawText(txt);
+                  setAutoDetectedFromClipboard(false);
+                  resetLocalOverrides();
+                  setErrorMsg(null);
+                  setClipboardHint(null);
+                }}
+                multiline
+                textAlignVertical="top"
+                placeholder="Copia el pedido en WhatsApp y toca «Pegar del portapapeles» (o pégalo aquí)..."
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.pasteInput,
+                  {
+                    borderColor: colors.borderStrong,
+                    backgroundColor: colors.surfaceSubtle,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+            ) : null}
 
             {clipboardHint ? (
               <Text style={[styles.hintText, { color: colors.inkSecondary }]}>
@@ -472,7 +989,7 @@ function WhatsappImportContent({
                       {parsed.integrity === 'VERIFIED'
                         ? 'Pedido íntegro verificado'
                         : parsed.integrity === 'LEGACY_PAYLOAD'
-                          ? 'Código POS verificado'
+                          ? 'Pedido verificado'
                           : parsed.integrity === 'MODIFIED'
                             ? 'MODIFICADO · Revísalo'
                             : 'Sin formato web · Revísalo'}
@@ -609,14 +1126,65 @@ function WhatsappImportContent({
                     ) : null}
                   </View>
 
-                  {parsed.customer.phone ? (
+                  {effectiveCustomerPhone && !editingPhone ? (
                     <View style={styles.detailRow}>
                       <Phone size={13} color={colors.inkMuted} />
                       <Text style={[styles.detailText, { color: colors.inkSecondary }]}>
-                        {parsed.customer.phone}
+                        {effectiveCustomerPhone}
                       </Text>
+                      <Pressable
+                        onPress={() => {
+                          setManualPhoneInput(effectiveCustomerPhone);
+                          setEditingPhone(true);
+                        }}
+                        style={styles.inlineLinkBtn}
+                        hitSlop={6}>
+                        <Pencil size={12} color={colors.primary} />
+                        <Text
+                          style={[
+                            styles.inlineLinkBtnText,
+                            { color: colors.primary },
+                          ]}>
+                          Editar
+                        </Text>
+                      </Pressable>
                     </View>
-                  ) : null}
+                  ) : (
+                    <View style={styles.phoneInputRow}>
+                      <Phone size={13} color={colors.inkMuted} />
+                      <TextInput
+                        value={manualPhoneInput ?? ''}
+                        onChangeText={(val) => setManualPhoneInput(val)}
+                        keyboardType="phone-pad"
+                        placeholder="Teléfono WhatsApp del cliente (opcional)"
+                        placeholderTextColor={colors.inkMuted}
+                        style={[
+                          styles.inlinePhoneInput,
+                          {
+                            borderColor: colors.borderStrong,
+                            backgroundColor: colors.surface,
+                            color: colors.ink,
+                          },
+                        ]}
+                      />
+                      {editingPhone ? (
+                        <Pressable
+                          onPress={() => setEditingPhone(false)}
+                          style={[
+                            styles.inlineDoneBtn,
+                            { backgroundColor: colors.primarySoft },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.inlineDoneBtnText,
+                              { color: colors.primary },
+                            ]}>
+                            Listo
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
 
                   {parsed.customer.address ? (
                     <View style={styles.detailRow}>
@@ -630,15 +1198,19 @@ function WhatsappImportContent({
                     </View>
                   ) : null}
 
-                  {parsed.deliveryZoneName ? (
+                  {effectiveDeliveryZoneName ? (
                     <Text style={[styles.detailMeta, { color: colors.inkSecondary }]}>
                       Colonia:{' '}
                       <Text style={{ fontWeight: '800', color: colors.ink }}>
-                        {parsed.deliveryZoneName}
+                        {effectiveDeliveryZoneName}
                       </Text>
-                      {parsed.deliveryFeeCents > 0
-                        ? ` · Envío ${formatCurrencyCents(parsed.deliveryFeeCents)}`
-                        : ' · Envío gratis'}
+                      {isExternalCourier
+                        ? ' · Lo cobra repartidor'
+                        : effectiveDeliveryFeeCents > 0
+                          ? ` · Envío ${formatCurrencyCents(effectiveDeliveryFeeCents)}`
+                          : isDeliveryFree
+                            ? ' · Envío gratis'
+                            : ' · Envío por confirmar'}
                     </Text>
                   ) : null}
 
@@ -689,28 +1261,86 @@ function WhatsappImportContent({
                               : isExternalCourier
                                 ? 'Envío externo (lo cobra repartidor · $0 en ticket)'
                                 : needsDeliveryFeeInput
-                                  ? 'Falta agregar costo de envío'
+                                  ? 'Falta confirmar costo de envío'
                                   : `Costo de envío: ${formatCurrencyCents(effectiveDeliveryFeeCents)}`}
                           </Text>
                         </View>
                       </View>
 
-                      {!isDeliveryFree ? (
+                      {!isDeliveryFree ||
+                      manualFreeDeliveryOverride !== null ||
+                      selectedZoneOverrideId !== null ||
+                      needsDeliveryFeeInput ? (
                         <>
+                          {activeDeliveryZones.length > 0 ? (
+                            <View style={styles.deliveryQuickRow}>
+                              {activeDeliveryZones.map((zone) => {
+                                const isActiveZone =
+                                  !isExternalCourier &&
+                                  manualFreeDeliveryOverride !== true &&
+                                  (selectedZoneOverrideId === zone.id ||
+                                    (selectedZoneOverrideId === null &&
+                                      deliveryFeeOverrideInput === null &&
+                                      parsed.matchedDeliveryZone?.id === zone.id));
+                                return (
+                                  <Pressable
+                                    key={zone.id}
+                                    onPress={() => {
+                                      setExternalCourierOverride(false);
+                                      setManualFreeDeliveryOverride(null);
+                                      setDeliveryFeeOverrideInput(null);
+                                      setSelectedZoneOverrideId(zone.id);
+                                      setErrorMsg(null);
+                                    }}
+                                    style={[
+                                      styles.deliveryQuickChip,
+                                      {
+                                        borderColor: isActiveZone
+                                          ? colors.primary
+                                          : colors.borderStrong,
+                                        backgroundColor: isActiveZone
+                                          ? colors.primarySoft
+                                          : colors.surfaceSubtle,
+                                      },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.deliveryQuickChipText,
+                                        {
+                                          color: isActiveZone
+                                            ? colors.primary
+                                            : colors.ink,
+                                        },
+                                      ]}>
+                                      {zone.name} (
+                                      {zone.feeCents === 0
+                                        ? 'Gratis'
+                                        : formatCurrencyCents(zone.feeCents)}
+                                      )
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          ) : null}
+
                           <View style={styles.deliveryFeeControlsRow}>
                             <TextInput
                               value={
-                                isExternalCourier
+                                isExternalCourier || isDeliveryFree
                                   ? '0'
                                   : deliveryFeeOverrideInput !== null
                                     ? deliveryFeeOverrideInput
-                                    : parsed.deliveryFeeCents > 0
-                                      ? (parsed.deliveryFeeCents / 100).toFixed(0)
+                                    : effectiveDeliveryFeeCents > 0
+                                      ? (effectiveDeliveryFeeCents / 100).toFixed(0)
                                       : ''
                               }
                               onChangeText={(val) => {
                                 setExternalCourierOverride(false);
+                                setManualFreeDeliveryOverride(false);
+                                setSelectedZoneOverrideId(null);
                                 setDeliveryFeeOverrideInput(val);
+                                setErrorMsg(null);
                               }}
                               keyboardType="decimal-pad"
                               placeholder="$0 (o captura envío)"
@@ -728,7 +1358,12 @@ function WhatsappImportContent({
                               onPress={() => {
                                 const next = !isExternalCourier;
                                 setExternalCourierOverride(next);
-                                if (next) setDeliveryFeeOverrideInput('0');
+                                if (next) {
+                                  setManualFreeDeliveryOverride(false);
+                                  setSelectedZoneOverrideId(null);
+                                  setDeliveryFeeOverrideInput('0');
+                                  setErrorMsg(null);
+                                }
                               }}
                               style={[
                                 styles.deliveryQuickChip,
@@ -753,19 +1388,55 @@ function WhatsappImportContent({
                                 Repartidor ($0)
                               </Text>
                             </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                const next = !isDeliveryFree;
+                                setExternalCourierOverride(false);
+                                setSelectedZoneOverrideId(null);
+                                setDeliveryFeeOverrideInput(next ? '0' : null);
+                                setManualFreeDeliveryOverride(next);
+                                setErrorMsg(null);
+                              }}
+                              style={[
+                                styles.deliveryQuickChip,
+                                {
+                                  borderColor: isDeliveryFree
+                                    ? '#16A34A'
+                                    : colors.borderStrong,
+                                  backgroundColor: isDeliveryFree
+                                    ? 'rgba(22, 163, 74, 0.14)'
+                                    : colors.surfaceSubtle,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.deliveryQuickChipText,
+                                  {
+                                    color: isDeliveryFree
+                                      ? '#15803D'
+                                      : colors.inkSecondary,
+                                  },
+                                ]}>
+                                Gratis ($0)
+                              </Text>
+                            </Pressable>
                           </View>
 
                           <View style={styles.deliveryQuickRow}>
                             {[25, 35, 45, 60].map((pesos) => {
                               const active =
                                 !isExternalCourier &&
+                                !isDeliveryFree &&
                                 effectiveDeliveryFeeCents === pesos * 100;
                               return (
                                 <Pressable
                                   key={pesos}
                                   onPress={() => {
                                     setExternalCourierOverride(false);
+                                    setManualFreeDeliveryOverride(false);
+                                    setSelectedZoneOverrideId(null);
                                     setDeliveryFeeOverrideInput(String(pesos));
+                                    setErrorMsg(null);
                                   }}
                                   style={[
                                     styles.deliveryQuickChip,
@@ -807,7 +1478,7 @@ function WhatsappImportContent({
                         ? `🎁 Premio ruleta: ${parsed.promo.label}`
                         : parsed.promo.verifiedInCatalog
                           ? `🏷️ Cupón verificado: ${parsed.promo.codeOrLabel} (${parsed.promo.label})`
-                          : `⚠️ Cupón no encontrado en TPV: ${parsed.promo.codeOrLabel}`}
+                          : `⚠️ Cupón no activo en tu catálogo: ${parsed.promo.codeOrLabel}`}
                       {parsed.promo.estimatedDiscountCents > 0
                         ? ` · -${formatCurrencyCents(parsed.promo.estimatedDiscountCents)}`
                         : ''}
@@ -831,6 +1502,100 @@ function WhatsappImportContent({
                     </Text>
                   ) : null}
                 </View>
+
+                {/* Price & total audit card + WhatsApp reply action */}
+                {audit ? (
+                  audit.allGood && parsed.integrity !== 'MODIFIED' ? (
+                    <View
+                      style={[
+                        styles.auditOkCard,
+                        {
+                          backgroundColor: 'rgba(22, 163, 74, 0.10)',
+                          borderColor: 'rgba(22, 163, 74, 0.35)',
+                        },
+                      ]}>
+                      <CheckCircle2 size={16} color="#15803D" />
+                      <Text style={styles.auditOkText}>
+                        Todo cuadra con tus precios y envío reales
+                      </Text>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.auditWarnCard,
+                        {
+                          backgroundColor: 'rgba(217, 119, 6, 0.11)',
+                          borderColor: 'rgba(217, 119, 6, 0.38)',
+                        },
+                      ]}>
+                      <View style={styles.auditWarnHeader}>
+                        <AlertTriangle size={16} color="#B45309" />
+                        <Text style={styles.auditWarnTitle}>
+                          {audit.diffs.length > 0
+                            ? 'Diferencias detectadas respecto al mensaje'
+                            : 'Mensaje modificado — confirma con el cliente'}
+                        </Text>
+                      </View>
+
+                      {audit.claimedTotalCents !== null &&
+                      audit.totalDeltaCents !== 0 ? (
+                        <Text style={styles.auditTotalDiff}>
+                          Cliente indicó{' '}
+                          {formatCurrencyCents(audit.claimedTotalCents)} → Total
+                          real {formatCurrencyCents(audit.finalTotalCents)}
+                        </Text>
+                      ) : null}
+
+                      {audit.diffs.map((diff, dIdx) => (
+                        <Text key={`diff-${dIdx}`} style={styles.auditDiffLine}>
+                          • {diff}
+                        </Text>
+                      ))}
+
+                      <Pressable
+                        onPress={() => void handleReplyViaWhatsapp()}
+                        style={[
+                          styles.whatsappReplyBtn,
+                          {
+                            backgroundColor:
+                              audit.allGood && parsed.integrity === 'MODIFIED'
+                                ? 'rgba(22, 163, 74, 0.14)'
+                                : '#16A34A',
+                            borderColor: '#16A34A',
+                            borderWidth:
+                              audit.allGood && parsed.integrity === 'MODIFIED'
+                                ? 1
+                                : 0,
+                          },
+                        ]}>
+                        <MessageCircle
+                          size={15}
+                          color={
+                            audit.allGood && parsed.integrity === 'MODIFIED'
+                              ? '#15803D'
+                              : '#FFFFFF'
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.whatsappReplyBtnText,
+                            {
+                              color:
+                                audit.allGood && parsed.integrity === 'MODIFIED'
+                                  ? '#15803D'
+                                  : '#FFFFFF',
+                            },
+                          ]}>
+                          {audit.allGood && parsed.integrity === 'MODIFIED'
+                            ? 'Responder por WhatsApp'
+                            : effectiveCustomerPhone
+                              ? 'Responder ajuste por WhatsApp'
+                              : 'Responder en WhatsApp (elegir chat)'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )
+                ) : null}
 
                 {/* Target ticket selector if an active order already has items */}
                 {hasActiveOrderWithItems ? (
@@ -898,12 +1663,18 @@ function WhatsappImportContent({
                 {/* Items review list */}
                 <View style={styles.itemsSection}>
                   <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-                    Productos detectados ({effectiveItems.length}) · precios recalculados
-                    en TPV
+                    Productos del pedido ({effectiveItems.length}) · toca uno para editarlo
                   </Text>
 
                   {effectiveItems.map((item) => {
                     const isReady = item.status === 'READY';
+                    const imageSource = resolveProductImageSource(item.product?.imageUrl);
+                    const hasClaimedPriceDiff =
+                      isReady &&
+                      item.claimedLineTotalCents !== undefined &&
+                      item.claimedLineTotalCents !== null &&
+                      item.claimedLineTotalCents !== item.effectiveTotalCents;
+
                     return (
                       <View
                         key={item.key}
@@ -927,26 +1698,58 @@ function WhatsappImportContent({
                           <Pressable
                             disabled={!isReady}
                             onPress={() => toggleItemSelected(item)}
-                            style={styles.itemLead}>
+                            hitSlop={8}
+                            style={styles.checkboxHit}>
                             <View
                               style={[
                                 styles.checkbox,
                                 {
                                   borderColor: isReady
                                     ? item.selected
-                                      ? colors.primary
+                                      ? '#16A34A'
                                       : colors.borderStrong
                                     : colors.danger,
                                   backgroundColor:
                                     isReady && item.selected
-                                      ? colors.primary
+                                      ? '#16A34A'
                                       : colors.surface,
                                 },
                               ]}>
                               {isReady && item.selected ? (
-                                <Check size={13} color="#FFFFFF" />
+                                <Check size={13} color="#FFFFFF" strokeWidth={3} />
                               ) : null}
                             </View>
+                          </Pressable>
+
+                          <Pressable
+                            disabled={!isReady}
+                            onPress={() => setEditingItemKey(item.key)}
+                            style={styles.itemLead}>
+                            {imageSource ? (
+                              <Image
+                                source={imageSource}
+                                style={styles.itemThumb}
+                                contentFit="cover"
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.itemThumbFallback,
+                                  {
+                                    backgroundColor:
+                                      item.product?.tileColor || colors.surfaceSubtle,
+                                  },
+                                ]}>
+                                <UtensilsCrossed
+                                  size={16}
+                                  color={
+                                    item.product?.tileColor
+                                      ? '#FFFFFF'
+                                      : colors.inkMuted
+                                  }
+                                />
+                              </View>
+                            )}
 
                             <View style={styles.itemCopy}>
                               <View style={styles.itemNameRow}>
@@ -972,6 +1775,21 @@ function WhatsappImportContent({
                                     </Text>
                                   </View>
                                 ) : null}
+                                {item.isEdited ? (
+                                  <View
+                                    style={[
+                                      styles.comboChip,
+                                      { backgroundColor: 'rgba(22, 163, 74, 0.14)' },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.comboChipText,
+                                        { color: '#15803D' },
+                                      ]}>
+                                      Editado
+                                    </Text>
+                                  </View>
+                                ) : null}
                               </View>
 
                               {item.modifierSummaryLines.map((line, mIdx) => (
@@ -992,6 +1810,14 @@ function WhatsappImportContent({
                                     { color: colors.inkSecondary },
                                   ]}>
                                   Nota: {item.notes}
+                                </Text>
+                              ) : null}
+
+                              {hasClaimedPriceDiff ? (
+                                <Text style={styles.itemPriceDiffTag}>
+                                  Mensaje:{' '}
+                                  {formatCurrencyCents(item.claimedLineTotalCents!)} →
+                                  Real: {formatCurrencyCents(item.effectiveTotalCents)}
                                 </Text>
                               ) : null}
 
@@ -1076,7 +1902,7 @@ function WhatsappImportContent({
             ]}>
             <View style={styles.footerTotals}>
               <Text style={[styles.footerLabel, { color: colors.inkMuted }]}>
-                Total recalculado TPV
+                Total real
                 {effectiveDeliveryFeeCents > 0 ? ' (+envío)' : ''}
                 {verifiedCouponDiscountCents > 0 ? ' (-cupón)' : ''}
               </Text>
@@ -1097,15 +1923,182 @@ function WhatsappImportContent({
               ]}>
               <Text style={styles.confirmBtnText}>
                 {submitting
-                  ? 'Agregando...'
+                  ? 'Cargando...'
                   : selectedUnits > 0
-                    ? `Agregar al TPV (${selectedUnits})`
-                    : 'Agregar al TPV'}
+                    ? `Cargar al pedido (${selectedUnits})`
+                    : 'Cargar al pedido'}
               </Text>
             </Pressable>
           </View>
         </View>
       </ModalSafeBackdrop>
+
+      <EditOrderItemModal
+        visible={Boolean(editingSingleDraft)}
+        item={editingSingleDraft}
+        childrenItems={[]}
+        catalog={catalog}
+        diningOptionId={parsedDiningOptionId}
+        onClose={() => setEditingItemKey(null)}
+        onSave={async (patch) => {
+          if (!editingItem || !editingItem.productId) return;
+          const nextVariantId = patch.variantId ?? editingItem.variantId!;
+          const variant = catalog.variants.find((v) => v.id === nextVariantId);
+          const resolved = variant
+            ? resolveVariantConfig(
+                variant,
+                catalog.overrides,
+                catalog.storeId,
+                parsedDiningOptionId
+              )
+            : null;
+          const baseUnitCents =
+            patch.unitPriceCents !== undefined
+              ? patch.unitPriceCents
+              : applyChannelPriceMarkupCents(
+                  resolved?.priceCents ?? editingItem.recalculatedUnitPriceCents,
+                  channelMarkupBps
+                );
+          const nextModInputs = patch.modifierInputs ?? editingItem.modifierInputs;
+          const attachedGroupIds = catalog.productModifierGroups
+            .filter((l) => l.productId === editingItem.productId)
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+            .map((l) => l.modifierGroupId);
+          let seq = 0;
+          const resolvedMods = resolveEffectiveModifiers({
+            orderItemId: editingItem.key,
+            itemQuantity: 1,
+            attachedGroupIds,
+            modifierGroups: catalog.modifierGroups,
+            modifiers: catalog.modifiers,
+            groupInputs: nextModInputs,
+            idGenerator: () => `wa-em-${++seq}`,
+          });
+          const modDeltaCents = resolvedMods.reduce(
+            (s, m) => s + m.unitPriceDeltaCents * m.quantity,
+            0
+          );
+          const summaryNames = resolvedMods.map((m) => m.modifierNameSnapshot);
+          setItemDetailEdits((prev) => ({
+            ...prev,
+            [editingItem.key]: {
+              variantId: nextVariantId,
+              variantName: variant
+                ? buildVariantLabelFromVariant(variant.option1Value, variant.option2Value)
+                : editingItem.variantName,
+              quantity: patch.quantity,
+              notes: patch.notes,
+              modifierInputs: nextModInputs,
+              comboSlotSelections: null,
+              modifierSummaryLines:
+                summaryNames.length > 0 ? [summaryNames.join(', ')] : [],
+              unitPriceCents: baseUnitCents + modDeltaCents,
+            },
+          }));
+          setQtyOverrides((prev) => ({ ...prev, [editingItem.key]: patch.quantity }));
+          setEditingItemKey(null);
+        }}
+        onRemoveDraft={async () => {
+          if (editingItem) {
+            setExcludedKeys((prev) => ({ ...prev, [editingItem.key]: true }));
+          }
+          setEditingItemKey(null);
+        }}
+        onVoidSent={async () => {
+          setEditingItemKey(null);
+        }}
+      />
+
+      <ComboBuilderModal
+        visible={Boolean(editingItem?.isCombo && editingComboDraft)}
+        comboProductId={editingItem?.isCombo ? editingItem.productId : null}
+        diningOptionId={parsedDiningOptionId}
+        catalog={catalog}
+        initialItem={editingComboDraft?.parent ?? null}
+        initialChildren={editingComboDraft?.children ?? []}
+        onClose={() => setEditingItemKey(null)}
+        onConfirm={async (params) => {
+          if (!editingItem || !editingItem.productId) return;
+          const comboMeta = catalog.products.find(
+            (p) => p.product.id === params.comboProductId
+          );
+          const comboVariant = catalog.variants.find(
+            (v) => v.id === params.comboVariantId
+          );
+          let unitPriceCents = editingItem.recalculatedUnitPriceCents;
+          if (comboMeta && comboVariant) {
+            const productsById = new Map(
+              catalog.products.map((p) => [p.product.id, p.product])
+            );
+            const variantsById = new Map(catalog.variants.map((v) => [v.id, v]));
+            const modGroupsByProduct = new Map<string, string[]>();
+            for (const link of catalog.productModifierGroups) {
+              const list = modGroupsByProduct.get(link.productId) ?? [];
+              list.push(link.modifierGroupId);
+              modGroupsByProduct.set(link.productId, list);
+            }
+            let seq = 0;
+            const built = buildComboOrderItems({
+              orderId: 'wa-preview',
+              storeId: catalog.storeId,
+              diningOptionId: parsedDiningOptionId,
+              comboProduct: comboMeta.product,
+              comboVariant,
+              comboQuantity: 1,
+              notes: params.notes,
+              slots: catalog.comboSlots.filter(
+                (s) => s.comboProductId === params.comboProductId
+              ),
+              slotOptions: catalog.comboSlotOptions,
+              slotSelections: params.slotSelections,
+              productsById,
+              variantsById,
+              overrides: catalog.overrides,
+              modifierGroupIdsByProductId: modGroupsByProduct,
+              modifierGroups: catalog.modifierGroups,
+              modifiers: catalog.modifiers,
+              idGenerator: () => `wa-cb-${++seq}`,
+            });
+            const parentUnit = applyChannelPriceMarkupCents(
+              built.parentItem.unitPriceCents,
+              channelMarkupBps
+            );
+            const childrenDelta = built.childItems.reduce(
+              (s, c) =>
+                s +
+                c.unitPriceCents * c.quantity +
+                c.modifiers.reduce((ms, m) => ms + m.totalPriceDeltaCents, 0),
+              0
+            );
+            unitPriceCents = parentUnit + childrenDelta;
+          }
+          const summaryLines = buildComboSummaryLinesFromSelections(
+            catalog,
+            params.comboProductId,
+            params.slotSelections
+          );
+          setItemDetailEdits((prev) => ({
+            ...prev,
+            [editingItem.key]: {
+              variantId: params.comboVariantId,
+              variantName: comboVariant
+                ? buildVariantLabelFromVariant(
+                    comboVariant.option1Value,
+                    comboVariant.option2Value
+                  )
+                : editingItem.variantName,
+              quantity: params.quantity,
+              notes: params.notes,
+              modifierInputs: [],
+              comboSlotSelections: params.slotSelections,
+              modifierSummaryLines: summaryLines,
+              unitPriceCents,
+            },
+          }));
+          setQtyOverrides((prev) => ({ ...prev, [editingItem.key]: params.quantity }));
+          setEditingItemKey(null);
+        }}
+      />
     </Modal>
   );
 }
@@ -1177,7 +2170,26 @@ const styles = StyleSheet.create({
   pasteActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
+  },
+  autoClipBanner: {
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: -4,
+  },
+  itemThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#E5E7EB',
+  },
+  itemThumbFallback: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   gpsMapBtn: {
     flexDirection: 'row',
@@ -1524,5 +2536,104 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  inlineLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  inlineLinkBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  phoneInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlinePhoneInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    fontSize: 12.5,
+  },
+  inlineDoneBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  inlineDoneBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  auditOkCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  auditOkText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#15803D',
+  },
+  auditWarnCard: {
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 6,
+  },
+  auditWarnHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  auditWarnTitle: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  auditTotalDiff: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  auditDiffLine: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: '#92400E',
+    fontWeight: '600',
+  },
+  whatsappReplyBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  whatsappReplyBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  itemPriceDiffTag: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#B45309',
+    marginTop: 2,
+  },
+  checkboxHit: {
+    paddingTop: 2,
+    paddingRight: 2,
   },
 });

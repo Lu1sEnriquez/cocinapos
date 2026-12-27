@@ -701,6 +701,34 @@ export function sanitizeOptionalCoord(
   return Number(raw.toFixed(6));
 }
 
+export interface OnlineMenuCourierContact {
+  id: string;
+  name: string;
+  phone: string;
+}
+
+export function mergeOnlineMenuCouriers(
+  raw?: readonly OnlineMenuCourierContact[] | null
+): OnlineMenuCourierContact[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: OnlineMenuCourierContact[] = [];
+  for (let i = 0; i < raw.length && out.length < 15; i += 1) {
+    const item = raw[i];
+    const name = typeof item?.name === 'string' ? item.name.trim().slice(0, 50) : '';
+    const phone = sanitizeWhatsappPhone(item?.phone ?? '');
+    if (!name || phone.length < 7) continue;
+    if (seen.has(phone)) continue;
+    seen.add(phone);
+    out.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `cour-${i + 1}`,
+      name,
+      phone,
+    });
+  }
+  return out;
+}
+
 export interface OnlineMenuConfig {
   enabled: boolean;
   slug: string;
@@ -729,6 +757,7 @@ export interface OnlineMenuConfig {
   minDeliveryOrderCents?: number | null;
   storeLat?: number | null;
   storeLng?: number | null;
+  couriers?: OnlineMenuCourierContact[];
   bankTransfer?: OnlineMenuBankTransferInfo;
   coupons?: OnlineMenuCoupon[];
   promoWheel?: OnlineMenuPromoWheelConfig;

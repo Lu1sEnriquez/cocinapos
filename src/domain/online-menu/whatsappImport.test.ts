@@ -1,7 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildTaqueriaSeedData, TAQUERIA_IDS } from '@/data/seed/taqueriaSeed';
 import type { PersistedOrderRecord } from '@/data/repository';
+import { getLocalBusinessDate } from '@/utils/format';
 import {
+  buildWhatsappCorrectionReplyMessage,
+  buildWhatsappImportAudit,
+  buildWhatsappReplyUrl,
   computeWhatsappOrderSignature,
   decodeBase64UrlUtf8,
   encodeBase64UrlUtf8,
@@ -161,7 +167,7 @@ describe('whatsappImport domain parser', () => {
       defaultAddress: 'Calle Vieja #1',
       notes: null,
     };
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalBusinessDate();
     const existingOrders = [
       {
         id: 'ord-1',
@@ -370,5 +376,383 @@ describe('whatsappImport domain parser', () => {
     expect(parsed.promo?.verifiedInCatalog).toBe(false);
     expect(parsed.promo?.estimatedDiscountCents).toBe(0);
     expect(parsed.warnings.some((w) => w.toLowerCase().includes('revísalo'))).toBe(true);
+  });
+
+  it('overrides tampered shipping fee with authoritative configured delivery zone tariff', () => {
+    const catalog = buildTaqueriaSeedData();
+    const deliveryConfig = {
+      deliveryZones: [
+        { id: 'z-1', name: 'Bahuises', feeCents: 6000 },
+        { id: 'z-2', name: 'Centro', feeCents: 3500 },
+      ],
+      deliveryFeeMode: 'ZONES_OR_FIXED' as const,
+      freeDeliveryOverCents: null,
+    };
+
+    const tamperedFeeMsg = [
+      '*PEDIDO WEB #W101*',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Pedro',
+      '*Colonia:* Col. Bahuíses ($50.00)',
+      '*Dirección:* Calle 1',
+      '*Pedido:*',
+      '• 2x Taco — $60.00',
+      '*Envío (Bahuises):* $50.00',
+      '*Total estimado:* $110.00',
+    ].join('\n');
+
+    const res1 = parseWhatsappOrderMessage(
+      tamperedFeeMsg,
+      catalog,
+      [],
+      [],
+      [],
+      deliveryConfig
+    );
+    expect(res1).not.toBeNull();
+    if (!res1) return;
+
+    expect(res1.matchedDeliveryZone?.id).toBe('z-1');
+    expect(res1.deliveryFeeCents).toBe(6000);
+    expect(res1.deliveryFeeStatus).toBe('FIXED');
+    expect(res1.deliveryFeeSource).toBe('ZONE_CONFIG');
+    expect(res1.claimedDeliveryFeeCents).toBe(5000);
+    expect(res1.warnings.some((w) => w.includes('corregido automáticamente'))).toBe(true);
+
+    const tamperedFreeMsg = tamperedFeeMsg
+      .replace('*Colonia:* Col. Bahuíses ($50.00)', '*Colonia:* Bahuises (Envío gratis)')
+      .replace('*Envío (Bahuises):* $50.00', '*Envío (Bahuises):* Gratis');
+
+    const res2 = parseWhatsappOrderMessage(
+      tamperedFreeMsg,
+      catalog,
+      [],
+      [],
+      [],
+      deliveryConfig
+    );
+    expect(res2?.deliveryFeeCents).toBe(6000);
+    expect(res2?.deliveryFeeStatus).toBe('FIXED');
+    expect(res2?.deliveryFeeSource).toBe('ZONE_CONFIG');
+    expect(res2?.claimedDeliveryFeeCents).toBe(0);
+  });
+
+  it('marks unrecognized zone as PENDING_CONFIRM + UNRECOGNIZED_ZONE when store has zones configured', () => {
+    const catalog = buildTaqueriaSeedData();
+    const deliveryConfig = {
+      deliveryZones: [{ id: 'z-1', name: 'Bahuises', feeCents: 6000 }],
+      deliveryFeeMode: 'ZONES_OR_FIXED' as const,
+      freeDeliveryOverCents: null,
+    };
+
+    const msg = [
+      '*PEDIDO WEB #W102*',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Laura',
+      '*Colonia:* Colonia Inventada ($10.00)',
+      '*Dirección:* Calle 2',
+      '*Pedido:*',
+      '• 2x Taco — $60.00',
+      '*Envío (Colonia Inventada):* $10.00',
+      '*Total estimado:* $70.00',
+    ].join('\n');
+
+    const res = parseWhatsappOrderMessage(msg, catalog, [], [], [], deliveryConfig);
+    expect(res).not.toBeNull();
+    if (!res) return;
+
+    expect(res.matchedDeliveryZone).toBeNull();
+    expect(res.deliveryFeeCents).toBe(0);
+    expect(res.deliveryFeeStatus).toBe('PENDING_CONFIRM');
+    expect(res.deliveryFeeSource).toBe('UNRECOGNIZED_ZONE');
+    expect(res.claimedDeliveryFeeCents).toBe(1000);
+  });
+
+  it('auto-applies free delivery when subtotal reaches freeDeliveryOverCents threshold', () => {
+    const catalog = buildTaqueriaSeedData();
+    const deliveryConfig = {
+      deliveryZones: [{ id: 'z-1', name: 'Bahuises', feeCents: 6000 }],
+      deliveryFeeMode: 'ZONES_OR_FIXED' as const,
+      freeDeliveryOverCents: 10000,
+    };
+
+    const msg = [
+      '*PEDIDO WEB #W103*',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Mario',
+      '*Colonia:* Bahuises ($60.00)',
+      '*Dirección:* Calle 3',
+      '*Pedido:*',
+      '• 4x Taco — $120.00',
+      '*Envío (Bahuises):* $60.00',
+      '*Total estimado:* $180.00',
+    ].join('\n');
+
+    const res = parseWhatsappOrderMessage(msg, catalog, [], [], [], deliveryConfig);
+    expect(res).not.toBeNull();
+    if (!res) return;
+
+    expect(res.recalculatedSubtotalCents).toBe(12000);
+    expect(res.deliveryFeeCents).toBe(0);
+    expect(res.deliveryFeeStatus).toBe('FREE');
+    expect(res.deliveryFeeSource).toBe('FREE_THRESHOLD');
+  });
+
+  it('parses claimed item/order prices and builds audit results for matching vs mismatched orders', () => {
+    const catalog = buildTaqueriaSeedData();
+    const deliveryConfig = {
+      deliveryZones: [{ id: 'z-1', name: 'Bahuises', feeCents: 6000 }],
+      deliveryFeeMode: 'ZONES_OR_FIXED' as const,
+      freeDeliveryOverCents: null,
+    };
+
+    const okMsg = [
+      '*PEDIDO WEB #W200*',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Elena',
+      '*Colonia:* Bahuises ($60.00)',
+      '*Dirección:* Calle 4',
+      '*Pedido:*',
+      '• 2x Taco — $60.00',
+      '*Envío (Bahuises):* $60.00',
+      '*Total a pagar:* $120.00',
+    ].join('\n');
+
+    const parsedOk = parseWhatsappOrderMessage(okMsg, catalog, [], [], [], deliveryConfig)!;
+    expect(parsedOk.items[0].claimedLineTotalCents).toBe(6000);
+    expect(parsedOk.claimedTotalCents).toBe(12000);
+
+    const auditOk = buildWhatsappImportAudit({
+      parsed: parsedOk,
+      items: parsedOk.items.map((i) => ({
+        productName: i.productName,
+        variantName: i.variantName,
+        quantity: i.quantity,
+        status: i.status,
+        selected: true,
+        claimedLineTotalCents: i.claimedLineTotalCents,
+        effectiveTotalCents: i.recalculatedLineTotalCents,
+      })),
+      effectiveDeliveryFeeCents: parsedOk.deliveryFeeCents,
+      finalTotalCents: parsedOk.recalculatedSubtotalCents + parsedOk.deliveryFeeCents,
+    });
+    expect(auditOk.allGood).toBe(true);
+    expect(auditOk.hasPriceOrTotalDiff).toBe(false);
+    expect(auditOk.diffs).toHaveLength(0);
+    expect(auditOk.totalDeltaCents).toBe(0);
+
+    const diffMsg = [
+      '*PEDIDO WEB #W201*',
+      '*Entrega:* Domicilio',
+      '*Cliente:* Elena',
+      '*Colonia:* Bahuises ($20.00)',
+      '*Dirección:* Calle 4',
+      '*Pedido:*',
+      '• 2x Taco ($40.00)',
+      '*Envío (Bahuises):* $20.00',
+      '*Total:* $60.00',
+    ].join('\n');
+
+    const parsedDiff = parseWhatsappOrderMessage(diffMsg, catalog, [], [], [], deliveryConfig)!;
+    expect(parsedDiff.items[0].claimedLineTotalCents).toBe(4000);
+    expect(parsedDiff.claimedTotalCents).toBe(6000);
+
+    const auditDiff = buildWhatsappImportAudit({
+      parsed: parsedDiff,
+      items: parsedDiff.items.map((i) => ({
+        productName: i.productName,
+        variantName: i.variantName,
+        quantity: i.quantity,
+        status: i.status,
+        selected: true,
+        claimedLineTotalCents: i.claimedLineTotalCents,
+        effectiveTotalCents: i.recalculatedLineTotalCents,
+      })),
+      effectiveDeliveryFeeCents: parsedDiff.deliveryFeeCents,
+      finalTotalCents: parsedDiff.recalculatedSubtotalCents + parsedDiff.deliveryFeeCents,
+    });
+    expect(auditDiff.allGood).toBe(false);
+    expect(auditDiff.hasPriceOrTotalDiff).toBe(true);
+    expect(auditDiff.totalDeltaCents).toBe(6000);
+    expect(auditDiff.diffs.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('builds Spanish correction reply message and WhatsApp URL with or without phone', () => {
+    const message = buildWhatsappCorrectionReplyMessage({
+      storeName: 'Taquería Perronas',
+      customerName: 'Elena',
+      orderRef: 'W201',
+      diffs: ['Envío (Bahuises): cliente indicó $20.00 → tarifa real $60.00'],
+      subtotalCents: 6000,
+      deliveryFeeCents: 6000,
+      deliveryZoneName: 'Bahuises',
+      isDeliveryOrder: true,
+      finalTotalCents: 12000,
+    });
+
+    expect(message).toContain('Elena');
+    expect(message).toContain('#W201');
+    expect(message).toContain('Taquería Perronas');
+    expect(message).toContain('$60.00');
+    expect(message).toContain('*Total actualizado: $120.00*');
+    expect(message).toContain('¿Nos confirmas');
+
+    const urlWithPhone = buildWhatsappReplyUrl('+52 (642) 123-4567', message);
+    expect(urlWithPhone.startsWith('https://wa.me/526421234567?text=')).toBe(true);
+
+    const urlWithoutPhone = buildWhatsappReplyUrl(null, message);
+    expect(urlWithoutPhone.startsWith('https://wa.me/?text=')).toBe(true);
+  });
+
+  it('scopes modifier name lookup to product-attached groups when duplicate names exist across groups', () => {
+    const base = buildTaqueriaSeedData();
+    const tacoGroupId = base.productModifierGroups.find(
+      (l) => l.productId === TAQUERIA_IDS.prodTaco
+    )!.modifierGroupId;
+    const otherGroupId = 'grp-unrelated-burgers';
+    const catalog = {
+      ...base,
+      modifierGroups: [
+        ...base.modifierGroups,
+        {
+          id: otherGroupId,
+          organizationId: base.organizationId,
+          name: 'Extras Hamburguesa',
+          minSelect: 0,
+          maxSelect: 5,
+          isRequired: false,
+          sortOrder: 99,
+        },
+      ],
+      modifiers: [
+        ...base.modifiers,
+        {
+          id: 'mod-queso-taco',
+          groupId: tacoGroupId,
+          name: 'Extra Queso Especial',
+          priceDeltaCents: 1000,
+          costDeltaCents: 300,
+          isDefault: false,
+          isAvailable: true,
+          isAllergy: false,
+          triggersGroupId: null,
+          iconName: null,
+          imageUrl: null,
+          sortOrder: 98,
+        },
+        {
+          id: 'mod-queso-burger',
+          groupId: otherGroupId,
+          name: 'Extra Queso Especial',
+          priceDeltaCents: 2500,
+          costDeltaCents: 800,
+          isDefault: false,
+          isAvailable: true,
+          isAllergy: false,
+          triggersGroupId: null,
+          iconName: null,
+          imageUrl: null,
+          sortOrder: 99,
+        },
+      ],
+    };
+
+    const msg = [
+      '*PEDIDO WEB #4821*',
+      'Taquería Perronas',
+      '',
+      '*Entrega:* Para llevar',
+      '*Cliente:* Pedro',
+      '*Pago:* Efectivo',
+      '',
+      '*Pedido:*',
+      '• 1x Taco — $40.00',
+      '  + Extra Queso Especial',
+    ].join('\n');
+
+    const parsed = parseWhatsappOrderMessage(msg, catalog)!;
+    expect(parsed.items).toHaveLength(1);
+    const taco = parsed.items[0];
+    // Must resolve to Taco's attached group (+$10), NOT the unrelated burger group (+$25)
+    expect(taco.recalculatedUnitPriceCents).toBe(3000 + 1000);
+    expect(taco.modifierInputs[0].groupId).toBe(tacoGroupId);
+  });
+
+  it('maintains bit-for-bit signature and numeric ref contract parity with cloudflare/menu-web/app.js', () => {
+    const appJsPath = resolve(process.cwd(), 'cloudflare/menu-web/app.js');
+    const source = readFileSync(appJsPath, 'utf8');
+
+    const extractFn = (name: string): string => {
+      const start = source.indexOf(`function ${name}(`);
+      expect(start).toBeGreaterThan(-1);
+      let depth = 0;
+      let started = false;
+      for (let i = start; i < source.length; i += 1) {
+        if (source[i] === '{') {
+          depth += 1;
+          started = true;
+        } else if (source[i] === '}') {
+          depth -= 1;
+          if (started && depth === 0) {
+            return source.slice(start, i + 1);
+          }
+        }
+      }
+      throw new Error(`Could not extract ${name} from app.js`);
+    };
+
+    const fnBlock = [
+      extractFn('generateWebOrderRef'),
+      extractFn('canonicalizeWhatsappOrderBody'),
+      extractFn('computeWhatsappOrderSignature'),
+      'return { generateWebOrderRef, canonicalizeWhatsappOrderBody, computeWhatsappOrderSignature };',
+    ].join('\n');
+
+    const webFns = new Function(fnBlock)() as {
+      generateWebOrderRef: () => string;
+      canonicalizeWhatsappOrderBody: (raw: string) => string;
+      computeWhatsappOrderSignature: (raw: string) => string;
+    };
+
+    const ref = webFns.generateWebOrderRef();
+    expect(ref).toMatch(/^\d{4}$/);
+
+    const catalog = buildTaqueriaSeedData();
+    const body = [
+      `*PEDIDO WEB #${ref}*`,
+      'Taquería Perronas',
+      '',
+      '*Entrega:* Domicilio',
+      '*Cliente:* María José',
+      '*Tel:* 6421234567',
+      '*Colonia:* Bahuises',
+      '*Dirección:* Av. Niños Héroes #42 (Portón café)',
+      '*Mapa:* https://maps.google.com/?q=27.054090,-109.430401',
+      '*Pago:* Transferencia',
+      '',
+      '*Pedido:*',
+      '• 2x Taco — $60.00',
+      '  + Maíz, Asada',
+      '',
+      '*Envío (Bahuises):* $50.00',
+      '*Total estimado:* $110.00',
+    ].join('\n');
+
+    const webSig = webFns.computeWhatsappOrderSignature(body);
+    const posSig = computeWhatsappOrderSignature(body);
+    expect(webSig).toBe(posSig);
+    expect(webSig).toMatch(/^[A-Z0-9]{6}$/);
+
+    // Verify full round-trip with CRLF line endings (as copied from WhatsApp Windows/Android)
+    const waMessage = `${body}\r\n\r\nRef: #${ref} · ${webSig}`;
+    const parsed = parseWhatsappOrderMessage(waMessage, catalog, [], [], [], {
+      deliveryZones: [{ id: 'z1', name: 'Bahuises', feeCents: 5000 }],
+      deliveryFeeMode: 'ZONES_OR_FIXED',
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.integrity).toBe('VERIFIED');
+    expect(parsed?.orderRef).toBe(ref);
+    expect(parsed?.deliveryFeeCents).toBe(5000);
+    expect(parsed?.items[0].recalculatedLineTotalCents).toBe(6000);
   });
 });

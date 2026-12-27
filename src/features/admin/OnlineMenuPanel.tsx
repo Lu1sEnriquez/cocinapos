@@ -62,6 +62,7 @@ import {
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuBankTransfer,
   mergeOnlineMenuCoupons,
+  mergeOnlineMenuCouriers,
   mergeOnlineMenuDeliveryZones,
   mergeOnlineMenuFeaturedPromo,
   mergeOnlineMenuQrStyle,
@@ -80,6 +81,7 @@ import {
   type OnlineMenuBankTransferInfo,
   type OnlineMenuConfig,
   type OnlineMenuCoupon,
+  type OnlineMenuCourierContact,
   type OnlineMenuDeliveryFeeMode,
   type OnlineMenuDeliveryZone,
   type OnlineMenuDiscountType,
@@ -264,6 +266,11 @@ export function OnlineMenuPanel({
   const [storeLngInput, setStoreLngInput] = useState(() =>
     typeof config.storeLng === 'number' ? String(config.storeLng) : ''
   );
+  const [couriersDraft, setCouriersDraft] = useState<OnlineMenuCourierContact[]>(() =>
+    mergeOnlineMenuCouriers(config.couriers)
+  );
+  const [newCourierName, setNewCourierName] = useState('');
+  const [newCourierPhone, setNewCourierPhone] = useState('');
   const [bankDraft, setBankDraft] = useState<OnlineMenuBankTransferInfo>(() =>
     mergeOnlineMenuBankTransfer(config.bankTransfer)
   );
@@ -608,6 +615,9 @@ export function OnlineMenuPanel({
     );
     setStoreLatInput(typeof config.storeLat === 'number' ? String(config.storeLat) : '');
     setStoreLngInput(typeof config.storeLng === 'number' ? String(config.storeLng) : '');
+    setCouriersDraft(mergeOnlineMenuCouriers(config.couriers));
+    setNewCourierName('');
+    setNewCourierPhone('');
     setBankDraft(mergeOnlineMenuBankTransfer(config.bankTransfer));
     setActiveModal('OPERATIONS');
   };
@@ -730,6 +740,7 @@ export function OnlineMenuPanel({
       minDeliveryOrderCents,
       storeLat,
       storeLng,
+      couriers: mergeOnlineMenuCouriers(couriersDraft),
       bankTransfer: cleanedBank,
     });
     setActiveModal('NONE');
@@ -2815,6 +2826,111 @@ export function OnlineMenuPanel({
                     },
                   ]}
                 />
+              </View>
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                Repartidores frecuentes por WhatsApp (opcional)
+              </Text>
+              <Text style={[styles.toggleSub, { color: colors.inkSecondary }]}>
+                Si los guardas aquí, desde el ticket podrás mandarles la entrega en 1 toque. Si no
+                agregas ninguno, igual podrás copiar o elegir cualquier grupo/contacto en WhatsApp.
+              </Text>
+              {couriersDraft.length > 0 ? (
+                <View style={{ gap: 6 }}>
+                  {couriersDraft.map((cour) => (
+                    <View
+                      key={cour.id}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: colors.surface,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                      }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.ink }}>
+                          {cour.name}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: colors.inkMuted }}>
+                          +{cour.phone}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() =>
+                          setCouriersDraft((prev) => prev.filter((item) => item.id !== cour.id))
+                        }
+                        hitSlop={8}>
+                        <Trash2 size={15} color={colors.danger} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput
+                  value={newCourierName}
+                  onChangeText={setNewCourierName}
+                  placeholder="Nombre (ej. Juan Moto)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={newCourierPhone}
+                  onChangeText={setNewCourierPhone}
+                  keyboardType="phone-pad"
+                  placeholder="526421234567"
+                  placeholderTextColor={colors.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      width: 126,
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => {
+                    const cName = newCourierName.trim();
+                    const cPhone = sanitizeWhatsappPhone(newCourierPhone);
+                    if (!cName || cPhone.length < 7) {
+                      onToast('Escribe nombre y WhatsApp válido del repartidor');
+                      return;
+                    }
+                    setCouriersDraft((prev) => [
+                      ...prev,
+                      { id: `cour-${Date.now().toString(36)}`, name: cName, phone: cPhone },
+                    ]);
+                    setNewCourierName('');
+                    setNewCourierPhone('');
+                  }}
+                  style={[
+                    styles.primaryBtn,
+                    {
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      backgroundColor: colors.primary,
+                    },
+                  ]}>
+                  <Plus size={16} color="#FFFFFF" />
+                </Pressable>
               </View>
             </View>
           </View>

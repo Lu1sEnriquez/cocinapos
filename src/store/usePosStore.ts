@@ -120,11 +120,19 @@ import {
   type SaveComboProductInput,
 } from '@/domain/combos/comboCatalog';
 import {
+  deriveOrderKitchenSummary,
   dispatchKitchenBatch,
   fireCourse,
   mergeOrAppendDraftItem,
   transitionPrepStatus,
 } from '@/domain/kitchen/kds';
+import {
+  deriveOrderSemaphoreStage,
+  getNextSemaphoreStage,
+  transitionOrderItemsToSemaphoreStage,
+  type OrderSemaphoreStage,
+} from '@/domain/kitchen/orderSemaphore';
+import { composeCustomerNotesWithMapsUrl } from '@/domain/online-menu/courierDispatch';
 import {
   buildCancelledOpenOrder,
   buildSwappedTableOrders,
@@ -264,6 +272,7 @@ export const DEFAULT_POS_LAYOUT_PREFS: PosLayoutPrefs = {
   enableWaiterMode: true,
   allowWaiterCheckout: false,
   enableDeliveryBoard: false,
+  enableOrderStatusSemaphore: false,
   enableCardTips: true,
   enableSounds: true,
   enableFloorMap: true,
@@ -547,6 +556,16 @@ interface PosStoreState {
     defaultAddress?: string;
     notes?: string;
   }) => SeedCustomer;
+  updateCustomer: (
+    customerId: string,
+    patch: {
+      name: string;
+      phone?: string | null;
+      defaultAddress?: string | null;
+      notes?: string | null;
+    }
+  ) => SeedCustomer | null;
+  deleteCustomer: (customerId: string) => void;
   assignCustomerToActiveOrder: (customerId: string | null) => Promise<void>;
   saveOpenTicketAndSend: (params: {
     tableId: string | null;
@@ -889,6 +908,11 @@ interface PosStoreState {
   recallKitchenItem: (orderId: string, itemId: string) => Promise<void>;
   recallKitchenTicket: (orderId: string, stationId: string | null) => Promise<void>;
   markOrderItemsServed: (orderId: string) => Promise<void>;
+  setOrderSemaphoreStage: (
+    orderId: string,
+    targetStage: OrderSemaphoreStage
+  ) => Promise<OrderSemaphoreStage | null>;
+  advanceOrderSemaphore: (orderId: string) => Promise<OrderSemaphoreStage | null>;
   toggleVariantAvailability: (
     variantId: string,
     isAvailable: boolean
@@ -3585,6 +3609,48 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       return newCustomer;
     },
 
+    updateCustomer: (customerId, patch) => {
+      const existing = get().customers.find((c) => c.id === customerId);
+      if (!existing) return null;
+      const nextName = patch.name.trim() || existing.name;
+      const updated: SeedCustomer = {
+        ...existing,
+        name: nextName,
+        phone: patch.phone?.trim() || null,
+        defaultAddress: patch.defaultAddress?.trim() || null,
+        notes: patch.notes?.trim() || null,
+      };
+      const nextCustomers = get().customers.map((c) =>
+        c.id === customerId ? updated : c
+      );
+      set({ customers: nextCustomers });
+      broadcastSharedCatalogUpdate('CUSTOMERS');
+
+      const activeId = get().activeOrderId;
+      const activeOrder = activeId
+        ? get().orders.find((o) => o.id === activeId && o.status === 'OPEN')
+        : null;
+      if (activeOrder && activeOrder.customerId === customerId) {
+        void persistUpdatedOrder({
+          ...activeOrder,
+          customerNameSnapshot: updated.name,
+          customerPhoneSnapshot: updated.phone,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      return updated;
+    },
+
+    deleteCustomer: (customerId) => {
+      const nextCustomers = get().customers.filter((c) => c.id !== customerId);
+      set({
+        customers: nextCustomers,
+        draftCustomerId:
+          get().draftCustomerId === customerId ? null : get().draftCustomerId,
+      });
+      broadcastSharedCatalogUpdate('CUSTOMERS');
+    },
+
     assignCustomerToActiveOrder: async (customerId) => {
       const customer = customerId
         ? get().customers.find((c) => c.id === customerId) ?? null
@@ -3614,7 +3680,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       sendDraftsToKitchen = true,
       onPrintResult,
     }) => {
-      const { activeOrderId, catalog, kdsMode, orders, customers } = get();
+      const { activeOrderId, catalog, kdsMode, posLayoutPrefs, orders, customers } = get();
       if (!catalog) {
         throw new Error('Catálogo no disponible.');
       }
@@ -3687,12 +3753,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       };
 
       if (sendDraftsToKitchen && order.items.some((i) => i.prepStatus === 'DRAFT')) {
+        const effectiveKdsMode: KdsMode = posLayoutPrefs.enableOrderStatusSemaphore
+          ? 'TWO_STEP'
+          : kdsMode;
         const dispatched = dispatchKitchenBatch({
           storeId: catalog.storeId,
           orderId: order.id,
           items: order.items,
           existingBatches: order.batches,
-          kdsMode,
+          kdsMode: effectiveKdsMode,
           actorUserId: catalog.defaultUserId,
           nowIso,
           idGenerator: createUuid,
@@ -4254,13 +4323,19 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         if (existing) {
           const nextName = trimmedName || existing.name;
           const nextAddr = combinedAddress || existing.defaultAddress;
+          const nextNotes = gpsUrl
+            ? composeCustomerNotesWithMapsUrl(existing.notes, gpsUrl)
+            : existing.notes;
           const changed =
-            nextName !== existing.name || nextAddr !== existing.defaultAddress;
+            nextName !== existing.name ||
+            nextAddr !== existing.defaultAddress ||
+            nextNotes !== existing.notes;
           if (changed) {
             const updatedCustomer: SeedCustomer = {
               ...existing,
               name: nextName,
               defaultAddress: nextAddr,
+              notes: nextNotes,
             };
             set({
               customers: get().customers.map((c) =>
@@ -4284,7 +4359,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           name: trimmedName || `Cliente ${normalizedPhone}`,
           phone: normalizedPhone,
           defaultAddress: combinedAddress,
-          notes: null,
+          notes: gpsUrl ? composeCustomerNotesWithMapsUrl(null, gpsUrl) : null,
         };
         set({ customers: [created, ...get().customers] });
         broadcastSharedCatalogUpdate('CUSTOMERS');
@@ -4318,9 +4393,8 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (generalNotes?.trim()) noteParts.push(generalNotes.trim());
       const composedNotes = noteParts.join(' · ');
 
-      const composedOrderName = orderRef
-        ? `#${orderRef.toUpperCase()}${trimmedName ? ` · ${trimmedName}` : ''}`
-        : trimmedName || 'Pedido WhatsApp';
+      const composedOrderName =
+        trimmedName || (orderRef ? `Web #${orderRef.toUpperCase()}` : 'Pedido WhatsApp');
 
       // 3. Prepare new order draft or keep active order
       if (targetMode === 'NEW_ORDER' || !get().activeOrderId) {
@@ -4358,6 +4432,12 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           });
         }
       }
+
+      const preExistingItemIds = new Set<string>(
+        targetMode === 'APPEND_ACTIVE' && get().activeOrderId
+          ? (get().orders.find((o) => o.id === get().activeOrderId)?.items.map((i) => i.id) ?? [])
+          : []
+      );
 
       // 4. Add all resolved items through standard TPV pricing/combo pipeline
       let addedCount = 0;
@@ -4399,12 +4479,13 @@ export const usePosStore = create<PosStoreState>((set, get) => {
         const nowIso = new Date().toISOString();
         let updatedItems = [...finalOrder.items];
 
-        // Apply verified store coupon discount proportionally across non-voided regular lines
+        // Apply verified store coupon discount only across newly imported non-voided regular lines
         if (safeVerifiedDiscountCents > 0) {
           let remaining = safeVerifiedDiscountCents;
           updatedItems = updatedItems.map((it) => {
             if (
               remaining <= 0 ||
+              preExistingItemIds.has(it.id) ||
               it.prepStatus === 'VOIDED' ||
               it.parentItemId !== null ||
               it.productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID ||
@@ -4427,7 +4508,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
           });
         }
 
-        // Append non-kitchen delivery fee line (editable in EditOrderItemModal even when $0)
+        // Append or update non-kitchen delivery fee line (editable in EditOrderItemModal even when $0)
         if (safeDeliveryFeeCents > 0 || includeDeliveryLine) {
           const label =
             (deliveryLineLabel ?? '').trim() ||
@@ -4436,40 +4517,57 @@ export const usePosStore = create<PosStoreState>((set, get) => {
               : safeDeliveryFeeCents > 0
                 ? 'Envío a domicilio'
                 : 'Envío a domicilio (Gratis)');
-          const deliveryItem: OrderItemDraft = {
-            id: createUuid(),
-            orderId: finalOrder.id,
-            kitchenBatchId: null,
-            parentItemId: null,
-            comboSlotId: null,
-            productId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
-            variantId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
-            stationId: null,
-            productNameSnapshot: label,
-            variantNameSnapshot: null,
-            seatNumber: 0,
-            courseNumber: 1,
-            quantity: 1,
-            unitPriceCents: safeDeliveryFeeCents,
-            allocatedPriceCents: safeDeliveryFeeCents,
-            unitCostCents: 0,
-            discountCents: 0,
-            taxCents: 0,
-            totalCents: safeDeliveryFeeCents,
-            prepMinutes: 0,
-            prepStatus: 'SERVED',
-            fireAt: nowIso,
-            startedAt: null,
-            readyAt: nowIso,
-            servedAt: nowIso,
-            notes: deliveryZoneName ? `Col. ${deliveryZoneName}` : null,
-            hasAllergy: false,
-            voidReason: null,
-            voidedBy: null,
-            voidedAt: null,
-            modifiers: [],
-          };
-          updatedItems = [...updatedItems, deliveryItem];
+          const existingDeliveryIdx = updatedItems.findIndex(
+            (it) =>
+              it.prepStatus !== 'VOIDED' &&
+              it.productId === SYSTEM_DELIVERY_FEE_PRODUCT_ID
+          );
+          if (existingDeliveryIdx >= 0) {
+            const existingDelivery = updatedItems[existingDeliveryIdx];
+            updatedItems[existingDeliveryIdx] = {
+              ...existingDelivery,
+              productNameSnapshot: label,
+              unitPriceCents: safeDeliveryFeeCents,
+              allocatedPriceCents: safeDeliveryFeeCents,
+              totalCents: safeDeliveryFeeCents,
+              notes: deliveryZoneName ? `Col. ${deliveryZoneName}` : existingDelivery.notes,
+            };
+          } else {
+            const deliveryItem: OrderItemDraft = {
+              id: createUuid(),
+              orderId: finalOrder.id,
+              kitchenBatchId: null,
+              parentItemId: null,
+              comboSlotId: null,
+              productId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+              variantId: SYSTEM_DELIVERY_FEE_PRODUCT_ID,
+              stationId: null,
+              productNameSnapshot: label,
+              variantNameSnapshot: null,
+              seatNumber: 0,
+              courseNumber: 1,
+              quantity: 1,
+              unitPriceCents: safeDeliveryFeeCents,
+              allocatedPriceCents: safeDeliveryFeeCents,
+              unitCostCents: 0,
+              discountCents: 0,
+              taxCents: 0,
+              totalCents: safeDeliveryFeeCents,
+              prepMinutes: 0,
+              prepStatus: 'SERVED',
+              fireAt: nowIso,
+              startedAt: null,
+              readyAt: nowIso,
+              servedAt: nowIso,
+              notes: deliveryZoneName ? `Col. ${deliveryZoneName}` : null,
+              hasAllergy: false,
+              voidReason: null,
+              voidedBy: null,
+              voidedAt: null,
+              modifiers: [],
+            };
+            updatedItems = [...updatedItems, deliveryItem];
+          }
         }
 
         finalOrder = recomputeOrderRecord(finalOrder, updatedItems);
@@ -4945,7 +5043,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     sendActiveOrderToKitchen: async () => {
-      const { activeOrderId, catalog, kdsMode, orders } = get();
+      const { activeOrderId, catalog, kdsMode, posLayoutPrefs, orders } = get();
       if (!activeOrderId || !catalog) {
         throw new Error('No hay un pedido activo para enviar a cocina.');
       }
@@ -4955,12 +5053,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const nowIso = new Date().toISOString();
+      const effectiveKdsMode: KdsMode = posLayoutPrefs.enableOrderStatusSemaphore
+        ? 'TWO_STEP'
+        : kdsMode;
       const dispatched = dispatchKitchenBatch({
         storeId: catalog.storeId,
         orderId: order.id,
         items: order.items,
         existingBatches: order.batches,
-        kdsMode,
+        kdsMode: effectiveKdsMode,
         actorUserId: catalog.defaultUserId,
         nowIso,
         idGenerator: createUuid,
@@ -4976,7 +5077,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     sendWaiterRoundToKitchen: async (orderId) => {
-      const { catalog, kdsMode, orders } = get();
+      const { catalog, kdsMode, posLayoutPrefs, orders } = get();
       if (!catalog) {
         throw new Error('Catálogo no disponible.');
       }
@@ -4986,12 +5087,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const nowIso = new Date().toISOString();
+      const effectiveKdsMode: KdsMode = posLayoutPrefs.enableOrderStatusSemaphore
+        ? 'TWO_STEP'
+        : kdsMode;
       const dispatched = dispatchKitchenBatch({
         storeId: catalog.storeId,
         orderId: order.id,
         items: order.items,
         existingBatches: order.batches,
-        kdsMode,
+        kdsMode: effectiveKdsMode,
         actorUserId: catalog.defaultUserId,
         activeCourseNumber: 1,
         nowIso,
@@ -5058,7 +5162,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
     },
 
     fireOrderCourse: async (orderId, courseNumber) => {
-      const { catalog, kdsMode, orders } = get();
+      const { catalog, kdsMode, posLayoutPrefs, orders } = get();
       if (!catalog) {
         throw new Error('Catálogo no disponible.');
       }
@@ -5068,12 +5172,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       }
 
       const nowIso = new Date().toISOString();
+      const effectiveKdsMode: KdsMode = posLayoutPrefs.enableOrderStatusSemaphore
+        ? 'TWO_STEP'
+        : kdsMode;
       const result = fireCourse({
         storeId: catalog.storeId,
         orderId: order.id,
         items: order.items,
         courseNumber,
-        kdsMode,
+        kdsMode: effectiveKdsMode,
         actorUserId: catalog.defaultUserId,
         nowIso,
         idGenerator: createUuid,
@@ -5119,7 +5226,7 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       surchargeCents = 0,
       chargeLines = [],
     }) => {
-      const { catalog, kdsMode, orders } = get();
+      const { catalog, kdsMode, posLayoutPrefs, orders } = get();
       if (!catalog) throw new Error('Catálogo no disponible.');
       let order = orders.find((o) => o.id === orderId);
       if (!order) throw new Error('Pedido no encontrado.');
@@ -5131,12 +5238,15 @@ export const usePosStore = create<PosStoreState>((set, get) => {
 
       // Auto-send any remaining DRAFT items to kitchen on checkout so nothing is lost
       if (order.items.some((i) => i.prepStatus === 'DRAFT')) {
+        const effectiveKdsMode: KdsMode = posLayoutPrefs.enableOrderStatusSemaphore
+          ? 'TWO_STEP'
+          : kdsMode;
         const dispatched = dispatchKitchenBatch({
           storeId: catalog.storeId,
           orderId: order.id,
           items: order.items,
           existingBatches: order.batches,
-          kdsMode,
+          kdsMode: effectiveKdsMode,
           actorUserId: catalog.defaultUserId,
           nowIso,
           idGenerator: createUuid,
@@ -5485,6 +5595,43 @@ export const usePosStore = create<PosStoreState>((set, get) => {
       if (events.length === 0) return;
       const updatedOrder = recomputeOrderRecord(order, updatedItems);
       await persistUpdatedOrder(updatedOrder, events);
+    },
+
+    setOrderSemaphoreStage: async (orderId, targetStage) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return null;
+
+      const nowIso = new Date().toISOString();
+      const { updatedItems, events, changedCount } =
+        transitionOrderItemsToSemaphoreStage({
+          storeId: catalog.storeId,
+          items: order.items,
+          targetStage,
+          actorUserId: catalog.defaultUserId,
+          nowIso,
+          idGenerator: createUuid,
+        });
+
+      if (changedCount === 0 || events.length === 0) return null;
+      const updatedOrder = recomputeOrderRecord(order, updatedItems);
+      await persistUpdatedOrder(updatedOrder, events);
+      return deriveOrderSemaphoreStage(deriveOrderKitchenSummary(updatedOrder.items));
+    },
+
+    advanceOrderSemaphore: async (orderId) => {
+      const { catalog, orders } = get();
+      const order = orders.find((o) => o.id === orderId);
+      if (!catalog || !order) return null;
+
+      const currentStage = deriveOrderSemaphoreStage(
+        deriveOrderKitchenSummary(order.items)
+      );
+      if (!currentStage) return null;
+      const nextStage = getNextSemaphoreStage(currentStage);
+      if (!nextStage) return null;
+
+      return get().setOrderSemaphoreStage(orderId, nextStage);
     },
 
     toggleVariantAvailability: async (variantId, isAvailable) => {

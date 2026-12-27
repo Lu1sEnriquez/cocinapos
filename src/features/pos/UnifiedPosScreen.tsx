@@ -2,6 +2,7 @@ import { router, type Href } from 'expo-router';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Bike,
   ChevronDown,
   ClipboardPaste,
   Clock,
@@ -74,8 +75,14 @@ import type { OrderItemDraft } from '@/domain/types';
 import { PinPadModal } from '@/features/auth/PinPadModal';
 import { ReadyAlertsBanner } from '@/features/kitchen/ReadyAlertsBanner';
 import { ReadyItemsPanel } from '@/features/kitchen/ReadyItemsPanel';
+import {
+  deriveOrderSemaphoreStage,
+  ORDER_SEMAPHORE_META,
+  ORDER_SEMAPHORE_STAGES,
+} from '@/domain/kitchen/orderSemaphore';
 import { CheckoutModal } from '@/features/pos/CheckoutModal';
 import { ComboBuilderModal } from '@/features/pos/ComboBuilderModal';
+import { CourierShareModal } from '@/features/pos/CourierShareModal';
 import { CustomerModal } from '@/features/pos/CustomerModal';
 import { DraggableEditableSlot } from '@/features/pos/DraggableEditableSlot';
 import { EditOrderItemModal } from '@/features/pos/EditOrderItemModal';
@@ -176,6 +183,8 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
     deletePosPage,
     triggerManualSync,
     createCustomer,
+    updateCustomer,
+    deleteCustomer,
     assignCustomerToActiveOrder,
     saveOpenTicketAndSend,
     startNewOrder,
@@ -202,7 +211,13 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
     payOrder,
     markItemServed,
     markOrderItemsServed,
+    advanceOrderSemaphore,
+    setOrderSemaphoreStage,
   } = usePosStore();
+
+  const enableOrderStatusSemaphore = Boolean(
+    posLayoutPrefs.enableOrderStatusSemaphore
+  );
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [categoryMenuVisible, setCategoryMenuVisible] = useState(false);
@@ -215,6 +230,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [whatsappImportOpen, setWhatsappImportOpen] = useState(false);
+  const [courierShareOrderId, setCourierShareOrderId] = useState<string | null>(null);
   const [saveTicketModalMode, setSaveTicketModalMode] =
     useState<SaveTicketModalMode | null>(null);
   const [shiftOpeningInput, setShiftOpeningInput] = useState('1000.00');
@@ -2076,7 +2092,11 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
           </View>
         ) : null}
 
-        {activeCustomer || activeTicketNotes ? (
+        {activeCustomer ||
+        activeTicketNotes ||
+        (activeOrder &&
+          (activeDiningOption?.code === 'DELIVERY' ||
+            /(?:GPS|Dir|Direcci[oó]n):/i.test(activeTicketNotes))) ? (
           <View style={styles.ticketBadgesRow}>
             {activeCustomer ? (
               <Pressable
@@ -2094,6 +2114,26 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
                   numberOfLines={1}>
                   {activeCustomer.name}
                   {activeCustomer.phone ? ` · ${activeCustomer.phone}` : ''}
+                </Text>
+              </Pressable>
+            ) : null}
+            {activeOrder &&
+            (activeDiningOption?.code === 'DELIVERY' ||
+              /(?:GPS|Dir|Direcci[oó]n):/i.test(activeTicketNotes)) ? (
+              <Pressable
+                onPress={() => setCourierShareOrderId(activeOrder.id)}
+                style={[
+                  styles.customerChip,
+                  {
+                    backgroundColor: 'rgba(22, 163, 74, 0.14)',
+                    borderColor: 'rgba(22, 163, 74, 0.35)',
+                  },
+                ]}>
+                <Bike size={13} color="#15803D" />
+                <Text
+                  style={[styles.customerChipText, { color: '#15803D' }]}
+                  numberOfLines={1}>
+                  Repartidor
                 </Text>
               </Pressable>
             ) : null}
@@ -2368,7 +2408,92 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
           </ScrollView>
         ) : null}
 
-        {activeOrder &&
+        {enableOrderStatusSemaphore &&
+        activeOrder &&
+        activeOrder.batches.length > 0 &&
+        activeOrderSummary ? (
+          (() => {
+            const activeSemaphoreStage =
+              deriveOrderSemaphoreStage(activeOrderSummary);
+            if (!activeSemaphoreStage) return null;
+            const currentIdx = ORDER_SEMAPHORE_STAGES.indexOf(activeSemaphoreStage);
+            return (
+              <View
+                style={[
+                  styles.semaphoreBar,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                {ORDER_SEMAPHORE_STAGES.map((stage, idx) => {
+                  const meta = ORDER_SEMAPHORE_META[stage];
+                  const isActive = stage === activeSemaphoreStage;
+                  const isPassed = idx < currentIdx;
+                  const canRecall =
+                    activeSemaphoreStage === 'READY' && stage === 'PREPARING';
+                  const isDisabled =
+                    activeSemaphoreStage === 'DELIVERED' ||
+                    isActive ||
+                    (isPassed && !canRecall);
+                  return (
+                    <Pressable
+                      key={stage}
+                      disabled={isDisabled}
+                      onPress={() => {
+                        void (async () => {
+                          const nextStage = await setOrderSemaphoreStage(
+                            activeOrder.id,
+                            stage
+                          );
+                          if (!nextStage) return;
+                          if (nextStage === 'READY') {
+                            playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+                          }
+                          setSnackMsg(
+                            `Pedido marcado como ${ORDER_SEMAPHORE_META[nextStage].label}`
+                          );
+                        })();
+                      }}
+                      style={({ pressed }) => [
+                        styles.semaphoreStepBtn,
+                        {
+                          backgroundColor: isActive
+                            ? meta.bgColor
+                            : colors.surface,
+                          borderColor: isActive
+                            ? meta.borderColor
+                            : colors.border,
+                          opacity:
+                            !isActive && isDisabled ? 0.55 : pressed ? 0.8 : 1,
+                        },
+                      ]}>
+                      <View
+                        style={[
+                          styles.semaphoreStepDot,
+                          { backgroundColor: meta.dotColor },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.semaphoreStepText,
+                          {
+                            color: isActive ? meta.textColor : colors.inkSecondary,
+                          },
+                        ]}>
+                        {meta.shortLabel}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            );
+          })()
+        ) : null}
+
+        {!enableOrderStatusSemaphore &&
+        activeOrder &&
         activeOrder.batches.length > 0 &&
         activeOrderSummary &&
         !activeOrderSummary.shouldNotifyPickup &&
@@ -2410,7 +2535,7 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
           </View>
         ) : null}
 
-        {activeOrder ? (
+        {!enableOrderStatusSemaphore && activeOrder ? (
           <ReadyItemsPanel
             items={activeOrder.items.filter(
               (i) => i.parentItemId === null && i.prepStatus === 'READY'
@@ -3828,8 +3953,16 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         showChairs={posLayoutPrefs.showFloorChairs}
         showTableZoneAndCapacity={posLayoutPrefs.showTableZoneAndCapacity}
         isStandaloneNoKds={isStandaloneNoKds}
+        enableOrderStatusSemaphore={enableOrderStatusSemaphore}
+        deliveryDiningOptionIds={catalog.diningOptions
+          .filter((d) => d.code === 'DELIVERY')
+          .map((d) => d.id)}
         onClose={() => setOpenOrdersOpen(false)}
         onSelectOrder={handleSelectOrderFromMap}
+        onShareCourier={(orderId) => {
+          setOpenOrdersOpen(false);
+          setCourierShareOrderId(orderId);
+        }}
         onSelectTable={(tableId) => {
           if (tableId) {
             handleSelectTableFromMap(tableId);
@@ -3840,6 +3973,14 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         onMarkServed={async (orderId) => {
           await markOrderItemsServed(orderId);
           setSnackMsg('Pedido marcado como servido');
+        }}
+        onAdvanceSemaphore={async (orderId) => {
+          const nextStage = await advanceOrderSemaphore(orderId);
+          if (!nextStage) return;
+          if (nextStage === 'READY') {
+            playPosSound('KITCHEN_READY', posLayoutPrefs.enableSounds);
+          }
+          setSnackMsg(`Pedido marcado como ${ORDER_SEMAPHORE_META[nextStage].label}`);
         }}
         onMergeOrders={async (orderIds) => {
           const targetLabel = await mergeOpenOrders(orderIds);
@@ -3864,7 +4005,10 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         customers={customers}
         orders={orders}
         coupons={onlineMenuConfig.coupons}
+        deliveryZones={onlineMenuConfig.deliveryZones}
         deliveryFeeMode={onlineMenuConfig.deliveryFeeMode}
+        freeDeliveryOverCents={onlineMenuConfig.freeDeliveryOverCents}
+        storeName={storeProfile.storeName}
         hasActiveOrderWithItems={Boolean(activeOrder && activeOrder.items.length > 0)}
         activeOrderTitle={activeTicketDisplayTitle}
         onClose={() => setWhatsappImportOpen(false)}
@@ -3942,6 +4086,8 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
         selectedCustomerId={activeCustomerId}
         onClose={() => setCustomerModalOpen(false)}
         onCreateCustomer={createCustomer}
+        onUpdateCustomer={updateCustomer}
+        onDeleteCustomer={deleteCustomer}
         onSelectCustomer={async (nextCustomerId) => {
           await assignCustomerToActiveOrder(nextCustomerId);
           const selected = nextCustomerId
@@ -3953,6 +4099,35 @@ export function UnifiedPosScreen({ stationMode = 'POS' }: UnifiedPosScreenProps)
               : 'Cliente quitado del ticket'
           );
         }}
+      />
+
+      <CourierShareModal
+        visible={Boolean(courierShareOrderId)}
+        order={
+          courierShareOrderId
+            ? orders.find((o) => o.id === courierShareOrderId) ?? null
+            : null
+        }
+        customer={(() => {
+          const ord = courierShareOrderId
+            ? orders.find((o) => o.id === courierShareOrderId) ?? null
+            : null;
+          return ord?.customerId
+            ? customers.find((c) => c.id === ord.customerId) ?? null
+            : null;
+        })()}
+        diningOptionName={(() => {
+          const ord = courierShareOrderId
+            ? orders.find((o) => o.id === courierShareOrderId) ?? null
+            : null;
+          return ord?.diningOptionId
+            ? catalog.diningOptions.find((d) => d.id === ord.diningOptionId)?.name ?? null
+            : null;
+        })()}
+        storeName={storeProfile.organizationName || catalog.organizationName}
+        couriers={onlineMenuConfig.couriers ?? []}
+        onClose={() => setCourierShareOrderId(null)}
+        onFeedback={(msg) => setSnackMsg(msg)}
       />
 
       <Modal
@@ -4756,6 +4931,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
+  },
+  semaphoreBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  semaphoreStepBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  semaphoreStepDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  semaphoreStepText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   pickupLeft: {
     flexDirection: 'row',

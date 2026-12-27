@@ -1,10 +1,16 @@
+import * as Clipboard from 'expo-clipboard';
 import {
   ArrowLeft,
   Check,
+  ClipboardPaste,
+  ExternalLink,
   MapPin,
+  Pencil,
   Phone,
   Plus,
+  Save,
   Search,
+  Trash2,
   User,
   UserMinus,
   UserPlus,
@@ -12,7 +18,9 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,6 +30,11 @@ import {
   View,
 } from 'react-native';
 import type { SeedCustomer } from '@/data/seed/taqueriaSeed';
+import {
+  composeCustomerNotesWithMapsUrl,
+  extractCustomerMapsUrl,
+  stripCustomerMapsUrl,
+} from '@/domain/online-menu/courierDispatch';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 
@@ -40,6 +53,16 @@ interface CustomerPickerContentProps {
   showBackArrow?: boolean;
   onSelectCustomer: (customerId: string | null) => void | Promise<void>;
   onCreateCustomer: (input: CreateCustomerInput) => SeedCustomer;
+  onUpdateCustomer?: (
+    customerId: string,
+    patch: {
+      name: string;
+      phone?: string | null;
+      defaultAddress?: string | null;
+      notes?: string | null;
+    }
+  ) => SeedCustomer | null;
+  onDeleteCustomer?: (customerId: string) => void;
 }
 
 export function CustomerPickerContent({
@@ -50,15 +73,19 @@ export function CustomerPickerContent({
   showBackArrow = false,
   onSelectCustomer,
   onCreateCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
 }: CustomerPickerContentProps) {
   const { colors } = useAppTheme();
-  const [view, setView] = useState<'LIST' | 'CREATE'>('LIST');
+  const [view, setView] = useState<'LIST' | 'CREATE' | 'EDIT'>('LIST');
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
-  // Create customer form state
+  // Create / Edit customer form state
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [mapsUrl, setMapsUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -78,24 +105,105 @@ export function CustomerPickerContent({
     );
   }, [customers, query]);
 
-  const handleCreateSubmit = async () => {
+  const openCreateForm = (initialName = '') => {
+    setEditingCustomerId(null);
+    setName(initialName);
+    setPhone('');
+    setAddress('');
+    setMapsUrl('');
+    setNotes('');
+    setFormError(null);
+    setView('CREATE');
+  };
+
+  const openEditForm = (customer: SeedCustomer) => {
+    setEditingCustomerId(customer.id);
+    setName(customer.name);
+    setPhone(customer.phone ?? '');
+    setAddress(customer.defaultAddress ?? '');
+    setMapsUrl(extractCustomerMapsUrl(customer.notes) ?? '');
+    setNotes(stripCustomerMapsUrl(customer.notes));
+    setFormError(null);
+    setView('EDIT');
+  };
+
+  const handleOpenMaps = async (url: string) => {
+    const trimmed = url.trim();
+    if (!/^https?:\/\/\S+$/i.test(trimmed)) return;
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(trimmed, '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(trimmed);
+      }
+    } catch {
+      // Ignore launch errors
+    }
+  };
+
+  const handlePasteMapsUrl = async () => {
+    try {
+      let text = '';
+      if (
+        Platform.OS === 'web' &&
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard?.readText
+      ) {
+        text = await navigator.clipboard.readText();
+      } else {
+        text = await Clipboard.getStringAsync();
+      }
+      const extracted = extractCustomerMapsUrl(text) ?? text.trim();
+      if (extracted) {
+        setMapsUrl(extracted);
+      }
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleFormSubmit = async (alsoAssign: boolean) => {
     const trimmed = name.trim();
     if (!trimmed) {
       setFormError('Escribe el nombre del cliente.');
       return;
     }
     setFormError(null);
+    const composedNotes = composeCustomerNotesWithMapsUrl(notes, mapsUrl) ?? undefined;
+
+    if (view === 'EDIT' && editingCustomerId && onUpdateCustomer) {
+      onUpdateCustomer(editingCustomerId, {
+        name: trimmed,
+        phone: phone.trim() || null,
+        defaultAddress: address.trim() || null,
+        notes: composedNotes ?? null,
+      });
+      if (alsoAssign) {
+        await onSelectCustomer(editingCustomerId);
+        onBackOrClose();
+      } else {
+        setView('LIST');
+      }
+      return;
+    }
+
     const created = onCreateCustomer({
       name: trimmed,
       phone: phone.trim() || undefined,
       defaultAddress: address.trim() || undefined,
-      notes: notes.trim() || undefined,
+      notes: composedNotes,
     });
-    await onSelectCustomer(created.id);
-    onBackOrClose();
+    if (alsoAssign) {
+      await onSelectCustomer(created.id);
+      onBackOrClose();
+    } else {
+      setView('LIST');
+    }
   };
 
-  if (view === 'CREATE') {
+  if (view === 'CREATE' || view === 'EDIT') {
+    const isEdit = view === 'EDIT';
+    const hasValidMapsUrl = /^https?:\/\/\S+$/i.test(mapsUrl.trim());
     return (
       <View style={styles.container}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
@@ -112,9 +220,13 @@ export function CustomerPickerContent({
               <ArrowLeft size={18} color={colors.inkSecondary} />
             </Pressable>
             <View>
-              <Text style={[styles.title, { color: colors.ink }]}>Nuevo cliente</Text>
+              <Text style={[styles.title, { color: colors.ink }]}>
+                {isEdit ? 'Editar cliente' : 'Nuevo cliente'}
+              </Text>
               <Text style={[styles.subtitle, { color: colors.inkMuted }]}>
-                Se guardará y se asignará automáticamente al ticket
+                {isEdit
+                  ? 'Actualiza datos, dirección o link de Google Maps'
+                  : 'Se guarda en tu directorio local y se sincroniza por LAN'}
               </Text>
             </View>
           </View>
@@ -160,7 +272,7 @@ export function CustomerPickerContent({
             <TextInput
               value={phone}
               onChangeText={setPhone}
-              placeholder="Ej. 662-555-0192"
+              placeholder="Ej. 642-555-0192"
               placeholderTextColor={colors.inkMuted}
               keyboardType="phone-pad"
               style={[
@@ -181,7 +293,7 @@ export function CustomerPickerContent({
             <TextInput
               value={address}
               onChangeText={setAddress}
-              placeholder="Ej. Calle Reforma #420, Col. Centro"
+              placeholder="Ej. Calle Reforma #420, Col. Centro (Portón negro)"
               placeholderTextColor={colors.inkMuted}
               style={[
                 styles.input,
@@ -192,6 +304,60 @@ export function CustomerPickerContent({
                 },
               ]}
             />
+          </View>
+
+          <View style={styles.field}>
+            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+              Ubicación / Link de Google Maps (opcional)
+            </Text>
+            <TextInput
+              value={mapsUrl}
+              onChangeText={setMapsUrl}
+              placeholder="https://maps.google.com/?q=27.0540,-109.4304"
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.borderStrong,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <View style={styles.mapsActionsRow}>
+              <Pressable
+                onPress={() => void handlePasteMapsUrl()}
+                style={[
+                  styles.mapsMiniBtn,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}>
+                <ClipboardPaste size={13} color={colors.primary} />
+                <Text style={[styles.mapsMiniBtnText, { color: colors.primary }]}>
+                  Pegar link de Maps
+                </Text>
+              </Pressable>
+              {hasValidMapsUrl ? (
+                <Pressable
+                  onPress={() => void handleOpenMaps(mapsUrl)}
+                  style={[
+                    styles.mapsMiniBtn,
+                    {
+                      backgroundColor: 'rgba(22, 163, 74, 0.12)',
+                      borderColor: 'rgba(22, 163, 74, 0.35)',
+                    },
+                  ]}>
+                  <ExternalLink size={13} color="#15803D" />
+                  <Text style={[styles.mapsMiniBtnText, { color: '#15803D' }]}>
+                    Abrir mapa
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
 
           <View style={styles.field}>
@@ -213,26 +379,51 @@ export function CustomerPickerContent({
               ]}
             />
           </View>
+
+          {isEdit && editingCustomerId && onDeleteCustomer ? (
+            <Pressable
+              onPress={() => {
+                onDeleteCustomer(editingCustomerId);
+                setView('LIST');
+              }}
+              style={[
+                styles.deleteCustomerBtn,
+                {
+                  borderColor: colors.dangerBorder,
+                  backgroundColor: colors.dangerSoft,
+                },
+              ]}>
+              <Trash2 size={14} color={colors.danger} />
+              <Text style={[styles.deleteCustomerText, { color: colors.danger }]}>
+                Eliminar cliente del directorio
+              </Text>
+            </Pressable>
+          ) : null}
         </ScrollView>
 
         <View style={[styles.footer, { borderTopColor: colors.border }]}>
           <Pressable
-            onPress={() => setView('LIST')}
+            onPress={() => void handleFormSubmit(false)}
             style={[
               styles.secondaryBtn,
               { borderColor: colors.borderStrong, backgroundColor: colors.surfaceSubtle },
             ]}>
-            <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>Volver</Text>
+            <Save size={15} color={colors.ink} />
+            <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>
+              Solo guardar
+            </Text>
           </Pressable>
           <Pressable
-            onPress={() => void handleCreateSubmit()}
+            onPress={() => void handleFormSubmit(true)}
             style={({ pressed }) => [
               styles.primaryBtn,
               { backgroundColor: colors.primary },
               pressed && { backgroundColor: colors.primaryPressed },
             ]}>
             <UserPlus size={16} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>Guardar y asignar</Text>
+            <Text style={styles.primaryBtnText}>
+              {isEdit ? 'Guardar y asignar' : 'Guardar y asignar'}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -289,10 +480,7 @@ export function CustomerPickerContent({
         </View>
 
         <Pressable
-          onPress={() => {
-            setName(query.trim());
-            setView('CREATE');
-          }}
+          onPress={() => openCreateForm(query.trim())}
           style={({ pressed }) => [
             styles.createBtn,
             { backgroundColor: colors.primary },
@@ -346,10 +534,7 @@ export function CustomerPickerContent({
               toque.
             </Text>
             <Pressable
-              onPress={() => {
-                setName(query.trim());
-                setView('CREATE');
-              }}
+              onPress={() => openCreateForm(query.trim())}
               style={[
                 styles.emptyCreateBtn,
                 {
@@ -366,6 +551,8 @@ export function CustomerPickerContent({
         ) : (
           filteredCustomers.map((customer) => {
             const isSelected = customer.id === selectedCustomerId;
+            const customerMapsUrl = extractCustomerMapsUrl(customer.notes);
+            const cleanNotes = stripCustomerMapsUrl(customer.notes);
             const initials = customer.name
               .split(/\s+/)
               .slice(0, 2)
@@ -428,28 +615,66 @@ export function CustomerPickerContent({
                       </View>
                     ) : null}
                   </View>
-                  {customer.notes ? (
+                  {cleanNotes ? (
                     <Text
                       style={[styles.customerNotes, { color: colors.inkMuted }]}
                       numberOfLines={1}>
-                      {customer.notes}
+                      {cleanNotes}
                     </Text>
                   ) : null}
                 </View>
 
-                {isSelected ? (
-                  <View
-                    style={[
-                      styles.selectedBadge,
-                      { backgroundColor: colors.primary },
-                    ]}>
-                    <Check size={14} color="#FFFFFF" />
-                  </View>
-                ) : (
-                  <Text style={[styles.assignLink, { color: colors.primary }]}>
-                    Asignar
-                  </Text>
-                )}
+                <View style={styles.cardRightActions}>
+                  {customerMapsUrl ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void handleOpenMaps(customerMapsUrl);
+                      }}
+                      hitSlop={6}
+                      style={[
+                        styles.rowIconBtn,
+                        {
+                          backgroundColor: 'rgba(22, 163, 74, 0.14)',
+                          borderColor: 'rgba(22, 163, 74, 0.35)',
+                        },
+                      ]}>
+                      <MapPin size={13} color="#15803D" />
+                    </Pressable>
+                  ) : null}
+
+                  {onUpdateCustomer ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        openEditForm(customer);
+                      }}
+                      hitSlop={6}
+                      style={[
+                        styles.rowIconBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.borderStrong,
+                        },
+                      ]}>
+                      <Pencil size={13} color={colors.inkSecondary} />
+                    </Pressable>
+                  ) : null}
+
+                  {isSelected ? (
+                    <View
+                      style={[
+                        styles.selectedBadge,
+                        { backgroundColor: colors.primary },
+                      ]}>
+                      <Check size={14} color="#FFFFFF" />
+                    </View>
+                  ) : (
+                    <Text style={[styles.assignLink, { color: colors.primary }]}>
+                      Asignar
+                    </Text>
+                  )}
+                </View>
               </Pressable>
             );
           })
@@ -466,6 +691,16 @@ interface CustomerModalProps {
   onClose: () => void;
   onSelectCustomer: (customerId: string | null) => void | Promise<void>;
   onCreateCustomer: (input: CreateCustomerInput) => SeedCustomer;
+  onUpdateCustomer?: (
+    customerId: string,
+    patch: {
+      name: string;
+      phone?: string | null;
+      defaultAddress?: string | null;
+      notes?: string | null;
+    }
+  ) => SeedCustomer | null;
+  onDeleteCustomer?: (customerId: string) => void;
 }
 
 export function CustomerModal({
@@ -475,6 +710,8 @@ export function CustomerModal({
   onClose,
   onSelectCustomer,
   onCreateCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
 }: CustomerModalProps) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
@@ -499,6 +736,8 @@ export function CustomerModal({
             onBackOrClose={onClose}
             onSelectCustomer={onSelectCustomer}
             onCreateCustomer={onCreateCustomer}
+            onUpdateCustomer={onUpdateCustomer}
+            onDeleteCustomer={onDeleteCustomer}
           />
         </View>
       </ModalSafeBackdrop>
@@ -547,6 +786,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  mapsActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  mapsMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  mapsMiniBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteCustomerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    marginTop: 6,
+  },
+  deleteCustomerText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  cardRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  rowIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   iconActionBtn: {
     width: 34,

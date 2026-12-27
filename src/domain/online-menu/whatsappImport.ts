@@ -6,7 +6,26 @@ import { applyChannelPriceMarkupCents } from '@/domain/pricing/channelFees';
 import {
   sanitizeWhatsappPhone,
   type OnlineMenuCoupon,
+  type OnlineMenuDeliveryFeeMode,
+  type OnlineMenuDeliveryZone,
 } from './onlineMenu';
+import { formatCurrencyCents, getLocalBusinessDate } from '@/utils/format';
+
+export interface WhatsappImportDeliveryConfig {
+  deliveryZones?: readonly OnlineMenuDeliveryZone[];
+  deliveryFeeMode?: OnlineMenuDeliveryFeeMode;
+  freeDeliveryOverCents?: number | null;
+}
+
+export type WhatsappDeliveryFeeSource =
+  | 'ZONE_CONFIG'
+  | 'FREE_THRESHOLD'
+  | 'PROMO_FREE'
+  | 'EXTERNAL_COURIER'
+  | 'UNRECOGNIZED_ZONE'
+  | 'NEEDS_MANUAL'
+  | 'MESSAGE_FALLBACK'
+  | 'NONE';
 
 export type WhatsappOrderChannel = 'takeout' | 'delivery' | 'table';
 export type WhatsappPaymentPreference = 'efectivo' | 'tarjeta' | 'transferencia';
@@ -86,6 +105,7 @@ export interface ParsedWhatsappImportItem {
   modifierInputs: GroupModifierInput[];
   comboSlotSelections: ComboSlotSelection[] | null;
   modifierSummaryLines: string[];
+  claimedLineTotalCents?: number | null;
   recalculatedUnitPriceCents: number;
   recalculatedLineTotalCents: number;
   status: 'READY' | 'UNAVAILABLE' | 'UNMATCHED';
@@ -127,8 +147,12 @@ export interface ParsedWhatsappOrder {
   cashChangeFor: string | null;
   scheduledTime: string | null;
   deliveryZoneName: string | null;
+  matchedDeliveryZone: OnlineMenuDeliveryZone | null;
   deliveryFeeCents: number;
   deliveryFeeStatus: WhatsappDeliveryFeeStatus;
+  deliveryFeeSource: WhatsappDeliveryFeeSource;
+  claimedDeliveryFeeCents: number | null;
+  claimedTotalCents: number | null;
   gpsUrl: string | null;
   promo: ParsedWhatsappPromo | null;
   generalNotes: string | null;
@@ -282,9 +306,6 @@ function buildGroupModifierInputsFromIds(
   warnings: string[];
 } {
   const modsById = new Map(catalog.modifiers.map((m) => [m.id, m]));
-  const modsByNameNorm = new Map(
-    catalog.modifiers.map((m) => [normalizeLookupText(m.name), m])
-  );
   const attachedGroupIds = new Set(
     catalog.productModifierGroups
       .filter((l) => l.productId === productId)
@@ -302,6 +323,20 @@ function buildGroupModifierInputsFromIds(
     }
   }
 
+  // Scope name lookup to groups attached to this product first so duplicate
+  // modifier names across different groups never collide or get dropped.
+  const scopedModsByNameNorm = new Map<string, (typeof catalog.modifiers)[number]>();
+  const globalModsByNameNorm = new Map<string, (typeof catalog.modifiers)[number]>();
+  for (const mod of catalog.modifiers) {
+    const key = normalizeLookupText(mod.name);
+    if (!globalModsByNameNorm.has(key)) {
+      globalModsByNameNorm.set(key, mod);
+    }
+    if (attachedGroupIds.has(mod.groupId) && !scopedModsByNameNorm.has(key)) {
+      scopedModsByNameNorm.set(key, mod);
+    }
+  }
+
   const byGroupId = new Map<string, string[]>();
   const summaryNames: string[] = [];
   const warnings: string[] = [];
@@ -310,9 +345,11 @@ function buildGroupModifierInputsFromIds(
   for (const rawToken of modifierIds) {
     const token = rawToken.trim();
     if (!token) continue;
+    const normToken = normalizeLookupText(token);
     const mod =
       modsById.get(token) ??
-      modsByNameNorm.get(normalizeLookupText(token)) ??
+      scopedModsByNameNorm.get(normToken) ??
+      (attachedGroupIds.size === 0 ? globalModsByNameNorm.get(normToken) : undefined) ??
       null;
     if (!mod) {
       warnings.push(`Modificador no encontrado: "${token}"`);
@@ -360,7 +397,7 @@ function findDuplicateOrderRef(
   if (!orderRef) return null;
   const tag = `[WA #${orderRef.toUpperCase()}]`;
   const hashTag = `#${orderRef.toUpperCase()}`;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalBusinessDate();
   const match = existingOrders.find((order) => {
     if (order.status === 'VOIDED') return false;
     if (order.businessDate !== todayStr) return false;
@@ -792,11 +829,189 @@ function resolvePromoFromCompact(
   };
 }
 
-function parsePesosToCents(raw: string): number {
+function parseOptionalPesosToCents(raw: string): number | null {
   const cleaned = raw.replace(/[$,\s]/g, '');
   const val = Number.parseFloat(cleaned);
-  if (!Number.isFinite(val) || val <= 0) return 0;
+  if (!Number.isFinite(val) || val < 0) return null;
   return Math.round(val * 100);
+}
+
+function normalizeZoneName(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^(?:col\.?|colonia)\s+/i, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getActiveDeliveryZones(
+  deliveryConfig?: WhatsappImportDeliveryConfig
+): OnlineMenuDeliveryZone[] {
+  return (deliveryConfig?.deliveryZones ?? []).filter(
+    (z) => (z as OnlineMenuDeliveryZone & { isActive?: boolean }).isActive !== false
+  );
+}
+
+function findMatchingDeliveryZone(
+  deliveryZoneName: string | null,
+  activeZones: readonly OnlineMenuDeliveryZone[]
+): OnlineMenuDeliveryZone | null {
+  if (!deliveryZoneName || activeZones.length === 0) return null;
+  const target = normalizeZoneName(deliveryZoneName);
+  if (!target) return null;
+  return activeZones.find((z) => normalizeZoneName(z.name) === target) ?? null;
+}
+
+function resolveAuthoritativeDeliveryFee(params: {
+  channel: WhatsappOrderChannel;
+  deliveryZoneName: string | null;
+  claimedDeliveryFeeCents: number | null;
+  initialDeliveryFeeStatus: WhatsappDeliveryFeeStatus;
+  initialDeliveryFeeCents: number;
+  subtotalCents: number;
+  promo: ParsedWhatsappPromo | null;
+  deliveryConfig?: WhatsappImportDeliveryConfig;
+}): {
+  deliveryFeeCents: number;
+  deliveryFeeStatus: WhatsappDeliveryFeeStatus;
+  deliveryFeeSource: WhatsappDeliveryFeeSource;
+  matchedDeliveryZone: OnlineMenuDeliveryZone | null;
+  warnings: string[];
+} {
+  const {
+    channel,
+    deliveryZoneName,
+    claimedDeliveryFeeCents,
+    initialDeliveryFeeStatus,
+    initialDeliveryFeeCents,
+    subtotalCents,
+    promo,
+    deliveryConfig,
+  } = params;
+
+  if (channel !== 'delivery') {
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'NONE',
+      deliveryFeeSource: 'NONE',
+      matchedDeliveryZone: null,
+      warnings: [],
+    };
+  }
+
+  const activeZones = getActiveDeliveryZones(deliveryConfig);
+  const matchedDeliveryZone = findMatchingDeliveryZone(deliveryZoneName, activeZones);
+  const warnings: string[] = [];
+
+  if (promo?.grantsFreeDelivery) {
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'FREE',
+      deliveryFeeSource: 'PROMO_FREE',
+      matchedDeliveryZone,
+      warnings,
+    };
+  }
+
+  if (
+    deliveryConfig?.deliveryFeeMode === 'EXTERNAL_COURIER' ||
+    initialDeliveryFeeStatus === 'EXTERNAL_COURIER'
+  ) {
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'EXTERNAL_COURIER',
+      deliveryFeeSource: 'EXTERNAL_COURIER',
+      matchedDeliveryZone,
+      warnings,
+    };
+  }
+
+  if (
+    deliveryConfig?.freeDeliveryOverCents &&
+    deliveryConfig.freeDeliveryOverCents > 0 &&
+    subtotalCents >= deliveryConfig.freeDeliveryOverCents
+  ) {
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'FREE',
+      deliveryFeeSource: 'FREE_THRESHOLD',
+      matchedDeliveryZone,
+      warnings,
+    };
+  }
+
+  if (matchedDeliveryZone) {
+    const authoritativeFee = matchedDeliveryZone.feeCents;
+    if (
+      claimedDeliveryFeeCents !== null &&
+      claimedDeliveryFeeCents !== authoritativeFee
+    ) {
+      const claimedLabel =
+        claimedDeliveryFeeCents === 0
+          ? 'Gratis'
+          : formatCurrencyCents(claimedDeliveryFeeCents);
+      const realLabel =
+        authoritativeFee === 0 ? 'Gratis' : formatCurrencyCents(authoritativeFee);
+      warnings.push(
+        `Envío corregido automáticamente para "${matchedDeliveryZone.name}": el mensaje indicaba ${claimedLabel}, pero la tarifa real configurada es ${realLabel}.`
+      );
+    }
+    return {
+      deliveryFeeCents: authoritativeFee,
+      deliveryFeeStatus: authoritativeFee === 0 ? 'FREE' : 'FIXED',
+      deliveryFeeSource: 'ZONE_CONFIG',
+      matchedDeliveryZone,
+      warnings,
+    };
+  }
+
+  if (activeZones.length > 0) {
+    if (deliveryZoneName) {
+      warnings.push(
+        `La colonia "${deliveryZoneName}" no coincide con tus zonas configuradas. Selecciona una zona o captura el envío manualmente.`
+      );
+    } else {
+      warnings.push(
+        'El pedido a domicilio no especifica una colonia registrada. Selecciona una zona o captura el envío manualmente.'
+      );
+    }
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'PENDING_CONFIRM',
+      deliveryFeeSource: deliveryZoneName ? 'UNRECOGNIZED_ZONE' : 'NEEDS_MANUAL',
+      matchedDeliveryZone: null,
+      warnings,
+    };
+  }
+
+  if (deliveryConfig?.deliveryFeeMode === 'CONFIRM_AT_POS') {
+    return {
+      deliveryFeeCents: 0,
+      deliveryFeeStatus: 'PENDING_CONFIRM',
+      deliveryFeeSource: 'NEEDS_MANUAL',
+      matchedDeliveryZone: null,
+      warnings,
+    };
+  }
+
+  const fallbackStatus: WhatsappDeliveryFeeStatus =
+    initialDeliveryFeeStatus === 'NONE'
+      ? initialDeliveryFeeCents > 0
+        ? 'FIXED'
+        : 'PENDING_CONFIRM'
+      : initialDeliveryFeeStatus;
+
+  return {
+    deliveryFeeCents: initialDeliveryFeeCents,
+    deliveryFeeStatus: fallbackStatus,
+    deliveryFeeSource: 'MESSAGE_FALLBACK',
+    matchedDeliveryZone: null,
+    warnings,
+  };
 }
 
 function splitTrailingParenModifiers(raw: string): {
@@ -1010,7 +1225,8 @@ function parsePlainTextFallback(
   catalog: TaqueriaCatalogSnapshot,
   existingCustomers: readonly SeedCustomer[],
   existingOrders: readonly PersistedOrderRecord[],
-  configuredCoupons: readonly OnlineMenuCoupon[]
+  configuredCoupons: readonly OnlineMenuCoupon[],
+  deliveryConfig?: WhatsappImportDeliveryConfig
 ): ParsedWhatsappOrder | null {
   const lines = rawText
     .split(/\r?\n/)
@@ -1033,6 +1249,8 @@ function parsePlainTextFallback(
   let deliveryZoneName: string | null = null;
   let deliveryFeeCents = 0;
   let deliveryFeeStatus: WhatsappDeliveryFeeStatus = 'NONE';
+  let claimedDeliveryFeeCents: number | null = null;
+  let claimedTotalCents: number | null = null;
   let gpsUrl: string | null = null;
   let promoTextRaw: { source: 'coupon' | 'wheel'; value: string } | null = null;
   let generalNotes: string | null = null;
@@ -1042,6 +1260,7 @@ function parsePlainTextFallback(
     qty: number;
     name: string;
     variantHint: string | null;
+    claimedLineTotalCents: number | null;
     modifiers: string[];
     comboLines: string[];
     note: string | null;
@@ -1142,8 +1361,11 @@ function parsePlainTextFallback(
       if (/gratis/i.test(colParen)) {
         deliveryFeeStatus = 'FREE';
         deliveryFeeCents = 0;
+        claimedDeliveryFeeCents = 0;
       } else if (/\$[\d,.]+/.test(colParen)) {
-        deliveryFeeCents = parsePesosToCents(colParen);
+        const parsedColFee = parseOptionalPesosToCents(colParen);
+        deliveryFeeCents = parsedColFee ?? 0;
+        claimedDeliveryFeeCents = parsedColFee;
         deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'FREE';
       }
       continue;
@@ -1170,8 +1392,11 @@ function parsePlainTextFallback(
       } else if (/gratis/i.test(val)) {
         deliveryFeeStatus = 'FREE';
         deliveryFeeCents = 0;
+        claimedDeliveryFeeCents = 0;
       } else if (/\$[\d,.]+/.test(val)) {
-        deliveryFeeCents = parsePesosToCents(val);
+        const parsedEnvioFee = parseOptionalPesosToCents(val);
+        deliveryFeeCents = parsedEnvioFee ?? 0;
+        claimedDeliveryFeeCents = parsedEnvioFee;
         deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'FREE';
       }
       continue;
@@ -1192,6 +1417,13 @@ function parsePlainTextFallback(
     if (notesMatch) {
       generalNotes = notesMatch[1].trim();
       continue;
+    }
+
+    const claimedTotalMatch = clean.match(
+      /^Total(?:\s+(?:estimado|a\s+pagar))?:\s*(\$[\d,.]+)/i
+    );
+    if (claimedTotalMatch) {
+      claimedTotalCents = parseOptionalPesosToCents(claimedTotalMatch[1]);
     }
 
     const totalLinePago = clean.match(/Total.*\|\s*Pago:\s*(.+)$/i);
@@ -1227,11 +1459,14 @@ function parsePlainTextFallback(
 
     // Main item line: "• 2x Taco al Carbón (Asada) — $60.00" or "3x Taco ($105)"
     const itemMatch = clean.match(
-      /^[•*\-]?\s*(\d+)\s*[xX×]\s*(.+?)(?:\s*(?:—|-|\()\s*\$[\d,.]+\)?)?$/
+      /^[•*\-]?\s*(\d+)\s*[xX×]\s*(.+?)(?:\s*(?:—|-|\()\s*(\$[\d,.]+)\)?)?$/
     );
     if (itemMatch) {
       const qty = Math.max(1, Number.parseInt(itemMatch[1], 10) || 1);
       let namePart = itemMatch[2].trim();
+      const claimedLineTotalCents = itemMatch[3]
+        ? parseOptionalPesosToCents(itemMatch[3])
+        : null;
       let variantHint: string | null = null;
       const parenMatch = namePart.match(/^(.+?)\s*\(([^)]+)\)$/);
       if (parenMatch && !/^\$?[\d,.]+$/.test(parenMatch[2].trim())) {
@@ -1242,6 +1477,7 @@ function parsePlainTextFallback(
         qty,
         name: namePart,
         variantHint,
+        claimedLineTotalCents,
         modifiers: [],
         comboLines: [],
         note: null,
@@ -1289,6 +1525,7 @@ function parsePlainTextFallback(
             : raw.modifiers.length > 0
               ? [raw.modifiers.join(', ')]
               : [],
+        claimedLineTotalCents: raw.claimedLineTotalCents,
         recalculatedUnitPriceCents: 0,
         recalculatedLineTotalCents: 0,
         status: 'UNMATCHED',
@@ -1317,30 +1554,36 @@ function parsePlainTextFallback(
         matchedMeta.product.id,
         raw.comboLines
       );
-      return resolveComboItemFromCompact({
-        key: `fallback-${idx}`,
-        catalog,
-        comboProductId: matchedMeta.product.id,
-        comboVariantId: matchedVariant?.id,
-        quantity: raw.qty,
-        notes: raw.note,
-        compactSlots: parsedCompactSlots,
-        diningOptionId: dining.id,
-        markupBps: dining.markupBps,
-      });
+      return {
+        ...resolveComboItemFromCompact({
+          key: `fallback-${idx}`,
+          catalog,
+          comboProductId: matchedMeta.product.id,
+          comboVariantId: matchedVariant?.id,
+          quantity: raw.qty,
+          notes: raw.note,
+          compactSlots: parsedCompactSlots,
+          diningOptionId: dining.id,
+          markupBps: dining.markupBps,
+        }),
+        claimedLineTotalCents: raw.claimedLineTotalCents,
+      };
     }
 
-    return resolveSingleItemById({
-      key: `fallback-${idx}`,
-      catalog,
-      productId: matchedMeta.product.id,
-      variantId: matchedVariant?.id,
-      quantity: raw.qty,
-      modifierTokens: raw.modifiers,
-      notes: raw.note,
-      diningOptionId: dining.id,
-      markupBps: dining.markupBps,
-    });
+    return {
+      ...resolveSingleItemById({
+        key: `fallback-${idx}`,
+        catalog,
+        productId: matchedMeta.product.id,
+        variantId: matchedVariant?.id,
+        quantity: raw.qty,
+        modifierTokens: raw.modifiers,
+        notes: raw.note,
+        diningOptionId: dining.id,
+        markupBps: dining.markupBps,
+      }),
+      claimedLineTotalCents: raw.claimedLineTotalCents,
+    };
   });
 
   const matchedTable =
@@ -1396,10 +1639,6 @@ function parsePlainTextFallback(
     .filter((i) => i.status === 'READY')
     .reduce((sum, i) => sum + i.recalculatedLineTotalCents, 0);
 
-  if (channel === 'delivery' && deliveryFeeStatus === 'NONE') {
-    deliveryFeeStatus = deliveryFeeCents > 0 ? 'FIXED' : 'PENDING_CONFIRM';
-  }
-
   const resolvedFallbackPromo = promoTextRaw
     ? resolvePromoFromCompact(
         { k: promoTextRaw.source === 'wheel' ? 'w' : 'c', cd: promoTextRaw.value },
@@ -1413,10 +1652,19 @@ function parsePlainTextFallback(
     warnings.push(
       `⚠️ Promoción "${resolvedFallbackPromo.codeOrLabel}" no está activa en tu catálogo local — no se aplicó descuento automático.`
     );
-  } else if (resolvedFallbackPromo?.grantsFreeDelivery && channel === 'delivery') {
-    deliveryFeeStatus = 'FREE';
-    deliveryFeeCents = 0;
   }
+
+  const authoritativeDelivery = resolveAuthoritativeDeliveryFee({
+    channel,
+    deliveryZoneName,
+    claimedDeliveryFeeCents,
+    initialDeliveryFeeStatus: deliveryFeeStatus,
+    initialDeliveryFeeCents: deliveryFeeCents,
+    subtotalCents,
+    promo: resolvedFallbackPromo,
+    deliveryConfig,
+  });
+  warnings.push(...authoritativeDelivery.warnings);
 
   return {
     mode: integrity === 'VERIFIED' ? 'PAYLOAD' : 'TEXT_FALLBACK',
@@ -1431,8 +1679,12 @@ function parsePlainTextFallback(
     cashChangeFor,
     scheduledTime,
     deliveryZoneName,
-    deliveryFeeCents,
-    deliveryFeeStatus,
+    matchedDeliveryZone: authoritativeDelivery.matchedDeliveryZone,
+    deliveryFeeCents: authoritativeDelivery.deliveryFeeCents,
+    deliveryFeeStatus: authoritativeDelivery.deliveryFeeStatus,
+    deliveryFeeSource: authoritativeDelivery.deliveryFeeSource,
+    claimedDeliveryFeeCents,
+    claimedTotalCents,
     gpsUrl,
     promo: resolvedFallbackPromo,
     generalNotes,
@@ -1461,7 +1713,8 @@ export function parseWhatsappOrderMessage(
   catalog: TaqueriaCatalogSnapshot,
   existingCustomers: readonly SeedCustomer[] = [],
   existingOrders: readonly PersistedOrderRecord[] = [],
-  configuredCoupons: readonly OnlineMenuCoupon[] = []
+  configuredCoupons: readonly OnlineMenuCoupon[] = [],
+  deliveryConfig?: WhatsappImportDeliveryConfig
 ): ParsedWhatsappOrder | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
@@ -1546,16 +1799,44 @@ export function parseWhatsappOrderMessage(
         const subtotalCents = items
           .filter((i) => i.status === 'READY')
           .reduce((sum, i) => sum + i.recalculatedLineTotalCents, 0);
-        const deliveryFeeCents =
-          typeof parsed.df === 'number' && Number.isFinite(parsed.df) && parsed.df > 0
+        const claimedDeliveryFeeCents =
+          typeof parsed.df === 'number' && Number.isFinite(parsed.df) && parsed.df >= 0
             ? Math.round(parsed.df)
-            : 0;
+            : null;
+        const initialDeliveryFeeCents = claimedDeliveryFeeCents ?? 0;
+        const deliveryZoneName = parsed.z?.trim() || null;
+        const initialDeliveryFeeStatus: WhatsappDeliveryFeeStatus =
+          channel !== 'delivery'
+            ? 'NONE'
+            : initialDeliveryFeeCents > 0
+              ? 'FIXED'
+              : deliveryZoneName
+                ? 'FREE'
+                : 'PENDING_CONFIRM';
         const resolvedPromo = resolvePromoFromCompact(
           parsed.pr,
           subtotalCents,
-          deliveryFeeCents,
+          initialDeliveryFeeCents,
           configuredCoupons
         );
+        const authoritativeDelivery = resolveAuthoritativeDeliveryFee({
+          channel,
+          deliveryZoneName,
+          claimedDeliveryFeeCents,
+          initialDeliveryFeeStatus,
+          initialDeliveryFeeCents,
+          subtotalCents,
+          promo: resolvedPromo,
+          deliveryConfig,
+        });
+        warnings.push(...authoritativeDelivery.warnings);
+
+        const textClaimedTotalMatch = trimmed.match(
+          /\*?Total(?:\s+(?:estimado|a\s+pagar))?:\*?\s*(\$[\d,.]+)/i
+        );
+        const claimedTotalCents = textClaimedTotalMatch
+          ? parseOptionalPesosToCents(textClaimedTotalMatch[1])
+          : null;
 
         return {
           mode: 'PAYLOAD',
@@ -1569,16 +1850,13 @@ export function parseWhatsappOrderMessage(
           paymentMethod: normalizePaymentPreference(parsed.p),
           cashChangeFor: parsed.ch?.trim() || null,
           scheduledTime: parsed.sch?.trim() || null,
-          deliveryZoneName: parsed.z?.trim() || null,
-          deliveryFeeCents,
-          deliveryFeeStatus:
-            channel !== 'delivery'
-              ? 'NONE'
-              : deliveryFeeCents > 0
-                ? 'FIXED'
-                : parsed.z
-                  ? 'FREE'
-                  : 'PENDING_CONFIRM',
+          deliveryZoneName,
+          matchedDeliveryZone: authoritativeDelivery.matchedDeliveryZone,
+          deliveryFeeCents: authoritativeDelivery.deliveryFeeCents,
+          deliveryFeeStatus: authoritativeDelivery.deliveryFeeStatus,
+          deliveryFeeSource: authoritativeDelivery.deliveryFeeSource,
+          claimedDeliveryFeeCents,
+          claimedTotalCents,
           gpsUrl:
             typeof parsed.gps === 'string' && /^https?:\/\/\S+$/i.test(parsed.gps.trim())
               ? parsed.gps.trim()
@@ -1611,6 +1889,218 @@ export function parseWhatsappOrderMessage(
     catalog,
     existingCustomers,
     existingOrders,
-    configuredCoupons
+    configuredCoupons,
+    deliveryConfig
   );
+}
+
+export interface WhatsappImportAuditItem {
+  productName: string;
+  variantName?: string | null;
+  quantity: number;
+  status: 'READY' | 'UNAVAILABLE' | 'UNMATCHED';
+  selected: boolean;
+  claimedLineTotalCents?: number | null;
+  effectiveTotalCents: number;
+}
+
+export interface BuildWhatsappImportAuditParams {
+  parsed: ParsedWhatsappOrder;
+  items: readonly WhatsappImportAuditItem[];
+  effectiveDeliveryFeeCents: number;
+  isExternalCourier?: boolean;
+  verifiedCouponDiscountCents?: number;
+  finalTotalCents: number;
+}
+
+export interface WhatsappImportAuditResult {
+  allGood: boolean;
+  hasPriceOrTotalDiff: boolean;
+  diffs: string[];
+  claimedTotalCents: number | null;
+  finalTotalCents: number;
+  totalDeltaCents: number | null;
+}
+
+export function buildWhatsappImportAudit(
+  params: BuildWhatsappImportAuditParams
+): WhatsappImportAuditResult {
+  const {
+    parsed,
+    items,
+    effectiveDeliveryFeeCents,
+    isExternalCourier = false,
+    finalTotalCents,
+  } = params;
+
+  const diffs: string[] = [];
+  let hasPriceOrTotalDiff = false;
+
+  for (const item of items) {
+    const label = `${item.productName}${item.variantName ? ` (${item.variantName})` : ''}`;
+    if (item.status === 'UNAVAILABLE') {
+      diffs.push(`"${label}" está agotado y no se incluirá.`);
+      continue;
+    }
+    if (item.status === 'UNMATCHED') {
+      diffs.push(`"${label}" no se encontró en el catálogo actual.`);
+      continue;
+    }
+    if (!item.selected) {
+      diffs.push(`"${label}" fue excluido del pedido.`);
+      continue;
+    }
+    if (
+      item.claimedLineTotalCents !== undefined &&
+      item.claimedLineTotalCents !== null &&
+      item.claimedLineTotalCents !== item.effectiveTotalCents
+    ) {
+      hasPriceOrTotalDiff = true;
+      diffs.push(
+        `${item.quantity}x ${label}: cliente indicó ${formatCurrencyCents(item.claimedLineTotalCents)} → Real ${formatCurrencyCents(item.effectiveTotalCents)}`
+      );
+    }
+  }
+
+  if (parsed.channel === 'delivery' && !isExternalCourier) {
+    const zoneLabel = parsed.deliveryZoneName ? ` (${parsed.deliveryZoneName})` : '';
+    if (
+      parsed.claimedDeliveryFeeCents !== null &&
+      parsed.claimedDeliveryFeeCents !== effectiveDeliveryFeeCents
+    ) {
+      hasPriceOrTotalDiff = true;
+      const claimedLabel =
+        parsed.claimedDeliveryFeeCents === 0
+          ? 'Gratis'
+          : formatCurrencyCents(parsed.claimedDeliveryFeeCents);
+      const realLabel =
+        effectiveDeliveryFeeCents === 0
+          ? 'Gratis'
+          : formatCurrencyCents(effectiveDeliveryFeeCents);
+      diffs.push(`Envío${zoneLabel}: cliente indicó ${claimedLabel} → tarifa real ${realLabel}`);
+    } else if (
+      parsed.claimedDeliveryFeeCents === null &&
+      effectiveDeliveryFeeCents > 0
+    ) {
+      hasPriceOrTotalDiff = true;
+      diffs.push(
+        `Envío${zoneLabel} asignado: ${formatCurrencyCents(effectiveDeliveryFeeCents)}`
+      );
+    }
+  }
+
+  if (parsed.promo && !parsed.promo.verifiedInCatalog) {
+    diffs.push(
+      `Promoción "${parsed.promo.codeOrLabel}" no está activa en el catálogo y no se aplicó.`
+    );
+  }
+
+  const claimedTotalCents = parsed.claimedTotalCents;
+  const totalDeltaCents =
+    claimedTotalCents !== null ? finalTotalCents - claimedTotalCents : null;
+
+  if (claimedTotalCents !== null && totalDeltaCents !== 0) {
+    hasPriceOrTotalDiff = true;
+    diffs.push(
+      `Total: cliente indicó ${formatCurrencyCents(claimedTotalCents)} → total real ${formatCurrencyCents(finalTotalCents)}`
+    );
+  }
+
+  return {
+    allGood: diffs.length === 0 && !hasPriceOrTotalDiff,
+    hasPriceOrTotalDiff,
+    diffs,
+    claimedTotalCents,
+    finalTotalCents,
+    totalDeltaCents,
+  };
+}
+
+export interface BuildWhatsappCorrectionReplyParams {
+  storeName?: string | null;
+  customerName?: string | null;
+  orderRef?: string | null;
+  diffs: readonly string[];
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  deliveryZoneName?: string | null;
+  isDeliveryOrder?: boolean;
+  isExternalCourier?: boolean;
+  couponLabel?: string | null;
+  discountCents?: number;
+  finalTotalCents: number;
+}
+
+export function buildWhatsappCorrectionReplyMessage(
+  params: BuildWhatsappCorrectionReplyParams
+): string {
+  const {
+    storeName,
+    customerName,
+    orderRef,
+    diffs,
+    subtotalCents,
+    deliveryFeeCents,
+    deliveryZoneName,
+    isDeliveryOrder = false,
+    isExternalCourier = false,
+    couponLabel,
+    discountCents = 0,
+    finalTotalCents,
+  } = params;
+
+  const cleanName = customerName?.trim() || '';
+  const cleanStore = storeName?.trim() || '';
+  const refPart = orderRef?.trim() ? ` #${orderRef.trim()}` : '';
+  const storePart = cleanStore ? ` en ${cleanStore}` : '';
+
+  const lines: string[] = [
+    `Hola${cleanName ? ` ${cleanName}` : ''}, recibimos tu pedido${refPart}${storePart}.`,
+  ];
+
+  if (diffs.length > 0) {
+    lines.push('');
+    lines.push('Revisamos tu pedido y hay algunos ajustes antes de prepararlo:');
+    for (const diff of diffs) {
+      lines.push(`• ${diff}`);
+    }
+  }
+
+  lines.push('');
+  lines.push('*Resumen actualizado:*');
+  lines.push(`• Subtotal: ${formatCurrencyCents(subtotalCents)}`);
+
+  if (isDeliveryOrder) {
+    const zoneText = deliveryZoneName?.trim() ? ` (${deliveryZoneName.trim()})` : '';
+    const feeText = isExternalCourier
+      ? 'Lo cobra el repartidor'
+      : deliveryFeeCents === 0
+        ? 'Gratis'
+        : formatCurrencyCents(deliveryFeeCents);
+    lines.push(`• Envío${zoneText}: ${feeText}`);
+  }
+
+  if (discountCents > 0) {
+    lines.push(
+      `• ${couponLabel?.trim() || 'Cupón'}: -${formatCurrencyCents(discountCents)}`
+    );
+  }
+
+  lines.push(`*Total actualizado: ${formatCurrencyCents(finalTotalCents)}*`);
+  lines.push('');
+  lines.push('¿Nos confirmas si deseas continuar con el pedido?');
+
+  return lines.join('\n');
+}
+
+export function buildWhatsappReplyUrl(
+  phoneRaw: string | null | undefined,
+  message: string
+): string {
+  const digits = sanitizeWhatsappPhone(phoneRaw ?? '');
+  const encoded = encodeURIComponent(message);
+  if (digits.length >= 7) {
+    return `https://wa.me/${digits}?text=${encoded}`;
+  }
+  return `https://wa.me/?text=${encoded}`;
 }

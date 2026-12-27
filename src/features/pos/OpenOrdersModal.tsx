@@ -1,6 +1,7 @@
 import {
   ArrowUpDown,
   Bell,
+  Bike,
   Check,
   GitMerge,
   Plus,
@@ -20,13 +21,24 @@ import {
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
+import {
+  deriveOrderSemaphoreStage,
+  ORDER_SEMAPHORE_META,
+  type OrderSemaphoreStage,
+} from '@/domain/kitchen/orderSemaphore';
 import type { FloorRoom } from '@/domain/tables/floorMap';
 import { FloorTablePicker } from '@/features/tables/FloorTablePicker';
 import { AppSheetModal } from '@/ui/AppSheetModal';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
 
-type OpenFilter = 'ALL' | 'READY' | 'TABLES';
+type OpenFilter =
+  | 'ALL'
+  | 'READY'
+  | 'TABLES'
+  | 'PENDING'
+  | 'PREPARING'
+  | 'DELIVERED';
 type SortMode = 'RECENT' | 'NAME' | 'AMOUNT';
 
 interface OpenOrdersModalProps {
@@ -39,10 +51,14 @@ interface OpenOrdersModalProps {
   showChairs?: boolean;
   showTableZoneAndCapacity?: boolean;
   isStandaloneNoKds?: boolean;
+  enableOrderStatusSemaphore?: boolean;
+  deliveryDiningOptionIds?: readonly string[];
   onClose: () => void;
   onSelectOrder: (orderId: string) => void;
   onSelectTable: (tableId: string | null) => void;
   onMarkServed: (orderId: string) => Promise<void>;
+  onAdvanceSemaphore?: (orderId: string) => Promise<void>;
+  onShareCourier?: (orderId: string) => void;
   onMergeOrders?: (orderIds: readonly string[]) => Promise<void>;
   onCancelOrders?: (orderIds: readonly string[]) => Promise<void>;
   onNewOrder: () => void;
@@ -80,10 +96,14 @@ export function OpenOrdersModal({
   showChairs = false,
   showTableZoneAndCapacity = false,
   isStandaloneNoKds = false,
+  enableOrderStatusSemaphore = false,
+  deliveryDiningOptionIds = [],
   onClose,
   onSelectOrder,
   onSelectTable,
   onMarkServed,
+  onAdvanceSemaphore,
+  onShareCourier,
   onMergeOrders,
   onCancelOrders,
   onNewOrder,
@@ -109,20 +129,36 @@ export function OpenOrdersModal({
         (o.items.length > 0 && o.id !== activeOrderId))
   );
 
-  const enriched = openOrders.map((order) => ({
-    order,
-    title: getTicketPrimaryTitle(order),
-    summary: deriveOrderKitchenSummary(order.items),
-  }));
+  const enriched = openOrders.map((order) => {
+    const summary = deriveOrderKitchenSummary(order.items);
+    return {
+      order,
+      title: getTicketPrimaryTitle(order),
+      summary,
+      semaphoreStage: deriveOrderSemaphoreStage(summary),
+    };
+  });
 
   const readyCount = enriched.filter((e) => e.summary.shouldNotifyPickup).length;
+  const pendingCount = enriched.filter((e) => e.semaphoreStage === 'PENDING').length;
+  const preparingCount = enriched.filter((e) => e.semaphoreStage === 'PREPARING').length;
+  const readyStageCount = enriched.filter((e) => e.semaphoreStage === 'READY').length;
+  const deliveredCount = enriched.filter((e) => e.semaphoreStage === 'DELIVERED').length;
+  const hasTables = tables.length > 0;
 
   const normalized = query.trim().toLowerCase();
-  const filtered = enriched.filter(({ order, title, summary }) => {
+  const filtered = enriched.filter(({ order, title, summary, semaphoreStage }) => {
     if (normalized) {
       const hay =
         `${title} ${order.displayNumber} ${order.customerNameSnapshot ?? ''} ${order.notes ?? ''}`.toLowerCase();
       if (!hay.includes(normalized)) return false;
+    }
+    if (enableOrderStatusSemaphore) {
+      if (filter === 'PENDING') return semaphoreStage === 'PENDING';
+      if (filter === 'PREPARING') return semaphoreStage === 'PREPARING';
+      if (filter === 'READY') return semaphoreStage === 'READY';
+      if (filter === 'DELIVERED') return semaphoreStage === 'DELIVERED';
+      return true;
     }
     if (filter === 'READY') return summary.shouldNotifyPickup;
     return true;
@@ -229,49 +265,139 @@ export function OpenOrdersModal({
       <View style={styles.bodyWrap}>
 
           {/* Compact view tabs */}
-          <View
-            style={[
-              styles.tabsRow,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]}>
-            {(
-              [
-                { id: 'ALL', label: `Todos (${openOrders.length})` },
-                ...(!isStandaloneNoKds || readyCount > 0
-                  ? [{ id: 'READY' as const, label: `Listos (${readyCount})` }]
-                  : []),
-                { id: 'TABLES', label: `Mesas (${tables.length})` },
-              ] as const
-            ).map((tab) => {
-              const active = filter === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  onPress={() => {
-                    setFilter(tab.id);
-                    setSelectedIds([]);
-                  }}
-                  style={[
-                    styles.tabBtn,
-                    active && { borderBottomColor: colors.primary },
-                  ]}>
-                  <Text
+          {enableOrderStatusSemaphore ? (
+            <View
+              style={[
+                styles.semaphoreTabsBar,
+                { backgroundColor: colors.surface, borderBottomColor: colors.border },
+              ]}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.semaphoreTabsScroll}>
+                {(
+                  [
+                    { id: 'ALL' as const, label: `Todos (${openOrders.length})`, stage: null },
+                    {
+                      id: 'PENDING' as const,
+                      label: `Pendiente (${pendingCount})`,
+                      stage: 'PENDING' as OrderSemaphoreStage,
+                    },
+                    {
+                      id: 'PREPARING' as const,
+                      label: `Preparando (${preparingCount})`,
+                      stage: 'PREPARING' as OrderSemaphoreStage,
+                    },
+                    {
+                      id: 'READY' as const,
+                      label: `Listo (${readyStageCount})`,
+                      stage: 'READY' as OrderSemaphoreStage,
+                    },
+                    {
+                      id: 'DELIVERED' as const,
+                      label: `Entregado (${deliveredCount})`,
+                      stage: 'DELIVERED' as OrderSemaphoreStage,
+                    },
+                    ...(hasTables
+                      ? [
+                          {
+                            id: 'TABLES' as const,
+                            label: `Mesas (${tables.length})`,
+                            stage: null,
+                          },
+                        ]
+                      : []),
+                  ] as const
+                ).map((pill) => {
+                  const active = filter === pill.id;
+                  const meta = pill.stage ? ORDER_SEMAPHORE_META[pill.stage] : null;
+                  return (
+                    <Pressable
+                      key={pill.id}
+                      onPress={() => {
+                        setFilter(pill.id);
+                        setSelectedIds([]);
+                      }}
+                      style={[
+                        styles.semaphoreFilterPill,
+                        {
+                          backgroundColor: active
+                            ? (meta?.bgColor ?? colors.primarySoft)
+                            : colors.surfaceSubtle,
+                          borderColor: active
+                            ? (meta?.borderColor ?? colors.primary)
+                            : colors.border,
+                        },
+                      ]}>
+                      {meta ? (
+                        <View
+                          style={[
+                            styles.semaphoreDot,
+                            { backgroundColor: meta.dotColor },
+                          ]}
+                        />
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.semaphoreFilterText,
+                          {
+                            color: active
+                              ? (meta?.textColor ?? colors.primary)
+                              : colors.inkSecondary,
+                          },
+                        ]}>
+                        {pill.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.tabsRow,
+                { backgroundColor: colors.surface, borderBottomColor: colors.border },
+              ]}>
+              {(
+                [
+                  { id: 'ALL', label: `Todos (${openOrders.length})` },
+                  ...(!isStandaloneNoKds || readyCount > 0
+                    ? [{ id: 'READY' as const, label: `Listos (${readyCount})` }]
+                    : []),
+                  { id: 'TABLES', label: `Mesas (${tables.length})` },
+                ] as const
+              ).map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    onPress={() => {
+                      setFilter(tab.id);
+                      setSelectedIds([]);
+                    }}
                     style={[
-                      styles.tabText,
-                      {
-                        color: active
-                          ? colors.primary
-                          : tab.id === 'READY' && readyCount > 0
-                            ? colors.success
-                            : colors.inkSecondary,
-                      },
+                      styles.tabBtn,
+                      active && { borderBottomColor: colors.primary },
                     ]}>
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Text
+                      style={[
+                        styles.tabText,
+                        {
+                          color: active
+                            ? colors.primary
+                            : tab.id === 'READY' && readyCount > 0
+                              ? colors.success
+                              : colors.inkSecondary,
+                        },
+                      ]}>
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
           {/* Loyverse-style action toolbar (checkbox + merge + sort + search) */}
           {filter !== 'TABLES' ? (
@@ -437,7 +563,7 @@ export function OpenOrdersModal({
               </View>
             ) : (
               <View style={styles.listContainer}>
-                {sorted.map(({ order, title, summary }) => {
+                {sorted.map(({ order, title, summary, semaphoreStage }) => {
                   const isSelectedRow = activeSelectedIds.includes(order.id);
                   const isCurrentActive = order.id === activeOrderId;
                   const metaParts = [
@@ -511,7 +637,63 @@ export function OpenOrdersModal({
                           {formatCurrencyCents(order.totalCents)}
                         </Text>
 
-                        {summary.shouldNotifyPickup ? (
+                        {onShareCourier &&
+                        ((order.diningOptionId &&
+                          deliveryDiningOptionIds.includes(order.diningOptionId)) ||
+                          /(?:GPS|Dir|Direcci[oó]n):/i.test(order.notes ?? '')) ? (
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onShareCourier(order.id);
+                            }}
+                            style={[
+                              styles.readyPill,
+                              { backgroundColor: '#16A34A' },
+                            ]}>
+                            <Bike size={10} color="#FFFFFF" />
+                            <Text style={styles.readyPillText}>Repartidor</Text>
+                          </Pressable>
+                        ) : null}
+
+                        {enableOrderStatusSemaphore && semaphoreStage ? (
+                          (() => {
+                            const meta = ORDER_SEMAPHORE_META[semaphoreStage];
+                            const canAdvance =
+                              semaphoreStage !== 'DELIVERED' &&
+                              Boolean(onAdvanceSemaphore);
+                            return (
+                              <Pressable
+                                disabled={!canAdvance}
+                                onPress={(e) => {
+                                  if (!canAdvance || !onAdvanceSemaphore) return;
+                                  e.stopPropagation();
+                                  void onAdvanceSemaphore(order.id);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.semaphorePill,
+                                  {
+                                    backgroundColor: meta.bgColor,
+                                    borderColor: meta.borderColor,
+                                  },
+                                  pressed && canAdvance && { opacity: 0.78 },
+                                ]}>
+                                <View
+                                  style={[
+                                    styles.semaphoreDot,
+                                    { backgroundColor: meta.dotColor },
+                                  ]}
+                                />
+                                <Text
+                                  style={[
+                                    styles.semaphorePillText,
+                                    { color: meta.textColor },
+                                  ]}>
+                                  {meta.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })()
+                        ) : summary.shouldNotifyPickup ? (
                           <Pressable
                             onPress={(e) => {
                               e.stopPropagation();
@@ -742,6 +924,46 @@ const styles = StyleSheet.create({
   },
   tabText: {
     fontSize: 13,
+    fontWeight: '800',
+  },
+  semaphoreTabsBar: {
+    borderBottomWidth: 1,
+    paddingVertical: 8,
+  },
+  semaphoreTabsScroll: {
+    paddingHorizontal: 14,
+    gap: 8,
+    alignItems: 'center',
+  },
+  semaphoreFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  semaphoreFilterText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  semaphoreDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+  },
+  semaphorePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  semaphorePillText: {
+    fontSize: 11,
     fontWeight: '800',
   },
   toolbar: {
