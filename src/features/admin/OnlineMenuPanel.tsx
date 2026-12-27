@@ -46,8 +46,7 @@ import type {
 import {
   buildOnlineMenuSnapshot,
   buildPublicMenuUrl,
-  DEFAULT_ONLINE_MENU_API_URL,
-  DEFAULT_ONLINE_MENU_BASE_URL,
+  isLegacyPlaceholderMenuUrl,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
   mergeOnlineMenuFeaturedPromo,
@@ -55,6 +54,8 @@ import {
   normalizeOnlineMenuLayoutMode,
   normalizeOnlineMenuThemePreset,
   ONLINE_MENU_THEME_PRESETS,
+  resolveDefaultOnlineMenuApiUrl,
+  resolveDefaultOnlineMenuBaseUrl,
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   type OnlineMenuConfig,
@@ -228,6 +229,22 @@ export function OnlineMenuPanel({
     [localDeviceIp]
   );
 
+  const effectivePublicBaseUrl = useMemo(
+    () =>
+      isLegacyPlaceholderMenuUrl(config.publicBaseUrl)
+        ? resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
+        : config.publicBaseUrl.trim().replace(/\/+$/, ''),
+    [config.publicBaseUrl, detectedLocalHost]
+  );
+
+  const effectivePublishEndpointUrl = useMemo(
+    () =>
+      isLegacyPlaceholderMenuUrl(config.publishEndpointUrl)
+        ? resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
+        : config.publishEndpointUrl.trim().replace(/\/+$/, ''),
+    [config.publishEndpointUrl, detectedLocalHost]
+  );
+
   const savedQrStyle = useMemo(
     () => mergeOnlineMenuQrStyle(config.qrStyle),
     [config.qrStyle]
@@ -247,10 +264,10 @@ export function OnlineMenuPanel({
   const liveMenuUrl = useMemo(
     () =>
       buildPublicMenuUrl(
-        config.publicBaseUrl,
+        effectivePublicBaseUrl,
         sanitizeMenuSlug(config.slug) || 'mi-negocio'
       ),
-    [config.publicBaseUrl, config.slug]
+    [effectivePublicBaseUrl, config.slug]
   );
 
   const sortedTables = useMemo(
@@ -266,11 +283,11 @@ export function OnlineMenuPanel({
   const targetQrUrl = useMemo(
     () =>
       buildPublicMenuUrl(
-        config.publicBaseUrl,
+        effectivePublicBaseUrl,
         sanitizeMenuSlug(config.slug) || 'mi-negocio',
         selectedTable?.name ?? null
       ),
-    [config.publicBaseUrl, config.slug, selectedTable]
+    [effectivePublicBaseUrl, config.slug, selectedTable]
   );
 
   const hasLicense = config.licenseKey.trim().length > 0;
@@ -474,8 +491,8 @@ export function OnlineMenuPanel({
 
   const openConnectionModal = () => {
     setLicenseKeyInput(config.licenseKey);
-    setPublicBaseUrlInput(config.publicBaseUrl);
-    setPublishEndpointInput(config.publishEndpointUrl);
+    setPublicBaseUrlInput(effectivePublicBaseUrl);
+    setPublishEndpointInput(effectivePublishEndpointUrl);
     setActiveModal('CONNECTION');
   };
 
@@ -510,9 +527,12 @@ export function OnlineMenuPanel({
   const handleSaveConnectionModal = () => {
     onSaveConfig({
       licenseKey: licenseKeyInput.trim(),
-      publicBaseUrl: publicBaseUrlInput.trim() || DEFAULT_ONLINE_MENU_BASE_URL,
+      publicBaseUrl:
+        publicBaseUrlInput.trim() ||
+        resolveDefaultOnlineMenuBaseUrl(detectedLocalHost),
       publishEndpointUrl:
-        publishEndpointInput.trim() || DEFAULT_ONLINE_MENU_API_URL,
+        publishEndpointInput.trim() ||
+        resolveDefaultOnlineMenuApiUrl(detectedLocalHost),
     });
     setActiveModal('NONE');
     onToast('Licencia y servidor guardados');
@@ -706,7 +726,7 @@ export function OnlineMenuPanel({
   );
 
   const isLocalServerConfigured = /^http:\/\/(localhost|127\.|192\.168\.|10\.|172\.)/i.test(
-    config.publishEndpointUrl
+    effectivePublishEndpointUrl
   );
 
   return (
@@ -2481,7 +2501,7 @@ export function OnlineMenuPanel({
             <TextInput
               value={publicBaseUrlInput}
               onChangeText={setPublicBaseUrlInput}
-              placeholder={DEFAULT_ONLINE_MENU_BASE_URL}
+              placeholder={resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)}
               placeholderTextColor={colors.inkMuted}
               autoCapitalize="none"
               autoCorrect={false}
@@ -2504,7 +2524,7 @@ export function OnlineMenuPanel({
             <TextInput
               value={publishEndpointInput}
               onChangeText={setPublishEndpointInput}
-              placeholder={DEFAULT_ONLINE_MENU_API_URL}
+              placeholder={resolveDefaultOnlineMenuApiUrl(detectedLocalHost)}
               placeholderTextColor={colors.inkMuted}
               autoCapitalize="none"
               autoCorrect={false}
@@ -2541,9 +2561,13 @@ export function OnlineMenuPanel({
 
             <Pressable
               onPress={() => {
-                setPublicBaseUrlInput(DEFAULT_ONLINE_MENU_BASE_URL);
-                setPublishEndpointInput(DEFAULT_ONLINE_MENU_API_URL);
-                onToast('URLs de nube restauradas');
+                setPublicBaseUrlInput(
+                  resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
+                );
+                setPublishEndpointInput(
+                  resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
+                );
+                onToast('URLs por defecto de entorno restauradas');
               }}
               style={[
                 styles.outlineBtn,
@@ -2553,7 +2577,7 @@ export function OnlineMenuPanel({
                 },
               ]}>
               <Text style={[styles.outlineBtnText, { color: colors.inkSecondary }]}>
-                Restaurar nube
+                Usar entorno (.env)
               </Text>
             </Pressable>
           </View>

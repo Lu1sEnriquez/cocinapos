@@ -8,8 +8,79 @@ export const MAX_ONLINE_MENU_PRODUCTS = 120;
 export const MAX_ONLINE_MENU_BYTES = 500_000;
 export const MAX_INLINE_DATA_URI_BYTES = 45_000;
 export const MAX_INLINE_BANNER_DATA_URI_BYTES = 120_000;
-export const DEFAULT_ONLINE_MENU_BASE_URL = 'https://tumenu.app';
-export const DEFAULT_ONLINE_MENU_API_URL = 'https://api.tumenu.app';
+const LEGACY_PLACEHOLDER_BASE_URLS = new Set([
+  'https://tumenu.app',
+  'http://tumenu.app',
+]);
+const LEGACY_PLACEHOLDER_API_URLS = new Set([
+  'https://api.tumenu.app',
+  'http://api.tumenu.app',
+]);
+
+function readRuntimeHostname(fallbackHost?: string | null): string {
+  const cleanFallback = (fallbackHost ?? '').trim();
+  if (
+    cleanFallback &&
+    cleanFallback !== '0.0.0.0' &&
+    cleanFallback !== '127.0.0.1' &&
+    cleanFallback.toLowerCase() !== 'localhost'
+  ) {
+    return cleanFallback;
+  }
+  const maybeLocation = (
+    globalThis as { location?: { hostname?: string; protocol?: string } }
+  ).location;
+  if (
+    maybeLocation &&
+    typeof maybeLocation.hostname === 'string' &&
+    maybeLocation.hostname.trim().length > 0 &&
+    maybeLocation.protocol !== 'file:'
+  ) {
+    return maybeLocation.hostname.trim();
+  }
+  return cleanFallback || 'localhost';
+}
+
+function readEnvUrl(raw: string | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : '';
+}
+
+export function resolveDefaultOnlineMenuBaseUrl(
+  fallbackHost?: string | null
+): string {
+  const fromEnv = readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_BASE_URL);
+  if (fromEnv) return fromEnv;
+  const host = readRuntimeHostname(fallbackHost);
+  return `http://${host}:4173`;
+}
+
+export function resolveDefaultOnlineMenuApiUrl(
+  fallbackHost?: string | null
+): string {
+  const fromEnv = readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_API_URL);
+  if (fromEnv) return fromEnv;
+  const host = readRuntimeHostname(fallbackHost);
+  return `http://${host}:8788`;
+}
+
+export function isLegacyPlaceholderMenuUrl(raw: string | undefined | null): boolean {
+  if (!raw) return true;
+  const normalized = raw.trim().replace(/\/+$/, '').toLowerCase();
+  return (
+    normalized.length === 0 ||
+    LEGACY_PLACEHOLDER_BASE_URLS.has(normalized) ||
+    LEGACY_PLACEHOLDER_API_URLS.has(normalized)
+  );
+}
+
+export const DEFAULT_ONLINE_MENU_BASE_URL =
+  readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_BASE_URL) ||
+  resolveDefaultOnlineMenuBaseUrl();
+export const DEFAULT_ONLINE_MENU_API_URL =
+  readEnvUrl(process.env.EXPO_PUBLIC_ONLINE_MENU_API_URL) ||
+  resolveDefaultOnlineMenuApiUrl();
 export const DEFAULT_RECEIPT_QR_LABEL = 'Escanea para ver el menú y pedir por WhatsApp';
 
 export type QrDotStyle = 'SQUARE' | 'ROUNDED' | 'DOTS';
@@ -469,8 +540,8 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     enabled: false,
     slug: fallbackSlug,
     licenseKey: '',
-    publishEndpointUrl: DEFAULT_ONLINE_MENU_API_URL,
-    publicBaseUrl: DEFAULT_ONLINE_MENU_BASE_URL,
+    publishEndpointUrl: resolveDefaultOnlineMenuApiUrl(),
+    publicBaseUrl: resolveDefaultOnlineMenuBaseUrl(),
     whatsappPhone: '',
     businessHours: '',
     googleReviewsUrl: '',
@@ -512,13 +583,13 @@ export function mergeOnlineMenuConfig(
         : defaults.licenseKey,
     publishEndpointUrl:
       typeof partial.publishEndpointUrl === 'string' &&
-      partial.publishEndpointUrl.trim().length > 0
-        ? partial.publishEndpointUrl.trim()
+      !isLegacyPlaceholderMenuUrl(partial.publishEndpointUrl)
+        ? partial.publishEndpointUrl.trim().replace(/\/+$/, '')
         : defaults.publishEndpointUrl,
     publicBaseUrl:
       typeof partial.publicBaseUrl === 'string' &&
-      partial.publicBaseUrl.trim().length > 0
-        ? partial.publicBaseUrl.trim()
+      !isLegacyPlaceholderMenuUrl(partial.publicBaseUrl)
+        ? partial.publicBaseUrl.trim().replace(/\/+$/, '')
         : defaults.publicBaseUrl,
     whatsappPhone:
       typeof partial.whatsappPhone === 'string'

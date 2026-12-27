@@ -9,8 +9,11 @@ import {
   buildWhatsappOrderUrl,
   MAX_ONLINE_MENU_BYTES,
   MAX_ONLINE_MENU_PRODUCTS,
+  mergeOnlineMenuConfig,
   mergeOnlineMenuQrStyle,
   ONLINE_MENU_PROTOCOL,
+  resolveDefaultOnlineMenuApiUrl,
+  resolveDefaultOnlineMenuBaseUrl,
   resolveReceiptOnlineMenuQrUrl,
   resolveReceiptQrPayload,
   sanitizeMenuSlug,
@@ -435,6 +438,30 @@ describe('onlineMenu domain helpers', () => {
         (g) => g.id === TAQUERIA_IDS.grpTortilla
       );
       expect(tortillaGroup?.options[0]?.isDefault).toBe(true);
+    });
+
+    it('migrates legacy tumenu.app placeholders to env/runtime defaults', () => {
+      const merged = mergeOnlineMenuConfig(
+        {
+          publicBaseUrl: 'https://tumenu.app',
+          publishEndpointUrl: 'https://api.tumenu.app',
+        },
+        'Taquería Test'
+      );
+      expect(merged.publicBaseUrl).toBe(resolveDefaultOnlineMenuBaseUrl());
+      expect(merged.publishEndpointUrl).toBe(resolveDefaultOnlineMenuApiUrl());
+      expect(merged.publicBaseUrl).not.toContain('tumenu.app');
+      expect(merged.publishEndpointUrl).not.toContain('tumenu.app');
+
+      const custom = mergeOnlineMenuConfig(
+        {
+          publicBaseUrl: 'https://menu.cocinapos.pages.dev/',
+          publishEndpointUrl: 'https://api.cocinapos.workers.dev/',
+        },
+        'Taquería Test'
+      );
+      expect(custom.publicBaseUrl).toBe('https://menu.cocinapos.pages.dev');
+      expect(custom.publishEndpointUrl).toBe('https://api.cocinapos.workers.dev');
     });
   });
 });
