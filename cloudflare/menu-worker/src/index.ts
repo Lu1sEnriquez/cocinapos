@@ -42,6 +42,7 @@ export interface OnlineMenuStore {
     originalPriceCents: number | null;
     imageUrl: string | null;
   } | null;
+  cartUpsellProductIds?: string[];
   schedule?: {
     enabled: boolean;
     timezone: string;
@@ -128,6 +129,7 @@ export interface OnlineMenuProduct {
   description?: string;
   productType: string;
   imageUrl?: string;
+  galleryUrls?: string[];
   tileColor?: string;
   variants: OnlineMenuVariant[];
   modifierGroupIds: string[];
