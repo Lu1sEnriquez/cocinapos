@@ -914,7 +914,7 @@ export function ReceiptConfigPanel({
               <View style={{ gap: 5 }}>
                 <Text
                   style={[styles.switchTitle, { color: colors.ink, fontSize: 13 }]}>
-                  WhatsApp para facturación (contador o negocio)
+                  WhatsApp de facturación (opcional — si difiere del negocio)
                 </Text>
                 <TextInput
                   value={draft.receiptBillingWhatsappPhone}
@@ -923,7 +923,11 @@ export function ReceiptConfigPanel({
                       receiptBillingWhatsappPhone: sanitizeWhatsappPhone(text),
                     })
                   }
-                  placeholder="Ej. 526421362078 (código de país + 10 dígitos)"
+                  placeholder={
+                    onlineMenuConfig.whatsappPhone || storeProfile.phone
+                      ? `Heredado: ${onlineMenuConfig.whatsappPhone || storeProfile.phone}`
+                      : 'Ej. 526421362078 (código de país + 10 dígitos)'
+                  }
                   placeholderTextColor={colors.inkMuted}
                   keyboardType="phone-pad"
                   style={{
@@ -938,10 +942,26 @@ export function ReceiptConfigPanel({
                   }}
                 />
                 <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
-                  Al escanear abre WhatsApp con el folio y total del ticket ya
-                  escritos.
+                  Déjalo vacío para usar el WhatsApp principal del negocio. Al
+                  escanear abre WhatsApp con el folio y total del ticket ya escritos.
                 </Text>
               </View>
+            ) : null}
+
+            {draft.receiptQrMode === 'WHATSAPP' ? (
+              <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                {onlineMenuConfig.whatsappPhone || storeProfile.phone
+                  ? `Usa el WhatsApp configurado en Negocio y contacto (${onlineMenuConfig.whatsappPhone || storeProfile.phone}).`
+                  : 'Agrega un teléfono/WhatsApp en «Negocio y contacto» para activar este QR.'}
+              </Text>
+            ) : null}
+
+            {draft.receiptQrMode === 'GOOGLE_REVIEWS' ? (
+              <Text style={[styles.switchSub, { color: colors.inkSecondary }]}>
+                {onlineMenuConfig.googleReviewsUrl.trim()
+                  ? 'Usa el enlace de reseñas guardado en «Negocio y contacto».'
+                  : 'Agrega tu enlace de Google Maps en «Negocio y contacto» para activar este QR.'}
+              </Text>
             ) : null}
 
             <View style={{ gap: 5 }}>

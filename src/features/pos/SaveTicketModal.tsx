@@ -1,6 +1,6 @@
 import {
   ArrowLeft,
-  Search,
+  Pencil,
   User,
   UserPlus,
   Utensils,
@@ -17,8 +17,11 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedCustomer, SeedDiningTable } from '@/data/seed/taqueriaSeed';
+import type { FloorRoom } from '@/domain/tables/floorMap';
+import { FloorTablePicker } from '@/features/tables/FloorTablePicker';
 import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents } from '@/utils/format';
@@ -35,6 +38,9 @@ interface SaveTicketModalProps {
   order: PersistedOrderRecord | null;
   diningOptionLabel?: string;
   showTableZoneAndCapacity?: boolean;
+  enableFloorMap?: boolean;
+  showChairs?: boolean;
+  rooms?: readonly FloorRoom[];
   initialTableId: string | null;
   initialOrderName: string;
   initialNotes: string;
@@ -61,6 +67,9 @@ function SaveTicketContent({
   order,
   diningOptionLabel,
   showTableZoneAndCapacity = false,
+  enableFloorMap = true,
+  showChairs = false,
+  rooms = [],
   initialTableId,
   initialOrderName,
   initialNotes,
@@ -83,7 +92,6 @@ function SaveTicketContent({
   const [step, setStep] = useState<'PICK_TABLE' | 'CUSTOM_FORM'>(() =>
     mode === 'SAVE_AND_SEND' && tables.length > 0 ? 'PICK_TABLE' : 'CUSTOM_FORM'
   );
-  const [tableQuery, setTableQuery] = useState('');
   const [selectedTableId, setSelectedTableId] = useState<string | null>(initialTableId);
   const [clockPreview] = useState(() =>
     new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -123,16 +131,6 @@ function SaveTicketContent({
     () => customers.find((c) => c.id === customerId) ?? null,
     [customers, customerId]
   );
-
-  const filteredTables = useMemo(() => {
-    const q = tableQuery.trim().toLowerCase();
-    if (!q) return tables;
-    return tables.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        (t.zone && t.zone.toLowerCase().includes(q))
-    );
-  }, [tables, tableQuery]);
 
   if (pickingCustomer) {
     return (
@@ -205,10 +203,20 @@ function SaveTicketContent({
       <View style={styles.container}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={styles.headerLeftRow}>
-            <Pressable onPress={onClose} style={styles.iconHit} hitSlop={8}>
-              <X size={21} color={colors.ink} />
+            <Pressable
+              onPress={onClose}
+              style={[styles.iconHit, { backgroundColor: colors.surfaceSubtle }]}
+              hitSlop={8}>
+              <X size={18} color={colors.ink} />
             </Pressable>
-            <Text style={[styles.title, { color: colors.ink }]}>Guardar ticket</Text>
+            <View>
+              <Text style={[styles.title, { color: colors.ink }]}>
+                Guardar ticket
+              </Text>
+              <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
+                Toca una mesa libre para asignar y guardar
+              </Text>
+            </View>
           </View>
           {order ? (
             <Text style={[styles.headerTotal, { color: colors.primary }]}>
@@ -217,85 +225,38 @@ function SaveTicketContent({
           ) : null}
         </View>
 
-        <View
-          style={[
-            styles.searchRow,
+        <Pressable
+          onPress={() => {
+            setSelectedTableId(null);
+            setStep('CUSTOM_FORM');
+          }}
+          style={({ pressed }) => [
+            styles.customTicketRow,
             {
-              backgroundColor: colors.surfaceSubtle,
               borderBottomColor: colors.border,
+              backgroundColor: pressed ? colors.primarySoft : colors.surface,
             },
           ]}>
-          <Search size={17} color={colors.inkMuted} />
-          <TextInput
-            value={tableQuery}
-            onChangeText={setTableQuery}
-            placeholder="Buscar mesa..."
-            placeholderTextColor={colors.inkMuted}
-            style={[styles.searchInput, { color: colors.ink }]}
-          />
-          {tableQuery.length > 0 ? (
-            <Pressable onPress={() => setTableQuery('')} hitSlop={8}>
-              <X size={16} color={colors.inkMuted} />
-            </Pressable>
-          ) : null}
-        </View>
+          <Pencil size={15} color={colors.primary} />
+          <Text style={[styles.customTicketText, { color: colors.primary }]}>
+            Ticket personalizado (sin mesa)
+          </Text>
+        </Pressable>
 
-        <ScrollView style={styles.scrollFlex}>
-          <Pressable
-            onPress={() => {
-              setSelectedTableId(null);
-              setStep('CUSTOM_FORM');
-            }}
-            style={({ pressed }) => [
-              styles.customTicketRow,
-              { borderBottomColor: colors.border },
-              pressed && { backgroundColor: colors.primarySoft },
-            ]}>
-            <Text style={[styles.customTicketText, { color: colors.primary }]}>
-              TICKET PERSONALIZADO
-            </Text>
-          </Pressable>
-
-          {filteredTables.map((tbl) => {
-            const occupied = occupiedByTableId.get(tbl.id);
-            const isOccupied = Boolean(occupied);
-            return (
-              <Pressable
-                key={tbl.id}
-                disabled={isOccupied || isSaving}
-                onPress={() => void handleQuickSaveToTable(tbl)}
-                style={({ pressed }) => [
-                  styles.tableListRow,
-                  { borderBottomColor: colors.border },
-                  pressed && !isOccupied && { backgroundColor: colors.surfaceMuted },
-                  isOccupied && styles.tableListRowDisabled,
-                ]}>
-                <View style={styles.tableRowMain}>
-                  <Text style={[styles.tableRowTitle, { color: colors.ink }]}>
-                    {tbl.name.toUpperCase()}
-                  </Text>
-                  {showTableZoneAndCapacity && (tbl.zone || tbl.capacity) ? (
-                    <Text style={[styles.tableRowMeta, { color: colors.inkMuted }]}>
-                      {[tbl.zone || null, tbl.capacity ? `${tbl.capacity} pers.` : null]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  ) : null}
-                </View>
-
-                {occupied ? (
-                  <Text style={[styles.occupiedText, { color: colors.warning }]}>
-                    Ocupada · {formatCurrencyCents(occupied.totalCents)}
-                  </Text>
-                ) : (
-                  <Text style={[styles.freeHintText, { color: colors.success }]}>
-                    Tocar para guardar
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        <FloorTablePicker
+          rooms={rooms}
+          tables={tables}
+          openOrders={openOrders}
+          ignoreOrderId={order?.id ?? null}
+          selectedTableId={selectedTableId}
+          disableOccupied
+          defaultUseFloorMap={enableFloorMap}
+          showChairs={showChairs}
+          showZoneAndCapacity={showTableZoneAndCapacity}
+          onSelectTable={(tbl) => {
+            void handleQuickSaveToTable(tbl);
+          }}
+        />
       </View>
     );
   }
@@ -501,35 +462,48 @@ export function SaveTicketModal(props: SaveTicketModalProps) {
   if (!props.visible) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
-      <ModalSafeBackdrop
-        isFullScreen={isFullScreen}
-        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface },
-            isFullScreen && styles.sheetFullScreen,
-          ]}>
-          <SaveTicketContent
-            key={`${props.mode}-${props.order?.id ?? 'draft'}-${props.initialTableId ?? 'none'}`}
-            mode={props.mode}
-            order={props.order}
-            diningOptionLabel={props.diningOptionLabel}
-            showTableZoneAndCapacity={props.showTableZoneAndCapacity}
-            initialTableId={props.initialTableId}
-            initialOrderName={props.initialOrderName}
-            initialNotes={props.initialNotes}
-            initialCustomerId={props.initialCustomerId}
-            tables={props.tables}
-            openOrders={props.openOrders}
-            customers={props.customers}
-            onClose={props.onClose}
-            onCreateCustomer={props.onCreateCustomer}
-            onConfirm={props.onConfirm}
-          />
-        </View>
-      </ModalSafeBackdrop>
+    <Modal
+      visible
+      transparent
+      animationType={isFullScreen ? 'slide' : 'fade'}
+      onRequestClose={props.onClose}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <ModalSafeBackdrop
+          isFullScreen={isFullScreen}
+          avoidKeyboard
+          style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.borderStrong,
+              },
+              isFullScreen && styles.sheetFullScreen,
+            ]}>
+            <SaveTicketContent
+              key={`${props.mode}-${props.order?.id ?? 'draft'}-${props.initialTableId ?? 'none'}`}
+              mode={props.mode}
+              order={props.order}
+              diningOptionLabel={props.diningOptionLabel}
+              showTableZoneAndCapacity={props.showTableZoneAndCapacity}
+              enableFloorMap={props.enableFloorMap}
+              showChairs={props.showChairs}
+              rooms={props.rooms}
+              initialTableId={props.initialTableId}
+              initialOrderName={props.initialOrderName}
+              initialNotes={props.initialNotes}
+              initialCustomerId={props.initialCustomerId}
+              tables={props.tables}
+              openOrders={props.openOrders}
+              customers={props.customers}
+              onClose={props.onClose}
+              onCreateCustomer={props.onCreateCustomer}
+              onConfirm={props.onConfirm}
+            />
+          </View>
+        </ModalSafeBackdrop>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -547,15 +521,17 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
-    maxWidth: 500,
-    height: '82%',
-    borderRadius: 16,
+    maxWidth: 660,
+    height: '86%',
+    borderRadius: 18,
+    borderWidth: 1,
     overflow: 'hidden',
   },
   sheetFullScreen: {
     maxWidth: '100%',
     height: '100%',
     borderRadius: 0,
+    borderWidth: 0,
   },
   container: {
     flex: 1,
@@ -565,20 +541,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderBottomWidth: 1,
   },
   headerLeftRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+    flex: 1,
   },
   iconHit: {
-    padding: 4,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  subtitle: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   headerTotal: {
     fontSize: 15,
@@ -610,16 +595,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   customTicketRow: {
-    paddingVertical: 17,
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
     borderBottomWidth: 1,
   },
   customTicketText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
-    letterSpacing: 0.6,
   },
   tableListRow: {
     flexDirection: 'row',

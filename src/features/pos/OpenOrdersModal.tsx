@@ -6,24 +6,23 @@ import {
   Plus,
   Search,
   Trash2,
-  Utensils,
   X,
 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import type { PersistedOrderRecord } from '@/data/repository';
 import type { SeedDiningTable } from '@/data/seed/taqueriaSeed';
 import { deriveOrderKitchenSummary } from '@/domain/kitchen/kds';
-import { ModalSafeBackdrop } from '@/ui/ModalSafeArea';
+import type { FloorRoom } from '@/domain/tables/floorMap';
+import { FloorTablePicker } from '@/features/tables/FloorTablePicker';
+import { AppSheetModal } from '@/ui/AppSheetModal';
 import { useAppTheme } from '@/ui/useAppTheme';
 import { formatCurrencyCents, formatElapsedMinutes } from '@/utils/format';
 
@@ -33,8 +32,11 @@ type SortMode = 'RECENT' | 'NAME' | 'AMOUNT';
 interface OpenOrdersModalProps {
   visible: boolean;
   orders: readonly PersistedOrderRecord[];
+  rooms?: readonly FloorRoom[];
   tables: readonly SeedDiningTable[];
   activeOrderId: string | null;
+  enableFloorMap?: boolean;
+  showChairs?: boolean;
   showTableZoneAndCapacity?: boolean;
   isStandaloneNoKds?: boolean;
   onClose: () => void;
@@ -71,8 +73,11 @@ function formatShortAgo(iso: string): string {
 export function OpenOrdersModal({
   visible,
   orders,
+  rooms = [],
   tables,
   activeOrderId,
+  enableFloorMap = true,
+  showChairs = false,
   showTableZoneAndCapacity = false,
   isStandaloneNoKds = false,
   onClose,
@@ -84,8 +89,6 @@ export function OpenOrdersModal({
   onNewOrder,
 }: OpenOrdersModalProps) {
   const { colors } = useAppTheme();
-  const { width } = useWindowDimensions();
-  const isFullScreen = width < 780;
 
   const [filter, setFilter] = useState<OpenFilter>('ALL');
   const [sortMode, setSortMode] = useState<SortMode>('RECENT');
@@ -199,41 +202,31 @@ export function OpenOrdersModal({
     }
   };
 
-  const orderByTableId = new Map<string, PersistedOrderRecord>();
-  for (const o of openOrders) {
-    if (o.tableId) orderByTableId.set(o.tableId, o);
-  }
-
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <ModalSafeBackdrop
-        isFullScreen={isFullScreen}
-        style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface },
-            isFullScreen && styles.sheetFullScreen,
-          ]}>
-          {/* Loyverse-style branded header */}
-          <View style={[styles.header, { backgroundColor: colors.primary }]}>
-            <View style={styles.headerLeft}>
-              <Pressable onPress={onClose} style={styles.headerIconBtn} hitSlop={8}>
-                <X size={20} color="#FFFFFF" />
-              </Pressable>
-              <Text style={styles.title}>Tickets abiertos</Text>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                onNewOrder();
-                onClose();
-              }}
-              style={styles.newBtn}>
-              <Plus size={15} color="#FFFFFF" />
-              <Text style={styles.newBtnText}>Nuevo</Text>
-            </Pressable>
-          </View>
+    <AppSheetModal
+      visible={visible}
+      title="Tickets abiertos"
+      subtitle={
+        openOrders.length === 1
+          ? '1 cuenta activa'
+          : `${openOrders.length} cuentas activas`
+      }
+      maxWidth={680}
+      sheetHeight="86%"
+      gestureEnabled
+      onClose={onClose}
+      headerRight={
+        <Pressable
+          onPress={() => {
+            onNewOrder();
+            onClose();
+          }}
+          style={[styles.newBtn, { backgroundColor: colors.primary }]}>
+          <Plus size={15} color="#FFFFFF" />
+          <Text style={styles.newBtnText}>Nuevo</Text>
+        </Pressable>
+      }>
+      <View style={styles.bodyWrap}>
 
           {/* Compact view tabs */}
           <View
@@ -418,83 +411,22 @@ export function OpenOrdersModal({
             </View>
           ) : null}
 
+          {filter === 'TABLES' ? (
+            <FloorTablePicker
+              rooms={rooms}
+              tables={tables}
+              openOrders={openOrders}
+              defaultUseFloorMap={enableFloorMap}
+              showChairs={showChairs}
+              showZoneAndCapacity={showTableZoneAndCapacity}
+              onSelectTable={(tbl) => {
+                onSelectTable(tbl.id);
+                onClose();
+              }}
+            />
+          ) : (
           <ScrollView style={styles.scrollFlex} contentContainerStyle={styles.body}>
-            {filter === 'TABLES' ? (
-              <View style={styles.tablesGrid}>
-                {tables.map((tbl) => {
-                  const tblOrder = orderByTableId.get(tbl.id);
-                  const tblSummary = tblOrder
-                    ? deriveOrderKitchenSummary(tblOrder.items)
-                    : null;
-                  const isReady = Boolean(tblSummary?.shouldNotifyPickup);
-                  const accent = tbl.color ?? colors.primary;
-                  const isRound = tbl.shape === 'ROUND';
-
-                  return (
-                    <Pressable
-                      key={tbl.id}
-                      onPress={() => {
-                        onSelectTable(tbl.id);
-                        onClose();
-                      }}
-                      style={[
-                        styles.tableCard,
-                        {
-                          borderColor: isReady
-                            ? colors.success
-                            : tblOrder
-                              ? accent
-                              : colors.border,
-                          backgroundColor: isReady
-                            ? colors.successSoft
-                            : tblOrder
-                              ? colors.primarySoft
-                              : colors.surfaceSubtle,
-                        },
-                      ]}>
-                      <View style={styles.tableCardTop}>
-                        <View
-                          style={[
-                            styles.tableShapeBadge,
-                            isRound && styles.tableShapeRound,
-                            { backgroundColor: isReady ? colors.success : accent },
-                          ]}>
-                          <Utensils size={12} color="#FFFFFF" />
-                        </View>
-                        <Text style={[styles.tableCardName, { color: colors.ink }]}>
-                          {tbl.name}
-                        </Text>
-                      </View>
-                      {showTableZoneAndCapacity && (tbl.zone || tbl.capacity) ? (
-                        <Text style={[styles.tableCardZone, { color: colors.inkMuted }]}>
-                          {[tbl.zone || null, tbl.capacity ? `${tbl.capacity} pers.` : null]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      ) : null}
-                      {tblOrder ? (
-                        <View style={styles.tableCardMeta}>
-                          <Text style={[styles.tableCardTotal, { color: colors.ink }]}>
-                            {formatCurrencyCents(tblOrder.totalCents)}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.tableCardStatus,
-                              { color: isReady ? colors.success : colors.primary },
-                            ]}>
-                            {isReady ? 'LISTO' : `#${tblOrder.displayNumber}`}
-                          </Text>
-                        </View>
-                      ) : (
-                        <Text style={[styles.tableFreeText, { color: colors.success }]}>
-                          Libre
-                        </Text>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : sorted.length === 0 ? (
+            {sorted.length === 0 ? (
               <View style={styles.emptyBox}>
                 <Text style={[styles.emptyTitle, { color: colors.ink }]}>
                   Sin tickets pendientes
@@ -616,6 +548,7 @@ export function OpenOrdersModal({
               </View>
             )}
           </ScrollView>
+          )}
           {confirmMergeOpen && activeSelectedIds.length >= 2 ? (
             <View style={styles.confirmOverlay}>
               <View
@@ -725,12 +658,15 @@ export function OpenOrdersModal({
             </View>
           ) : null}
         </View>
-      </ModalSafeBackdrop>
-    </Modal>
+    </AppSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
+  bodyWrap: {
+    flex: 1,
+    minHeight: 0,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 30, 0.5)',

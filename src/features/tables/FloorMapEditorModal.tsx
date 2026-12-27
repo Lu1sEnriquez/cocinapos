@@ -8,7 +8,6 @@ import {
   Image as ImageIcon,
   Magnet,
   Minus,
-  Palette,
   Pencil,
   Plus,
   RotateCcw,
@@ -118,6 +117,7 @@ interface FloorMapEditorModalProps {
   showChairs: boolean;
   initialEditMode?: boolean;
   initialRoomId?: string | null;
+  initialSelectedTableId?: string | null;
   onClose: () => void;
   onToggleChairs: (next: boolean) => void;
   onAddRoom: (name: string) => FloorRoom | null;
@@ -157,10 +157,14 @@ interface FloorMapEditorModalProps {
   onRotateTableFree: (tableId: string) => void;
   onSetTableRotation: (tableId: string, rotationDeg: number) => void;
   onDuplicateTable?: (tableId: string) => string | null;
+  onCreateTableDirect?: (roomId: string) => string | null;
   onUpdateTableQuick: (
     tableId: string,
     patch: {
       name: string;
+      zone?: string;
+      roomId?: string;
+      capacity?: number;
       shape?: TableShape;
       spanW?: number;
       spanH?: number;
@@ -204,7 +208,7 @@ interface FloorMapEditorModalProps {
   ) => void;
   onDeleteElement: (roomId: string, elementId: string) => void;
   onOpenNewTable: (roomId: string) => void;
-  onOpenEditTable: (tableId: string) => void;
+  onOpenEditTable?: (tableId: string) => void;
   onToast: (message: string) => void;
 }
 
@@ -215,6 +219,7 @@ export function FloorMapEditorModal({
   showChairs,
   initialEditMode = false,
   initialRoomId = null,
+  initialSelectedTableId = null,
   onClose,
   onToggleChairs,
   onAddRoom,
@@ -228,6 +233,7 @@ export function FloorMapEditorModal({
   onRotateTableFree,
   onSetTableRotation,
   onDuplicateTable,
+  onCreateTableDirect,
   onUpdateTableQuick,
   onDuplicateElement,
   onUpdateElement,
@@ -237,7 +243,6 @@ export function FloorMapEditorModal({
   onSetElementRotation,
   onDeleteElement,
   onOpenNewTable,
-  onOpenEditTable,
   onToast,
 }: FloorMapEditorModalProps) {
   const { colors } = useAppTheme();
@@ -269,6 +274,10 @@ export function FloorMapEditorModal({
   });
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [tableNameEdit, setTableNameEdit] = useState<{
+    tableId: string;
+    value: string;
+  } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(
     null
   );
@@ -295,15 +304,20 @@ export function FloorMapEditorModal({
 
   useEffect(() => {
     if (visible && !wasVisibleRef.current) {
-      const targetId = initialRoomId ?? rooms[0]?.id ?? '';
+      const preselected = initialSelectedTableId
+        ? tables.find((t) => t.id === initialSelectedTableId) ?? null
+        : null;
+      const targetId =
+        preselected?.roomId ?? initialRoomId ?? rooms[0]?.id ?? '';
       const targetRoom = rooms.find((r) => r.id === targetId) ?? rooms[0];
-      setEditMode(initialEditMode);
+      setEditMode(Boolean(preselected) || initialEditMode);
       setActiveRoomId(targetId);
       setSnapToGrid(!targetRoom?.backgroundImageUri);
       setRoomPickerOpen(false);
       setBackgroundSheetOpen(false);
-      setStylePopoverOpen(false);
-      setSelectedTableId(null);
+      setStylePopoverOpen(Boolean(preselected));
+      setSelectedTableId(preselected?.id ?? null);
+      setTableNameEdit(null);
       setSelectedElementId(null);
       setConfirmDialog(null);
       setRoomFormMode(null);
@@ -312,7 +326,7 @@ export function FloorMapEditorModal({
       setLocalToast(null);
     }
     wasVisibleRef.current = visible;
-  }, [visible, initialEditMode, initialRoomId, rooms]);
+  }, [visible, initialEditMode, initialRoomId, initialSelectedTableId, rooms, tables]);
 
   if (!visible) return null;
 
@@ -415,6 +429,24 @@ export function FloorMapEditorModal({
         ? 'Fondo guardado · arrastra o gira las mesas encima'
         : 'Fondo guardado'
     );
+  };
+
+  const handleAddTableInCanvas = () => {
+    setRoomPickerOpen(false);
+    setBackgroundSheetOpen(false);
+    if (onCreateTableDirect) {
+      const createdId = onCreateTableDirect(activeRoom.id);
+      if (createdId) {
+        setEditMode(true);
+        setSelectedElementId(null);
+        setSelectedTableId(createdId);
+        setStylePopoverOpen(true);
+        notify('Mesa agregada · arrástrala o edítala aquí');
+      }
+      return;
+    }
+    setStylePopoverOpen(false);
+    onOpenNewTable(activeRoom.id);
   };
 
   const handleScaleSelectedTable = (factor: number) => {
@@ -721,12 +753,7 @@ export function FloorMapEditorModal({
                   </Pressable>
 
                   <Pressable
-                    onPress={() => {
-                      setRoomPickerOpen(false);
-                      setBackgroundSheetOpen(false);
-                      setStylePopoverOpen(false);
-                      onOpenNewTable(activeRoom.id);
-                    }}
+                    onPress={handleAddTableInCanvas}
                     hitSlop={4}
                     accessibilityRole="button"
                     accessibilityLabel="Agregar nueva mesa"
@@ -883,7 +910,7 @@ export function FloorMapEditorModal({
                   </Text>
                   <View style={styles.emptyRoomActions}>
                     <Pressable
-                      onPress={() => onOpenNewTable(activeRoom.id)}
+                      onPress={handleAddTableInCanvas}
                       style={[
                         styles.emptyRoomPrimaryBtn,
                         { backgroundColor: colors.primary },
@@ -961,7 +988,7 @@ export function FloorMapEditorModal({
                           onPress={() => setStylePopoverOpen((p) => !p)}
                           hitSlop={4}
                           accessibilityRole="button"
-                          accessibilityLabel="Estilo, color y rotación"
+                          accessibilityLabel="Editar mesa"
                           style={[
                             styles.dockStyleBtn,
                             {
@@ -973,8 +1000,8 @@ export function FloorMapEditorModal({
                                 : colors.primarySoft,
                             },
                           ]}>
-                          <Palette
-                            size={14}
+                          <Pencil
+                            size={13}
                             color={
                               stylePopoverOpen ? '#FFFFFF' : colors.primary
                             }
@@ -988,7 +1015,7 @@ export function FloorMapEditorModal({
                                   : colors.primary,
                               },
                             ]}>
-                            Estilo
+                            {stylePopoverOpen ? 'Listo' : 'Editar'}
                           </Text>
                         </Pressable>
                       ) : null}
@@ -1018,21 +1045,6 @@ export function FloorMapEditorModal({
                           <Copy size={14} color={colors.ink} />
                         </Pressable>
                       ) : null}
-
-                      <Pressable
-                        onPress={() => onOpenEditTable(selectedTable.id)}
-                        hitSlop={4}
-                        accessibilityRole="button"
-                        accessibilityLabel="Editar detalles"
-                        style={[
-                          styles.inspectorIconBtn,
-                          {
-                            borderColor: colors.borderStrong,
-                            backgroundColor: colors.surfaceSubtle,
-                          },
-                        ]}>
-                        <Pencil size={14} color={colors.ink} />
-                      </Pressable>
 
                       <Pressable
                         onPress={() => promptDeleteTable(selectedTable)}
@@ -1077,6 +1089,201 @@ export function FloorMapEditorModal({
                             { backgroundColor: colors.border },
                           ]}
                         />
+
+                        {/* Inline Name Edit (directly on the floor map) */}
+                        <View style={styles.inspectorSectionRow}>
+                          <Text
+                            style={[
+                              styles.sectionRowLabel,
+                              { color: colors.inkMuted },
+                            ]}>
+                            Nombre
+                          </Text>
+                          <TextInput
+                            value={
+                              tableNameEdit?.tableId === selectedTable.id
+                                ? tableNameEdit.value
+                                : selectedTable.name
+                            }
+                            onChangeText={(txt) => {
+                              setTableNameEdit({
+                                tableId: selectedTable.id,
+                                value: txt,
+                              });
+                              const trimmed = txt.trim();
+                              if (trimmed) {
+                                onUpdateTableQuick(selectedTable.id, {
+                                  name: trimmed,
+                                });
+                              }
+                            }}
+                            onBlur={() => {
+                              setTableNameEdit(null);
+                            }}
+                            placeholder="Ej. Mesa 1"
+                            placeholderTextColor={colors.inkMuted}
+                            returnKeyType="done"
+                            style={[
+                              styles.elLabelInput,
+                              {
+                                flex: 1,
+                                borderColor: colors.borderStrong,
+                                backgroundColor: colors.surfaceSubtle,
+                                color: colors.ink,
+                              },
+                            ]}
+                          />
+                        </View>
+
+                        {/* Inline Capacity / Sillas */}
+                        <View style={styles.inspectorSectionRow}>
+                          <Text
+                            style={[
+                              styles.sectionRowLabel,
+                              { color: colors.inkMuted },
+                            ]}>
+                            Sillas
+                          </Text>
+                          <View style={styles.inspectorWrapGroup}>
+                            <Pressable
+                              onPress={() =>
+                                onUpdateTableQuick(selectedTable.id, {
+                                  name: selectedTable.name,
+                                  capacity: Math.max(1, selectedTable.capacity - 1),
+                                })
+                              }
+                              style={[
+                                styles.fineStepBtn,
+                                {
+                                  borderColor: colors.borderStrong,
+                                  backgroundColor: colors.surfaceSubtle,
+                                },
+                              ]}>
+                              <Minus size={14} color={colors.ink} />
+                            </Pressable>
+                            <View
+                              style={[
+                                styles.angleReadoutPill,
+                                {
+                                  backgroundColor: colors.primarySoft,
+                                  borderColor: colors.primaryBorder,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.angleReadoutText,
+                                  { color: colors.primary },
+                                ]}>
+                                {selectedTable.capacity}
+                              </Text>
+                            </View>
+                            <Pressable
+                              onPress={() =>
+                                onUpdateTableQuick(selectedTable.id, {
+                                  name: selectedTable.name,
+                                  capacity: Math.min(24, selectedTable.capacity + 1),
+                                })
+                              }
+                              style={[
+                                styles.fineStepBtn,
+                                {
+                                  borderColor: colors.borderStrong,
+                                  backgroundColor: colors.surfaceSubtle,
+                                },
+                              ]}>
+                              <Plus size={14} color={colors.ink} />
+                            </Pressable>
+                            {[2, 4, 6, 8].map((cap) => {
+                              const active = selectedTable.capacity === cap;
+                              return (
+                                <Pressable
+                                  key={cap}
+                                  onPress={() =>
+                                    onUpdateTableQuick(selectedTable.id, {
+                                      name: selectedTable.name,
+                                      capacity: cap,
+                                    })
+                                  }
+                                  style={[
+                                    styles.inspectorChip,
+                                    {
+                                      borderColor: active
+                                        ? colors.primary
+                                        : colors.borderStrong,
+                                      backgroundColor: active
+                                        ? colors.primary
+                                        : colors.surfaceSubtle,
+                                    },
+                                  ]}>
+                                  <Text
+                                    style={[
+                                      styles.inspectorChipText,
+                                      {
+                                        color: active ? '#FFFFFF' : colors.ink,
+                                      },
+                                    ]}>
+                                    {cap}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+
+                        {/* Inline Room Switcher when multiple rooms exist */}
+                        {rooms.length > 1 ? (
+                          <View style={styles.inspectorSectionRow}>
+                            <Text
+                              style={[
+                                styles.sectionRowLabel,
+                                { color: colors.inkMuted },
+                              ]}>
+                              Sala
+                            </Text>
+                            <View style={styles.inspectorWrapGroup}>
+                              {rooms.map((rm) => {
+                                const active = selectedTable.roomId === rm.id;
+                                return (
+                                  <Pressable
+                                    key={rm.id}
+                                    onPress={() => {
+                                      if (active) return;
+                                      onUpdateTableQuick(selectedTable.id, {
+                                        name: selectedTable.name,
+                                        roomId: rm.id,
+                                        zone: rm.name,
+                                      });
+                                      setActiveRoomId(rm.id);
+                                      notify(`Movida a «${rm.name}»`);
+                                    }}
+                                    style={[
+                                      styles.inspectorChip,
+                                      {
+                                        borderColor: active
+                                          ? colors.primary
+                                          : colors.borderStrong,
+                                        backgroundColor: active
+                                          ? colors.primarySoft
+                                          : colors.surfaceSubtle,
+                                      },
+                                    ]}>
+                                    <Text
+                                      style={[
+                                        styles.inspectorChipText,
+                                        {
+                                          color: active
+                                            ? colors.primary
+                                            : colors.ink,
+                                        },
+                                      ]}>
+                                      {rm.name}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          </View>
+                        ) : null}
 
                         <View style={styles.inspectorSectionRow}>
                           <Text

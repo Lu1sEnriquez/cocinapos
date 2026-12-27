@@ -216,12 +216,22 @@ function EditOrderItemContent({
         { backgroundColor: colors.surface },
         isFullScreen && styles.sheetFullScreen,
       ]}>
-      <View style={[styles.header, { backgroundColor: colors.primary }]}>
-        <Pressable onPress={onClose} style={styles.closeIconBtn} hitSlop={8}>
-          <X size={20} color="#FFFFFF" />
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.border,
+          },
+        ]}>
+        <Pressable
+          onPress={onClose}
+          style={[styles.closeIconBtn, { backgroundColor: colors.surfaceSubtle }]}
+          hitSlop={8}>
+          <X size={18} color={colors.ink} />
         </Pressable>
         <View style={styles.headerText}>
-          <Text style={styles.title} numberOfLines={1}>
+          <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>
             {item.productNameSnapshot}
           </Text>
         </View>
@@ -572,9 +582,14 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
   if (!props.visible || !props.item) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={props.onClose}>
+    <Modal
+      visible
+      transparent
+      animationType={isFullScreen ? 'slide' : 'fade'}
+      onRequestClose={props.onClose}>
       <ModalSafeBackdrop
         isFullScreen={isFullScreen}
+        avoidKeyboard
         style={[styles.backdrop, isFullScreen && styles.backdropFullScreen]}>
         <EditOrderItemContent
           key={`${props.item.id}:${props.item.variantId}:${props.item.quantity}:${props.item.discountCents}:${props.item.seatNumber}:${props.item.modifiers.map((m) => m.modifierId).join(',')}`}
@@ -588,6 +603,7 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
           onSave={props.onSave}
           onRemoveDraft={props.onRemoveDraft}
           onVoidSent={props.onVoidSent}
+          onEditCombo={props.onEditCombo}
         />
       </ModalSafeBackdrop>
     </Modal>
@@ -597,7 +613,7 @@ export function EditOrderItemModal(props: EditOrderItemModalProps) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 30, 0.48)',
+    backgroundColor: 'rgba(15, 23, 30, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -607,9 +623,9 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
-    maxWidth: 500,
-    height: '82%',
-    borderRadius: 16,
+    maxWidth: 520,
+    height: '84%',
+    borderRadius: 18,
     overflow: 'hidden',
   },
   sheetFullScreen: {
@@ -623,12 +639,12 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
+    borderBottomWidth: 1,
   },
   closeIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -636,9 +652,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   title: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
   },
   scrollFlex: {
     flex: 1,
