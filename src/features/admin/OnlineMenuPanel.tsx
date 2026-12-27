@@ -217,12 +217,13 @@ export function OnlineMenuPanel({
   );
   const [showStyleControls, setShowStyleControls] = useState(false);
 
-  // Sub-modal 3: License & Server connection draft
+  // Sub-modal 3: Activation code (and hidden support-only server overrides)
   const [licenseKeyInput, setLicenseKeyInput] = useState(config.licenseKey);
   const [publicBaseUrlInput, setPublicBaseUrlInput] = useState(config.publicBaseUrl);
   const [publishEndpointInput, setPublishEndpointInput] = useState(
     config.publishEndpointUrl
   );
+  const [showAdvancedServer, setShowAdvancedServer] = useState(false);
 
   const detectedLocalHost = useMemo(
     () => resolveDetectedLocalHost(localDeviceIp),
@@ -493,6 +494,7 @@ export function OnlineMenuPanel({
     setLicenseKeyInput(config.licenseKey);
     setPublicBaseUrlInput(effectivePublicBaseUrl);
     setPublishEndpointInput(effectivePublishEndpointUrl);
+    setShowAdvancedServer(false);
     setActiveModal('CONNECTION');
   };
 
@@ -526,7 +528,7 @@ export function OnlineMenuPanel({
 
   const handleSaveConnectionModal = () => {
     onSaveConfig({
-      licenseKey: licenseKeyInput.trim(),
+      licenseKey: licenseKeyInput.trim().toUpperCase(),
       publicBaseUrl:
         publicBaseUrlInput.trim() ||
         resolveDefaultOnlineMenuBaseUrl(detectedLocalHost),
@@ -535,13 +537,17 @@ export function OnlineMenuPanel({
         resolveDefaultOnlineMenuApiUrl(detectedLocalHost),
     });
     setActiveModal('NONE');
-    onToast('Licencia y servidor guardados');
+    onToast(
+      licenseKeyInput.trim()
+        ? 'Código guardado · ya puedes publicar tu menú'
+        : 'Código eliminado'
+    );
   };
 
   const handlePublish = async () => {
     if (!hasLicense) {
       openConnectionModal();
-      onToast('Ingresa tu código de licencia para publicar el menú.');
+      onToast('Ingresa tu código de activación para publicar tu menú.');
       return;
     }
     if (!hasValidSlug) {
@@ -725,10 +731,6 @@ export function OnlineMenuPanel({
     </Modal>
   );
 
-  const isLocalServerConfigured = /^http:\/\/(localhost|127\.|192\.168\.|10\.|172\.)/i.test(
-    effectivePublishEndpointUrl
-  );
-
   return (
     <View style={styles.stack}>
       {/* Card 1: Clean Status & Primary Publish Action */}
@@ -879,8 +881,8 @@ export function OnlineMenuPanel({
               {publishing
                 ? 'Publicando...'
                 : !hasLicense
-                  ? 'Configurar licencia para publicar'
-                  : 'Publicar cambios en línea'}
+                  ? 'Activar menú digital'
+                  : 'Publicar cambios'}
             </Text>
           </Pressable>
 
@@ -996,11 +998,12 @@ export function OnlineMenuPanel({
           </View>
           <View style={styles.menuRowBody}>
             <Text style={[styles.menuRowTitle, { color: colors.ink }]}>
-              Licencia y servidor
+              Activación del menú
             </Text>
             <Text style={[styles.menuRowSub, { color: colors.inkSecondary }]} numberOfLines={2}>
-              {hasLicense ? 'Licencia configurada' : 'Pendiente de licencia'} ·{' '}
-              {isLocalServerConfigured ? 'Servidor local' : 'Nube (Cloudflare)'}
+              {hasLicense
+                ? `Activo · ${config.licenseKey.trim().toUpperCase()}`
+                : 'Ingresa tu código de activación para publicar en línea'}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.inkMuted} />
@@ -2462,25 +2465,60 @@ export function OnlineMenuPanel({
         </Pressable>
       )}
 
-      {/* SUB-MODAL 3: License & Server Connection */}
+      {/* SUB-MODAL 3: Clean Menu Activation Modal (support overrides collapsed) */}
       {renderModalShell(
         activeModal === 'CONNECTION',
-        'Licencia y servidor',
-        'La licencia protege tu almacenamiento gratuito en Cloudflare contra accesos no autorizados.',
+        'Activar menú digital',
+        'Ingresa tu código de activación para publicar tu carta y recibir pedidos.',
         <View style={styles.modalStack}>
+          <View
+            style={[
+              styles.activationBanner,
+              hasLicense
+                ? {
+                    backgroundColor: colors.successSoft,
+                    borderColor: colors.successBorder,
+                  }
+                : {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+            ]}>
+            {hasLicense ? (
+              <CheckCircle2 size={18} color={colors.success} />
+            ) : (
+              <KeyRound size={18} color={colors.primary} />
+            )}
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                style={[
+                  styles.activationBannerTitle,
+                  { color: hasLicense ? colors.success : colors.primary },
+                ]}>
+                {hasLicense ? 'Menú digital activado' : 'Listo para activar'}
+              </Text>
+              <Text style={[styles.activationBannerSub, { color: colors.inkSecondary }]}>
+                {hasLicense
+                  ? 'Ya puedes editar precios, fotos y promociones y tocar «Publicar cambios».'
+                  : 'Pega el código que recibiste por WhatsApp al contratar tu menú digital.'}
+              </Text>
+            </View>
+          </View>
+
           <View style={styles.field}>
             <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              Código de licencia
+              Código de activación
             </Text>
             <TextInput
               value={licenseKeyInput}
-              onChangeText={setLicenseKeyInput}
-              placeholder="Ej. COCINA-LOCAL-TEST-2026"
+              onChangeText={(txt) => setLicenseKeyInput(txt.toUpperCase())}
+              placeholder="Ej. COCINA-A7K9-M2P4"
               placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
+              autoCapitalize="characters"
               autoCorrect={false}
               style={[
                 styles.input,
+                styles.codeInput,
                 {
                   borderColor: colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
@@ -2489,105 +2527,133 @@ export function OnlineMenuPanel({
               ]}
             />
             <Text style={[styles.fieldHint, { color: colors.inkSecondary }]}>
-              Cada negocio recibe su propia clave ligada a su enlace (slug) con
-              límites de 120 productos y 10 publicaciones por día.
+              Este código queda ligado únicamente al enlace{' '}
+              <Text style={{ fontWeight: '800', color: colors.ink }}>
+                /{sanitizeMenuSlug(config.slug) || 'mi-negocio'}
+              </Text>
+              .
             </Text>
           </View>
 
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              URL pública del menú (Pages / dominio)
+          {/* Discreet collapsible section strictly for technical support */}
+          <Pressable
+            onPress={() => setShowAdvancedServer((prev) => !prev)}
+            style={styles.advancedToggle}>
+            <Text style={[styles.advancedToggleText, { color: colors.inkMuted }]}>
+              {showAdvancedServer
+                ? 'Ocultar configuración avanzada'
+                : 'Configuración avanzada (soporte)'}
             </Text>
-            <TextInput
-              value={publicBaseUrlInput}
-              onChangeText={setPublicBaseUrlInput}
-              placeholder={resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)}
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
+          </Pressable>
+
+          {showAdvancedServer ? (
+            <View
               style={[
-                styles.input,
+                styles.advancedBox,
                 {
-                  borderColor: colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={[styles.fieldLabel, { color: colors.ink }]}>
-              URL del servidor Worker (API)
-            </Text>
-            <TextInput
-              value={publishEndpointInput}
-              onChangeText={setPublishEndpointInput}
-              placeholder={resolveDefaultOnlineMenuApiUrl(detectedLocalHost)}
-              placeholderTextColor={colors.inkMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              style={[
-                styles.input,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                  color: colors.ink,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.optionRow}>
-            <Pressable
-              onPress={() => {
-                setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
-                setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
-                onToast(`Servidor local detectado (${detectedLocalHost}) aplicado`);
-              }}
-              style={[
-                styles.outlineBtn,
-                {
-                  borderColor: colors.primaryBorder,
-                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.border,
                 },
               ]}>
-              <Text style={[styles.outlineBtnText, { color: colors.primary }]}>
-                Usar servidor local ({detectedLocalHost})
-              </Text>
-            </Pressable>
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Dominio público del menú
+                </Text>
+                <TextInput
+                  value={publicBaseUrlInput}
+                  onChangeText={setPublicBaseUrlInput}
+                  placeholder={resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)}
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
 
-            <Pressable
-              onPress={() => {
-                setPublicBaseUrlInput(
-                  resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
-                );
-                setPublishEndpointInput(
-                  resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
-                );
-                onToast('URLs por defecto de entorno restauradas');
-              }}
-              style={[
-                styles.outlineBtn,
-                {
-                  borderColor: colors.borderStrong,
-                  backgroundColor: colors.surfaceSubtle,
-                },
-              ]}>
-              <Text style={[styles.outlineBtnText, { color: colors.inkSecondary }]}>
-                Usar entorno (.env)
-              </Text>
-            </Pressable>
-          </View>
+              <View style={styles.field}>
+                <Text style={[styles.fieldLabel, { color: colors.ink }]}>
+                  Servidor API de publicación
+                </Text>
+                <TextInput
+                  value={publishEndpointInput}
+                  onChangeText={setPublishEndpointInput}
+                  placeholder={resolveDefaultOnlineMenuApiUrl(detectedLocalHost)}
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  style={[
+                    styles.input,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                      color: colors.ink,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.optionRow}>
+                <Pressable
+                  onPress={() => {
+                    setPublicBaseUrlInput(
+                      resolveDefaultOnlineMenuBaseUrl(detectedLocalHost)
+                    );
+                    setPublishEndpointInput(
+                      resolveDefaultOnlineMenuApiUrl(detectedLocalHost)
+                    );
+                    onToast('Servidor predeterminado restaurado');
+                  }}
+                  style={[
+                    styles.outlineBtn,
+                    {
+                      borderColor: colors.borderStrong,
+                      backgroundColor: colors.surface,
+                    },
+                  ]}>
+                  <Text
+                    style={[styles.outlineBtnText, { color: colors.inkSecondary }]}>
+                    Restaurar predeterminado
+                  </Text>
+                </Pressable>
+                {__DEV__ ? (
+                  <Pressable
+                    onPress={() => {
+                      setPublicBaseUrlInput(`http://${detectedLocalHost}:4173`);
+                      setPublishEndpointInput(`http://${detectedLocalHost}:8788`);
+                      onToast(`Servidor local (${detectedLocalHost}) aplicado`);
+                    }}
+                    style={[
+                      styles.outlineBtn,
+                      {
+                        borderColor: colors.primaryBorder,
+                        backgroundColor: colors.primarySoft,
+                      },
+                    ]}>
+                    <Text
+                      style={[styles.outlineBtnText, { color: colors.primary }]}>
+                      Pruebas locales
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
         </View>,
         <Pressable
           onPress={handleSaveConnectionModal}
           style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
           <Save size={16} color="#FFFFFF" />
           <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-            Guardar conexión
+            Guardar código
           </Text>
         </Pressable>
       )}
@@ -3303,5 +3369,42 @@ const styles = StyleSheet.create({
   promoProductChipText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  activationBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+  },
+  activationBannerTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  activationBannerSub: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  codeInput: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  advancedToggle: {
+    alignSelf: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  advancedToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+  advancedBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 12,
   },
 });
