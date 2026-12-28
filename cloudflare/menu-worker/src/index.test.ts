@@ -108,6 +108,10 @@ class InMemoryR2 {
   } | null> {
     return this.objects.get(key) ?? null;
   }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
 }
 
 const WORKER_ORIGIN = 'https://menu.cocinapos.workers.dev';
@@ -653,6 +657,156 @@ describe('CocinaPOS Menu Worker', () => {
         `property="og:image" content="${WORKER_ORIGIN}/assets/demo/combo-3-tacos.jpg"`,
       );
       expect(html).toContain('name="theme-color" content="#C2410C"');
+    });
+
+    it('checks slug availability, blocks reserved/taken slugs, renames with 301 redirect preserving query params, and supports MENU_ROOT_DOMAIN subdomains', async () => {
+      const { env, kv, r2 } = createTestHarness({
+        MENU_ROOT_DOMAIN: 'cocinapos.mx',
+      });
+
+      await kv.put(
+        'license:KEY-A',
+        JSON.stringify({
+          licenseKey: 'KEY-A',
+          slug: 'tacos-uno',
+          active: true,
+          maxProducts: 120,
+          maxDailyPublishes: 10,
+          maxBytes: 500_000,
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        }),
+      );
+      await kv.put('slug:tacos-uno', 'KEY-A');
+      await kv.put(
+        'license:KEY-B',
+        JSON.stringify({
+          licenseKey: 'KEY-B',
+          slug: 'tacos-dos',
+          active: true,
+          maxProducts: 120,
+          maxDailyPublishes: 10,
+          maxBytes: 500_000,
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        }),
+      );
+      await kv.put('slug:tacos-dos', 'KEY-B');
+      await r2.put(
+        'web/index.html',
+        '<!DOCTYPE html><html><head><meta name="theme-color" content="#0F4C5C" /><meta name="description" content="Default" /><title>Menú digital — CocinaPOS</title></head><body>App</body></html>',
+      );
+      await r2.put(
+        'menus/tacos-uno.json',
+        JSON.stringify({
+          protocol: 'COCINA_WEB_MENU_V1',
+          slug: 'tacos-uno',
+          publishedAt: '2026-12-27T00:00:00.000Z',
+          store: {
+            name: 'Tacos Uno',
+            branchName: 'Centro',
+            enableWhatsappCart: true,
+            allowDeliveryOrders: true,
+          },
+          categories: [],
+          products: [],
+          modifierGroups: [],
+          diningOptions: [],
+        }),
+      );
+
+      // Reserved slug blocked
+      const reservedRes = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/slug-availability?slug=admin`),
+        env,
+      );
+      expect(await reservedRes.json()).toEqual({
+        ok: true,
+        slug: 'admin',
+        available: false,
+        reason: 'RESERVED',
+      });
+
+      // Taken slug blocked for another caller
+      const takenRes = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/slug-availability?slug=tacos-dos`, {
+          headers: { Authorization: 'Bearer KEY-A' },
+        }),
+        env,
+      );
+      expect(await takenRes.json()).toEqual({
+        ok: true,
+        slug: 'tacos-dos',
+        available: false,
+        reason: 'SLUG_TAKEN',
+      });
+
+      // Caller's own slug reports ownedByYou: true
+      const ownRes = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/slug-availability?slug=tacos-uno`, {
+          headers: { Authorization: 'Bearer KEY-A' },
+        }),
+        env,
+      );
+      expect(await ownRes.json()).toEqual({
+        ok: true,
+        slug: 'tacos-uno',
+        available: true,
+        ownedByYou: true,
+      });
+
+      // Self-service rename migrates snapshot and sets 301 redirect
+      const renameRes = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/license/slug`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer KEY-A',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ slug: 'tacos-nuevo' }),
+        }),
+        env,
+      );
+      expect(renameRes.status).toBe(200);
+      const renameBody = (await renameRes.json()) as {
+        slug: string;
+        publicUrl: string;
+        redirectCreated: boolean;
+        snapshotMigrated: boolean;
+      };
+      expect(renameBody.slug).toBe('tacos-nuevo');
+      expect(renameBody.publicUrl).toBe('https://tacos-nuevo.cocinapos.mx');
+      expect(renameBody.redirectCreated).toBe(true);
+      expect(renameBody.snapshotMigrated).toBe(true);
+
+      // Old subdomain URL redirects 301 preserving ?mesa= query param
+      const redirectRes = await worker.fetch(
+        new Request('https://tacos-uno.cocinapos.mx/?mesa=Mesa%204'),
+        env,
+      );
+      expect(redirectRes.status).toBe(301);
+      expect(redirectRes.headers.get('Location')).toBe(
+        'https://tacos-nuevo.cocinapos.mx/?mesa=Mesa%204',
+      );
+
+      // Old menu JSON API redirects 301 to new slug
+      const apiRedirectRes = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/menu/tacos-uno`),
+        env,
+      );
+      expect(apiRedirectRes.status).toBe(301);
+      expect(apiRedirectRes.headers.get('Location')).toBe(
+        `${WORKER_ORIGIN}/api/v1/menu/tacos-nuevo`,
+      );
+
+      // New subdomain serves OG metadata directly
+      const newSubRes = await worker.fetch(
+        new Request('https://tacos-nuevo.cocinapos.mx/'),
+        env,
+      );
+      expect(newSubRes.status).toBe(200);
+      const newHtml = await newSubRes.text();
+      expect(newHtml).toContain('property="og:url" content="https://tacos-nuevo.cocinapos.mx"');
     });
   });
 });

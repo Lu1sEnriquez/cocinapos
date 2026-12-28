@@ -11,6 +11,8 @@ export interface Env {
   MENU_BUCKET: R2Bucket;
   LICENSES_KV: KVNamespace;
   PUBLIC_MENU_BASE_URL?: string;
+  /** Optional custom root domain (e.g. "tudominio.com") to serve menus on `<slug>.<rootDomain>`. */
+  MENU_ROOT_DOMAIN?: string;
   ADMIN_SECRET?: string;
   ENABLE_ADMIN_UI?: string;
 }
@@ -217,6 +219,20 @@ type MediaExtension = 'jpg' | 'png' | 'webp';
 
 const PROTOCOL_VERSION = 'COCINA_WEB_MENU_V1';
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,47}$/;
+const RESERVED_SLUGS = new Set([
+  'admin',
+  'api',
+  'app',
+  'assets',
+  'cdn',
+  'demo',
+  'health',
+  'mail',
+  'menu',
+  'static',
+  'support',
+  'www',
+]);
 const DEFAULT_PUBLIC_BASE_URL = 'https://cocinapos-menu-worker.luis-lavz-2300.workers.dev';
 const DEFAULT_MAX_PRODUCTS = 120;
 const DEFAULT_MAX_DAILY_PUBLISHES = 10;
@@ -465,9 +481,40 @@ function etagMatches(ifNoneMatchHeader: string | null, currentEtag: string): boo
     .some((part) => part === '*' || normalizeEtag(part) === target);
 }
 
-function buildPublicUrl(baseUrl: string | undefined, slug: string): string {
+function normalizeRootDomain(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/^\.+|\.+$/g, '');
+}
+
+function buildPublicUrl(
+  baseUrl: string | undefined,
+  slug: string,
+  rootDomainRaw?: string,
+): string {
+  const rootDomain = normalizeRootDomain(rootDomainRaw);
+  if (rootDomain) {
+    return `https://${slug}.${rootDomain}`;
+  }
   const normalizedBase = (baseUrl || DEFAULT_PUBLIC_BASE_URL).trim().replace(/\/+$/, '');
   return `${normalizedBase}/${slug}`;
+}
+
+function extractSlugFromHostname(hostname: string, rootDomainRaw?: string): string {
+  const rootDomain = normalizeRootDomain(rootDomainRaw);
+  if (!rootDomain) return '';
+  const cleanHost = hostname.trim().toLowerCase();
+  const suffix = `.${rootDomain}`;
+  if (!cleanHost.endsWith(suffix)) return '';
+  const sub = cleanHost.slice(0, cleanHost.length - suffix.length);
+  if (!sub || sub.includes('.') || RESERVED_SLUGS.has(sub) || !SLUG_REGEX.test(sub)) {
+    return '';
+  }
+  return sub;
 }
 
 function matchesImageMagicBytes(binary: Uint8Array, ext: MediaExtension): boolean {
@@ -658,6 +705,19 @@ async function handleGetMenu(request: Request, env: Env, rawSlug: string): Promi
 
   const object = await env.MENU_BUCKET.get(`menus/${slug}.json`);
   if (!object) {
+    const redirectedSlug = (await env.LICENSES_KV.get(`redirect:${slug}`))?.trim().toLowerCase();
+    if (redirectedSlug && redirectedSlug !== slug && SLUG_REGEX.test(redirectedSlug)) {
+      const targetUrl = new URL(`/api/v1/menu/${redirectedSlug}`, request.url);
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: targetUrl.toString(),
+          'Cache-Control': 'public, max-age=300',
+          ...SECURITY_HEADERS,
+          ...PUBLIC_CORS_HEADERS,
+        },
+      });
+    }
     return errorResponse(
       404,
       'MENU_NOT_FOUND',
@@ -686,6 +746,193 @@ async function handleGetMenu(request: Request, env: Env, rawSlug: string): Promi
   return new Response(object.body, {
     status: 200,
     headers: responseHeaders,
+  });
+}
+
+async function handleCheckSlugAvailability(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const slug = (url.searchParams.get('slug') || '').trim().toLowerCase();
+
+  if (!SLUG_REGEX.test(slug)) {
+    return jsonResponse(
+      { ok: true, slug, available: false, reason: 'INVALID_SLUG' },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  if (RESERVED_SLUGS.has(slug)) {
+    return jsonResponse(
+      { ok: true, slug, available: false, reason: 'RESERVED' },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const callerKey = extractLicenseKey(request) ?? '';
+  const conflictingOwner = await findConflictingSlugOwner(env, slug, callerKey);
+
+  if (conflictingOwner) {
+    return jsonResponse(
+      { ok: true, slug, available: false, reason: 'SLUG_TAKEN' },
+      200,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  let ownedByYou = false;
+  if (callerKey) {
+    const callerLicense = await env.LICENSES_KV.get<LicenseRecord>(`license:${callerKey}`, 'json');
+    if (callerLicense && callerLicense.slug === slug) {
+      ownedByYou = true;
+    }
+  }
+
+  return jsonResponse(
+    { ok: true, slug, available: true, ...(ownedByYou ? { ownedByYou: true } : {}) },
+    200,
+    { 'Cache-Control': 'no-store' },
+  );
+}
+
+async function handleRenameLicenseSlug(request: Request, env: Env): Promise<Response> {
+  const licenseKey = extractLicenseKey(request);
+  if (!licenseKey) {
+    return errorResponse(
+      401,
+      'MISSING_LICENSE',
+      'Falta la clave de licencia en la solicitud.',
+    );
+  }
+
+  const maskedKey = maskLicenseKey(licenseKey);
+  const license = await env.LICENSES_KV.get<LicenseRecord>(`license:${licenseKey}`, 'json');
+  if (!license) {
+    return errorResponse(401, 'INVALID_LICENSE', 'La clave de licencia no es válida.');
+  }
+  if (!license.active) {
+    return errorResponse(
+      403,
+      'LICENSE_INACTIVE',
+      'Esta licencia está desactivada.',
+    );
+  }
+
+  let parsedBody: unknown;
+  try {
+    parsedBody = await request.json();
+  } catch {
+    return errorResponse(400, 'INVALID_JSON', 'El cuerpo de la solicitud no es JSON válido.');
+  }
+  if (!isRecord(parsedBody) || typeof parsedBody.slug !== 'string') {
+    return errorResponse(400, 'INVALID_BODY', 'Debes enviar el nuevo enlace (slug).');
+  }
+
+  const newSlug = parsedBody.slug.trim().toLowerCase();
+  if (!SLUG_REGEX.test(newSlug)) {
+    return errorResponse(
+      400,
+      'INVALID_SLUG',
+      'El slug debe usar solo letras minúsculas, números y guiones (2 a 48 caracteres).',
+    );
+  }
+  if (RESERVED_SLUGS.has(newSlug)) {
+    return errorResponse(
+      400,
+      'RESERVED_SLUG',
+      'Ese enlace está reservado por el sistema. Elige otro nombre.',
+    );
+  }
+
+  const previousSlug = license.slug;
+  const publicUrl = buildPublicUrl(env.PUBLIC_MENU_BASE_URL, newSlug, env.MENU_ROOT_DOMAIN);
+
+  if (newSlug === previousSlug) {
+    return jsonResponse({
+      ok: true,
+      slug: newSlug,
+      previousSlug,
+      publicUrl,
+      changed: false,
+      redirectCreated: false,
+    });
+  }
+
+  const conflictingOwner = await findConflictingSlugOwner(env, newSlug, licenseKey);
+  if (conflictingOwner) {
+    return errorResponse(
+      409,
+      'SLUG_TAKEN',
+      `El enlace "${newSlug}" ya está ocupado por otro negocio. Elige otro nombre.`,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedRecord: LicenseRecord = {
+    ...license,
+    slug: newSlug,
+    updatedAt: nowIso,
+  };
+
+  await env.LICENSES_KV.put(`license:${licenseKey}`, JSON.stringify(updatedRecord));
+  await env.LICENSES_KV.put(`slug:${newSlug}`, licenseKey);
+  await env.LICENSES_KV.delete(`redirect:${newSlug}`);
+
+  // Leave a 301 redirect from the previous slug so QR codes and SEO links keep working
+  const previousOwner = await env.LICENSES_KV.get(`slug:${previousSlug}`);
+  if (previousOwner === licenseKey) {
+    await env.LICENSES_KV.delete(`slug:${previousSlug}`);
+  }
+  await env.LICENSES_KV.put(`redirect:${previousSlug}`, newSlug);
+
+  // Move existing R2 snapshot to the new slug so the menu stays live immediately
+  let snapshotMigrated = false;
+  const oldMenuObj = await env.MENU_BUCKET.get(`menus/${previousSlug}.json`);
+  if (oldMenuObj) {
+    try {
+      const oldSnapshot = await readR2ObjectJson<OnlineMenuSnapshot>(oldMenuObj);
+      const migratedSnapshot: OnlineMenuSnapshot = {
+        ...oldSnapshot,
+        slug: newSlug,
+      };
+      await env.MENU_BUCKET.put(
+        `menus/${newSlug}.json`,
+        JSON.stringify(migratedSnapshot),
+        {
+          httpMetadata: {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: MENU_CACHE_CONTROL,
+          },
+          customMetadata: {
+            slug: newSlug,
+            publishedAt: migratedSnapshot.publishedAt || nowIso,
+          },
+        },
+      );
+      if (typeof env.MENU_BUCKET.delete === 'function') {
+        await env.MENU_BUCKET.delete(`menus/${previousSlug}.json`);
+      }
+      snapshotMigrated = true;
+    } catch {
+      // Keep going even if old snapshot cannot be parsed; next publish will populate it
+    }
+  }
+
+  logEvent('license.slug_renamed', {
+    licenseKeyMasked: maskedKey,
+    previousSlug,
+    newSlug,
+    snapshotMigrated,
+  });
+
+  return jsonResponse({
+    ok: true,
+    slug: newSlug,
+    previousSlug,
+    publicUrl,
+    changed: true,
+    redirectCreated: true,
+    snapshotMigrated,
   });
 }
 
@@ -858,7 +1105,7 @@ async function handlePublish(request: Request, env: Env): Promise<Response> {
   });
 
   const remainingToday = Math.max(0, maxDailyPublishes - nextCount);
-  const publicUrl = buildPublicUrl(env.PUBLIC_MENU_BASE_URL, rawSlug);
+  const publicUrl = buildPublicUrl(env.PUBLIC_MENU_BASE_URL, rawSlug, env.MENU_ROOT_DOMAIN);
 
   logEvent('publish.succeeded', {
     licenseKeyMasked: maskedKey,
@@ -1009,7 +1256,9 @@ async function handleUpsertLicense(request: Request, env: Env): Promise<Response
     if (previousOwner === licenseKey) {
       await env.LICENSES_KV.delete(`slug:${existing.slug}`);
     }
+    await env.LICENSES_KV.put(`redirect:${existing.slug}`, slug);
   }
+  await env.LICENSES_KV.delete(`redirect:${slug}`);
 
   const resolvedMaxDailyMediaUploads =
     input.maxDailyMediaUploads ?? existing?.maxDailyMediaUploads;
@@ -1457,13 +1706,16 @@ async function handleServeMenuIndexHtml(
   if (!indexObj) return null;
 
   const url = new URL(request.url);
+  const hostSlug = extractSlugFromHostname(url.hostname, env.MENU_ROOT_DOMAIN);
   const firstSegment = pathname.split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
   const querySlug = (url.searchParams.get('slug') || '').trim().toLowerCase();
-  const slug = SLUG_REGEX.test(firstSegment) && firstSegment !== 'demo'
-    ? firstSegment
-    : SLUG_REGEX.test(querySlug)
-      ? querySlug
-      : '';
+  const slug = hostSlug
+    ? hostSlug
+    : SLUG_REGEX.test(firstSegment) && firstSegment !== 'demo'
+      ? firstSegment
+      : SLUG_REGEX.test(querySlug)
+        ? querySlug
+        : '';
 
   if (!slug) {
     return new Response(indexObj.body, {
@@ -1483,6 +1735,22 @@ async function handleServeMenuIndexHtml(
   ]);
 
   if (!menuObj) {
+    const redirectedSlug = (await env.LICENSES_KV.get(`redirect:${slug}`))?.trim().toLowerCase();
+    if (redirectedSlug && redirectedSlug !== slug && SLUG_REGEX.test(redirectedSlug)) {
+      const rootDomain = normalizeRootDomain(env.MENU_ROOT_DOMAIN);
+      const targetUrl = rootDomain
+        ? new URL(`${pathname === `/${slug}` ? '/' : pathname}${url.search}`, `https://${redirectedSlug}.${rootDomain}`)
+        : new URL(`/${redirectedSlug}${url.search}`, url.origin);
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: targetUrl.toString(),
+          'Cache-Control': 'public, max-age=300',
+          ...SECURITY_HEADERS,
+          ...PUBLIC_CORS_HEADERS,
+        },
+      });
+    }
     return new Response(html, {
       status: 200,
       headers: {
@@ -1514,7 +1782,7 @@ async function handleServeMenuIndexHtml(
         resolveAbsoluteOgImageUrl(store.heroBannerUrl, origin) ||
         resolveAbsoluteOgImageUrl(store.logoUrl, origin) ||
         resolveAbsoluteOgImageUrl(firstProductImg, origin);
-      const canonicalUrl = `${origin}/${slug}`;
+      const canonicalUrl = buildPublicUrl(url.origin, slug, env.MENU_ROOT_DOMAIN);
       const themeColor =
         typeof store.customPrimaryColor === 'string' && /^#[0-9a-f]{3,6}$/i.test(store.customPrimaryColor)
           ? store.customPrimaryColor
@@ -1610,6 +1878,14 @@ export default {
 
     if (request.method === 'POST' && pathname === '/api/v1/publish') {
       return handlePublish(request, env);
+    }
+
+    if (request.method === 'GET' && pathname === '/api/v1/slug-availability') {
+      return handleCheckSlugAvailability(request, env);
+    }
+
+    if (request.method === 'POST' && pathname === '/api/v1/license/slug') {
+      return handleRenameLicenseSlug(request, env);
     }
 
     if (request.method === 'POST' && pathname === '/api/v1/media') {

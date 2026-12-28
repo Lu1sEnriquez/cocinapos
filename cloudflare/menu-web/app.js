@@ -1027,10 +1027,24 @@
       .replace(/\/.*$/, '');
     if (rootDomain && hostname.endsWith('.' + rootDomain)) {
       var subdomain = hostname.slice(0, hostname.length - rootDomain.length - 1);
+      var reservedSubs = [
+        'www',
+        'api',
+        'admin',
+        'app',
+        'assets',
+        'cdn',
+        'demo',
+        'health',
+        'mail',
+        'menu',
+        'static',
+        'support',
+      ];
       if (
         subdomain &&
-        subdomain !== 'www' &&
-        subdomain !== 'api' &&
+        subdomain.indexOf('.') === -1 &&
+        reservedSubs.indexOf(subdomain) === -1 &&
         SLUG_REGEX.test(subdomain)
       ) {
         return { mode: 'remote', slug: subdomain };
