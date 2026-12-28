@@ -402,3 +402,171 @@ export async function uploadCatalogInlineMediaToCloud(
 
   return { overrides, uploadedCount, cachedCount, failedCount };
 }
+
+export type CheckSlugAvailabilityResult =
+  | {
+      ok: true;
+      slug: string;
+      available: boolean;
+      reason?: 'INVALID_SLUG' | 'RESERVED' | 'SLUG_TAKEN';
+      ownedByYou?: boolean;
+    }
+  | { ok: false; error: string; code?: string };
+
+export async function checkOnlineMenuSlugAvailability(params: {
+  endpointBaseUrl: string;
+  slug: string;
+  licenseKey?: string;
+  timeoutMs?: number;
+}): Promise<CheckSlugAvailabilityResult> {
+  const cleanSlug = sanitizeMenuSlug(params.slug);
+  const cleanBase = params.endpointBaseUrl.trim().replace(/\/+$/, '');
+  if (!isValidHttpUrl(cleanBase)) {
+    return { ok: false, error: 'Servidor de menú inválido.', code: 'INVALID_ENDPOINT' };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), params.timeoutMs ?? 8_000);
+  try {
+    const headers: Record<string, string> = {};
+    if (params.licenseKey?.trim()) {
+      headers.Authorization = `Bearer ${params.licenseKey.trim()}`;
+    }
+    const response = await fetch(
+      `${cleanBase}/api/v1/slug-availability?slug=${encodeURIComponent(cleanSlug)}`,
+      { method: 'GET', headers, signal: controller.signal }
+    );
+    if (response.status === 404) {
+      return {
+        ok: false,
+        error: 'El servidor aún no tiene activa la verificación de enlaces.',
+        code: 'ENDPOINT_UNAVAILABLE',
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: 'No se pudo verificar disponibilidad del enlace.',
+        code: `HTTP_${response.status}`,
+      };
+    }
+    const data = (await response.json()) as {
+      slug?: string;
+      available?: boolean;
+      reason?: 'INVALID_SLUG' | 'RESERVED' | 'SLUG_TAKEN';
+      ownedByYou?: boolean;
+    };
+    return {
+      ok: true,
+      slug: typeof data.slug === 'string' ? data.slug : cleanSlug,
+      available: Boolean(data.available),
+      ...(data.reason ? { reason: data.reason } : {}),
+      ...(data.ownedByYou ? { ownedByYou: true } : {}),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sin conexión para verificar el enlace.',
+      code: 'NETWORK_ERROR',
+    };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+export type RenameOnlineMenuSlugResult =
+  | {
+      ok: true;
+      slug: string;
+      previousSlug: string;
+      publicUrl: string;
+      changed: boolean;
+      redirectCreated: boolean;
+    }
+  | { ok: false; error: string; code?: string };
+
+export async function renameOnlineMenuSlug(params: {
+  endpointBaseUrl: string;
+  licenseKey: string;
+  slug: string;
+  timeoutMs?: number;
+}): Promise<RenameOnlineMenuSlugResult> {
+  const trimmedLicense = params.licenseKey.trim();
+  const cleanSlug = sanitizeMenuSlug(params.slug);
+  const cleanBase = params.endpointBaseUrl.trim().replace(/\/+$/, '');
+  if (!trimmedLicense) {
+    return { ok: false, error: 'Falta tu código de licencia.', code: 'MISSING_LICENSE' };
+  }
+  if (!cleanSlug) {
+    return { ok: false, error: 'Elige un enlace válido.', code: 'INVALID_SLUG' };
+  }
+  if (!isValidHttpUrl(cleanBase)) {
+    return { ok: false, error: 'Servidor de menú inválido.', code: 'INVALID_ENDPOINT' };
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), params.timeoutMs ?? DEFAULT_PUBLISH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${cleanBase}/api/v1/license/slug`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${trimmedLicense}`,
+      },
+      body: JSON.stringify({ slug: cleanSlug }),
+      signal: controller.signal,
+    });
+    let body: {
+      slug?: string;
+      previousSlug?: string;
+      publicUrl?: string;
+      changed?: boolean;
+      redirectCreated?: boolean;
+      error?: string;
+      code?: string;
+    } = {};
+    try {
+      body = (await response.json()) as typeof body;
+    } catch {
+      body = {};
+    }
+
+    if (response.status === 404) {
+      return {
+        ok: false,
+        error:
+          'Para cambiar el enlace de una licencia activa necesitas actualizar el Worker (npx wrangler deploy).',
+        code: 'ENDPOINT_UNAVAILABLE',
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        error:
+          body.error?.trim() ||
+          (response.status === 409
+            ? 'Ese enlace ya está ocupado por otro negocio.'
+            : 'No se pudo cambiar el enlace en el servidor.'),
+        code: body.code ?? `HTTP_${response.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      slug: body.slug ?? cleanSlug,
+      previousSlug: body.previousSlug ?? '',
+      publicUrl:
+        body.publicUrl ?? buildPublicMenuUrl(DEFAULT_ONLINE_MENU_BASE_URL, body.slug ?? cleanSlug),
+      changed: Boolean(body.changed),
+      redirectCreated: Boolean(body.redirectCreated),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'No se pudo conectar con el servidor para cambiar el enlace.',
+      code: 'NETWORK_ERROR',
+    };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}

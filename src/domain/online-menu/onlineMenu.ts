@@ -1112,6 +1112,21 @@ function sanitizeImageForPublicWeb(
   return { url: null, skipped: true };
 }
 
+export const RESERVED_MENU_SLUGS = new Set([
+  'admin',
+  'api',
+  'app',
+  'assets',
+  'cdn',
+  'demo',
+  'health',
+  'mail',
+  'menu',
+  'static',
+  'support',
+  'www',
+]);
+
 export function sanitizeMenuSlug(raw: string): string {
   const normalized = raw
     .trim()
@@ -1125,6 +1140,23 @@ export function sanitizeMenuSlug(raw: string): string {
     .replace(/-+$/g, '');
 
   return normalized;
+}
+
+export type MenuSlugValidationReason = 'INVALID_SLUG' | 'RESERVED';
+
+export function validateMenuSlug(raw: string): {
+  ok: boolean;
+  slug: string;
+  reason?: MenuSlugValidationReason;
+} {
+  const slug = sanitizeMenuSlug(raw);
+  if (!/^[a-z0-9][a-z0-9-]{1,47}$/.test(slug)) {
+    return { ok: false, slug, reason: 'INVALID_SLUG' };
+  }
+  if (RESERVED_MENU_SLUGS.has(slug)) {
+    return { ok: false, slug, reason: 'RESERVED' };
+  }
+  return { ok: true, slug };
 }
 
 export interface WhatsappCountryOption {
@@ -1562,17 +1594,42 @@ export function resolveReceiptOnlineMenuQrUrl(params: {
   );
 }
 
+export function isSubdomainMenuModeEnabled(): boolean {
+  const flag = (process.env.EXPO_PUBLIC_ONLINE_MENU_SUBDOMAIN_MODE ?? '')
+    .trim()
+    .toLowerCase();
+  return flag === 'true' || flag === '1';
+}
+
 export function buildPublicMenuUrl(
   baseUrl: string,
   slug: string,
-  tableName?: string | null
+  tableName?: string | null,
+  useSubdomain: boolean = isSubdomainMenuModeEnabled()
 ): string {
   const cleanBase = (baseUrl.trim() || DEFAULT_ONLINE_MENU_BASE_URL).replace(
     /\/+$/,
     ''
   );
   const cleanSlug = sanitizeMenuSlug(slug);
-  const basePath = cleanSlug ? `${cleanBase}/${cleanSlug}` : cleanBase;
+  let basePath = cleanSlug ? `${cleanBase}/${cleanSlug}` : cleanBase;
+
+  if (useSubdomain && cleanSlug) {
+    const match = cleanBase.match(/^(https?:\/\/)([^/]+)$/i);
+    if (match) {
+      const protocol = match[1];
+      const host = match[2].toLowerCase().replace(/^www\./, '');
+      const isWorkersOrLocal =
+        host.endsWith('.workers.dev') ||
+        host.startsWith('localhost') ||
+        host.startsWith('127.0.0.1') ||
+        /^\d+\.\d+\.\d+\.\d+/.test(host);
+      if (!isWorkersOrLocal) {
+        basePath = `${protocol}${cleanSlug}.${host}`;
+      }
+    }
+  }
+
   const trimmedTable = tableName?.trim();
   if (!trimmedTable) {
     return basePath;

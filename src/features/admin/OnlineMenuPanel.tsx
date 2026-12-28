@@ -31,6 +31,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   Modal,
   Platform,
@@ -44,6 +45,10 @@ import {
   View,
 } from 'react-native';
 import { Switch } from 'react-native-paper';
+import {
+  checkOnlineMenuSlugAvailability,
+  renameOnlineMenuSlug,
+} from '@/data/online-menu/onlineMenuClient';
 import type { StoreProfile } from '@/data/repository';
 import type {
   SeedDiningTable,
@@ -73,6 +78,7 @@ import {
   sanitizeMenuSlug,
   sanitizeOptionalCoord,
   sanitizeWhatsappPhone,
+  validateMenuSlug,
   type OnlineMenuBankTransferInfo,
   type OnlineMenuConfig,
   type OnlineMenuCoupon,
@@ -193,6 +199,13 @@ export function OnlineMenuPanel({
 
   // Sub-modal 1: Slug & WhatsApp order channels draft
   const [slugInput, setSlugInput] = useState(config.slug);
+  const [slugRemoteCheck, setSlugRemoteCheck] = useState<{
+    slug: string;
+    status: 'AVAILABLE' | 'TAKEN' | 'RESERVED' | 'OWNED' | 'UNAVAILABLE';
+    message?: string;
+  } | null>(null);
+  const [slugChecking, setSlugChecking] = useState(false);
+  const [savingDataModal, setSavingDataModal] = useState(false);
   const [whatsappInput, setWhatsappInput] = useState(config.whatsappPhone);
   const [enableWhatsappCart, setEnableWhatsappCart] = useState(
     config.enableWhatsappCart
@@ -399,12 +412,128 @@ export function OnlineMenuPanel({
 
   const openDataModal = () => {
     setSlugInput(config.slug);
+    setSlugRemoteCheck(null);
+    setSlugChecking(false);
     setWhatsappInput(config.whatsappPhone);
     setEnableWhatsappCart(config.enableWhatsappCart);
     setAllowDeliveryOrders(config.allowDeliveryOrders);
     setAllowTableWhatsappOrders(Boolean(config.allowTableWhatsappOrders));
     setActiveModal('DATA');
   };
+
+  const slugDraftValidation = useMemo(
+    () => validateMenuSlug(slugInput),
+    [slugInput]
+  );
+
+  const currentSavedSlug = useMemo(
+    () => sanitizeMenuSlug(config.slug),
+    [config.slug]
+  );
+
+  const slugChangedFromSaved =
+    slugDraftValidation.ok &&
+    Boolean(currentSavedSlug) &&
+    slugDraftValidation.slug !== currentSavedSlug;
+
+  // Debounced server-side slug availability check (async callback only, React 19 safe)
+  useEffect(() => {
+    if (activeModal !== 'DATA' || !slugDraftValidation.ok) return;
+    if (!slugChangedFromSaved) return;
+    const candidate = slugDraftValidation.slug;
+    let cancelled = false;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      setSlugChecking(true);
+      void checkOnlineMenuSlugAvailability({
+        endpointBaseUrl: effectivePublishEndpointUrl,
+        slug: candidate,
+        licenseKey: config.licenseKey,
+      }).then((res) => {
+        if (cancelled) return;
+        setSlugChecking(false);
+        if (!res.ok) {
+          setSlugRemoteCheck({
+            slug: candidate,
+            status: 'UNAVAILABLE',
+            message: res.error,
+          });
+          return;
+        }
+        if (res.ownedByYou) {
+          setSlugRemoteCheck({ slug: candidate, status: 'OWNED' });
+          return;
+        }
+        if (res.available) {
+          setSlugRemoteCheck({ slug: candidate, status: 'AVAILABLE' });
+          return;
+        }
+        setSlugRemoteCheck({
+          slug: candidate,
+          status: res.reason === 'RESERVED' ? 'RESERVED' : 'TAKEN',
+        });
+      });
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    activeModal,
+    slugDraftValidation.ok,
+    slugDraftValidation.slug,
+    slugChangedFromSaved,
+    effectivePublishEndpointUrl,
+    config.licenseKey,
+  ]);
+
+  const effectiveSlugCheck = useMemo(() => {
+    if (!slugDraftValidation.ok) {
+      return {
+        state: slugDraftValidation.reason === 'RESERVED' ? 'RESERVED' : 'INVALID',
+        label:
+          slugDraftValidation.reason === 'RESERVED'
+            ? 'Este enlace está reservado por el sistema.'
+            : 'Usa entre 2 y 48 caracteres (minúsculas, números y guiones).',
+      } as const;
+    }
+    if (!slugChangedFromSaved) {
+      return {
+        state: 'CURRENT',
+        label: 'Es tu enlace actual.',
+      } as const;
+    }
+    if (slugChecking || slugRemoteCheck?.slug !== slugDraftValidation.slug) {
+      return {
+        state: 'CHECKING',
+        label: 'Verificando disponibilidad...',
+      } as const;
+    }
+    if (slugRemoteCheck.status === 'AVAILABLE' || slugRemoteCheck.status === 'OWNED') {
+      return {
+        state: 'AVAILABLE',
+        label: 'Disponible para usar.',
+      } as const;
+    }
+    if (slugRemoteCheck.status === 'RESERVED') {
+      return {
+        state: 'RESERVED',
+        label: 'Este enlace está reservado por el sistema.',
+      } as const;
+    }
+    if (slugRemoteCheck.status === 'TAKEN') {
+      return {
+        state: 'TAKEN',
+        label: 'No disponible — otro negocio ya usa este enlace.',
+      } as const;
+    }
+    return {
+      state: 'UNAVAILABLE',
+      label: slugRemoteCheck.message || 'No se pudo verificar disponibilidad ahora.',
+    } as const;
+  }, [slugDraftValidation, slugChangedFromSaved, slugChecking, slugRemoteCheck]);
 
   const openOperationsModal = () => {
     setScheduleDraft(mergeOnlineMenuSchedule(config.schedule));
@@ -570,21 +699,100 @@ export function OnlineMenuPanel({
     setActiveModal('CONNECTION');
   };
 
-  const handleSaveDataModal = () => {
-    const cleanSlug = sanitizeMenuSlug(slugInput);
-    if (!cleanSlug) {
-      onToast('Escribe un enlace (slug) válido para tu negocio.');
+  const commitDataModalChanges = async (cleanSlug: string, didChangeSlug: boolean) => {
+    const waClean = sanitizeWhatsappPhone(whatsappInput);
+    const shouldRenameOnServer = didChangeSlug && hasLicense;
+
+    if (shouldRenameOnServer) {
+      setSavingDataModal(true);
+      try {
+        const res = await renameOnlineMenuSlug({
+          endpointBaseUrl: effectivePublishEndpointUrl,
+          licenseKey: config.licenseKey,
+          slug: cleanSlug,
+        });
+        if (!res.ok) {
+          onToast(res.error);
+          return;
+        }
+        onSaveConfig({
+          slug: res.slug,
+          whatsappPhone: waClean,
+          enableWhatsappCart,
+          allowDeliveryOrders,
+          allowTableWhatsappOrders,
+          ...(config.lastPublishedAt ? { lastPublishedUrl: res.publicUrl } : {}),
+        });
+        setActiveModal('NONE');
+        onToast(
+          res.redirectCreated
+            ? `Enlace actualizado a /${res.slug} (con redirección desde /${res.previousSlug})`
+            : `Enlace actualizado a /${res.slug}`
+        );
+      } finally {
+        setSavingDataModal(false);
+      }
       return;
     }
+
     onSaveConfig({
       slug: cleanSlug,
-      whatsappPhone: sanitizeWhatsappPhone(whatsappInput),
+      whatsappPhone: waClean,
       enableWhatsappCart,
       allowDeliveryOrders,
       allowTableWhatsappOrders,
     });
     setActiveModal('NONE');
     onToast('Enlace y pedidos por WhatsApp guardados');
+  };
+
+  const handleSaveDataModal = () => {
+    if (savingDataModal) return;
+    if (!slugDraftValidation.ok) {
+      onToast(
+        slugDraftValidation.reason === 'RESERVED'
+          ? 'Ese enlace está reservado por el sistema. Elige otro.'
+          : 'Escribe un enlace (slug) válido de 2 a 48 caracteres.'
+      );
+      return;
+    }
+    const cleanSlug = slugDraftValidation.slug;
+
+    if (
+      slugChangedFromSaved &&
+      (effectiveSlugCheck.state === 'TAKEN' ||
+        effectiveSlugCheck.state === 'RESERVED')
+    ) {
+      onToast('Ese enlace no está disponible. Elige otro nombre.');
+      return;
+    }
+
+    if (slugChangedFromSaved && (hasLicense || Boolean(config.lastPublishedAt))) {
+      const warningMsg = `Vas a cambiar tu enlace de /${currentSavedSlug} a /${cleanSlug}.\n\nEsto puede afectar el SEO en Google, vistas previas compartidas en redes y códigos QR impresos (aunque intentaremos redirigir automáticamente el enlace anterior).`;
+      if (Platform.OS === 'web') {
+        const confirmed =
+          typeof window !== 'undefined' && typeof window.confirm === 'function'
+            ? window.confirm(warningMsg)
+            : true;
+        if (confirmed) {
+          void commitDataModalChanges(cleanSlug, true);
+        }
+        return;
+      }
+      Alert.alert('¿Cambiar enlace del negocio?', warningMsg, [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Sí, cambiar',
+          style: 'destructive',
+          onPress: () => {
+            void commitDataModalChanges(cleanSlug, true);
+          },
+        },
+      ]);
+      return;
+    }
+
+    void commitDataModalChanges(cleanSlug, slugChangedFromSaved);
   };
 
   const handleSaveQrModal = () => {
@@ -1033,21 +1241,26 @@ export function OnlineMenuPanel({
           </View>
 
           <View style={styles.slugStripRow}>
-            <View
+            <Pressable
+              onPress={openDataModal}
               style={[
                 styles.slugChip,
                 {
                   backgroundColor: colors.surface,
                   borderColor: colors.borderStrong,
                 },
-              ]}>
+              ]}
+              accessibilityLabel="Ver o editar enlace del menú">
               <Globe size={13} color={colors.primary} />
               <Text
                 style={[styles.slugChipText, { color: colors.ink }]}
                 numberOfLines={1}>
                 {shortPublicPath}
               </Text>
-            </View>
+              <Text style={[styles.slugEditMini, { color: colors.primary }]}>
+                Editar
+              </Text>
+            </Pressable>
             <Pressable
               onPress={() => void handleCopyMenuLink(undefined, 'CARD')}
               style={({ pressed }) => [
@@ -1503,7 +1716,7 @@ export function OnlineMenuPanel({
             </Text>
             <TextInput
               value={slugInput}
-              onChangeText={setSlugInput}
+              onChangeText={(txt) => setSlugInput(txt.toLowerCase())}
               onBlur={() => {
                 const clean = sanitizeMenuSlug(slugInput);
                 if (clean) setSlugInput(clean);
@@ -1515,18 +1728,63 @@ export function OnlineMenuPanel({
               style={[
                 styles.input,
                 {
-                  borderColor: colors.borderStrong,
+                  borderColor:
+                    effectiveSlugCheck.state === 'TAKEN' ||
+                    effectiveSlugCheck.state === 'RESERVED' ||
+                    effectiveSlugCheck.state === 'INVALID'
+                      ? colors.danger
+                      : effectiveSlugCheck.state === 'AVAILABLE'
+                        ? colors.success
+                        : colors.borderStrong,
                   backgroundColor: colors.surfaceSubtle,
                   color: colors.ink,
                 },
               ]}
             />
+            <View style={styles.slugStatusRow}>
+              {effectiveSlugCheck.state === 'CHECKING' ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : null}
+              <Text
+                style={[
+                  styles.fieldHint,
+                  {
+                    color:
+                      effectiveSlugCheck.state === 'TAKEN' ||
+                      effectiveSlugCheck.state === 'RESERVED' ||
+                      effectiveSlugCheck.state === 'INVALID'
+                        ? colors.danger
+                        : effectiveSlugCheck.state === 'AVAILABLE'
+                          ? colors.success
+                          : colors.inkSecondary,
+                  },
+                ]}>
+                {effectiveSlugCheck.label}
+              </Text>
+            </View>
             <Text style={[styles.fieldHint, { color: colors.primary }]}>
               {buildPublicMenuUrl(
                 effectivePublicBaseUrl,
                 sanitizeMenuSlug(slugInput) || 'mi-negocio'
               )}
             </Text>
+            {slugChangedFromSaved && (hasLicense || Boolean(config.lastPublishedAt)) ? (
+              <View
+                style={[
+                  styles.slugWarnBox,
+                  {
+                    backgroundColor: colors.warningSoft ?? '#FEF3C7',
+                    borderColor: colors.warningBorder ?? '#F59E0B',
+                  },
+                ]}>
+                <AlertTriangle size={15} color={colors.warning ?? '#B45309'} />
+                <Text style={[styles.slugWarnText, { color: colors.ink }]}>
+                  Cambiar este enlace afecta tu posicionamiento en Google (SEO),
+                  enlaces compartidos y códigos QR impresos. Al confirmar, se
+                  activará una redirección automática desde /{currentSavedSlug}.
+                </Text>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.field}>
@@ -1625,10 +1883,33 @@ export function OnlineMenuPanel({
         </View>,
         <Pressable
           onPress={handleSaveDataModal}
-          style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]}>
-          <Save size={16} color="#FFFFFF" />
+          disabled={
+            savingDataModal ||
+            effectiveSlugCheck.state === 'TAKEN' ||
+            effectiveSlugCheck.state === 'RESERVED' ||
+            effectiveSlugCheck.state === 'INVALID'
+          }
+          style={[
+            styles.primaryBtn,
+            {
+              flex: 1,
+              backgroundColor: colors.primary,
+              opacity:
+                savingDataModal ||
+                effectiveSlugCheck.state === 'TAKEN' ||
+                effectiveSlugCheck.state === 'RESERVED' ||
+                effectiveSlugCheck.state === 'INVALID'
+                  ? 0.55
+                  : 1,
+            },
+          ]}>
+          {savingDataModal ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Save size={16} color="#FFFFFF" />
+          )}
           <Text style={[styles.primaryBtnText, { color: '#FFFFFF' }]}>
-            Guardar cambios
+            {savingDataModal ? 'Actualizando enlace...' : 'Guardar cambios'}
           </Text>
         </Pressable>
       )}
@@ -3946,5 +4227,30 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     padding: 12,
+  },
+  slugEditMini: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    marginLeft: 4,
+  },
+  slugStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 18,
+  },
+  slugWarnBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 10,
+    marginTop: 4,
+  },
+  slugWarnText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

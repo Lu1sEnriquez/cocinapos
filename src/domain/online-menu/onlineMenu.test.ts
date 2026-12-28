@@ -26,6 +26,7 @@ import {
   sanitizeMenuSlug,
   sanitizeWhatsappPhone,
   splitWhatsappPhone,
+  validateMenuSlug,
 } from './onlineMenu';
 
 describe('onlineMenu domain helpers', () => {
@@ -985,6 +986,36 @@ describe('onlineMenu domain helpers', () => {
         borderRadiusPreset: 'PILL',
         cardStyle: 'OUTLINED',
       });
+    });
+
+    it('validates reserved/invalid slugs and builds subdomain URLs on custom domains', () => {
+      expect(validateMenuSlug('admin')).toEqual({
+        ok: false,
+        slug: 'admin',
+        reason: 'RESERVED',
+      });
+      expect(validateMenuSlug('a')).toEqual({
+        ok: false,
+        slug: 'a',
+        reason: 'INVALID_SLUG',
+      });
+      expect(validateMenuSlug('Taquería Sol')).toEqual({
+        ok: true,
+        slug: 'taqueria-sol',
+      });
+
+      expect(
+        buildPublicMenuUrl('https://cocinapos.mx', 'taqueria-sol', 'Mesa 4', true)
+      ).toBe('https://taqueria-sol.cocinapos.mx?mesa=Mesa%204');
+      // workers.dev does not support wildcard subdomains, so it stays path-based
+      expect(
+        buildPublicMenuUrl(
+          'https://cocinapos-menu-worker.luis-lavz-2300.workers.dev',
+          'taqueria-sol',
+          null,
+          true
+        )
+      ).toBe('https://cocinapos-menu-worker.luis-lavz-2300.workers.dev/taqueria-sol');
     });
   });
 });
