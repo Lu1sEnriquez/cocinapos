@@ -198,6 +198,7 @@ interface LicenseRecord {
   maxDailyMediaUploads?: number;
   maxBytes: number;
   ownerNote?: string;
+  slugRenameHistory?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -237,6 +238,8 @@ const DEFAULT_PUBLIC_BASE_URL = 'https://cocinapos-menu-worker.luis-lavz-2300.wo
 const DEFAULT_MAX_PRODUCTS = 120;
 const DEFAULT_MAX_DAILY_PUBLISHES = 10;
 const DEFAULT_MAX_DAILY_MEDIA_UPLOADS = 300;
+const MAX_SLUG_RENAMES_PER_WINDOW = 2;
+const SLUG_RENAME_WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const DEFAULT_MAX_BYTES = 500_000;
 const USAGE_TTL_SECONDS = 172_800; // 48 hours
 const ENVELOPE_OVERHEAD_ALLOWANCE_BYTES = 16_384;
@@ -867,10 +870,27 @@ async function handleRenameLicenseSlug(request: Request, env: Env): Promise<Resp
     );
   }
 
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const recentRenames = (Array.isArray(license.slugRenameHistory) ? license.slugRenameHistory : [])
+    .map((ts) => ({ ts, ms: Date.parse(ts) }))
+    .filter((entry) => Number.isFinite(entry.ms) && nowMs - entry.ms < SLUG_RENAME_WINDOW_MS)
+    .sort((a, b) => a.ms - b.ms);
+
+  if (recentRenames.length >= MAX_SLUG_RENAMES_PER_WINDOW) {
+    const oldestMs = recentRenames[0].ms;
+    const retryDate = new Date(oldestMs + SLUG_RENAME_WINDOW_MS).toISOString().slice(0, 10);
+    return errorResponse(
+      429,
+      'SLUG_RENAME_LIMIT',
+      `Alcanzaste el límite de ${MAX_SLUG_RENAMES_PER_WINDOW} cambios de enlace cada 30 días. Podrás cambiarlo de nuevo el ${retryDate}.`,
+    );
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
   const updatedRecord: LicenseRecord = {
     ...license,
     slug: newSlug,
+    slugRenameHistory: [...recentRenames.map((entry) => entry.ts), nowIso],
     updatedAt: nowIso,
   };
 

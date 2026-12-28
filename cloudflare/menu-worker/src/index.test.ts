@@ -807,6 +807,35 @@ describe('CocinaPOS Menu Worker', () => {
       expect(newSubRes.status).toBe(200);
       const newHtml = await newSubRes.text();
       expect(newHtml).toContain('property="og:url" content="https://tacos-nuevo.cocinapos.mx"');
+
+      // 2nd rename within 30 days allowed; 3rd is blocked with 429 SLUG_RENAME_LIMIT
+      const renameRes2 = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/license/slug`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer KEY-A',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ slug: 'tacos-final' }),
+        }),
+        env,
+      );
+      expect(renameRes2.status).toBe(200);
+
+      const renameRes3 = await worker.fetch(
+        new Request(`${WORKER_ORIGIN}/api/v1/license/slug`, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer KEY-A',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ slug: 'tacos-exceso' }),
+        }),
+        env,
+      );
+      expect(renameRes3.status).toBe(429);
+      const limitBody = (await renameRes3.json()) as { code: string };
+      expect(limitBody.code).toBe('SLUG_RENAME_LIMIT');
     });
   });
 });
