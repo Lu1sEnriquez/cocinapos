@@ -952,5 +952,39 @@ describe('onlineMenu domain helpers', () => {
         pickedIds[4],
       ]);
     });
+
+    it('sanitizes and serializes themeCustom tokens and preserves promoBannerText', () => {
+      const catalog = buildTaqueriaSeedData();
+      const storeProfile = buildDefaultStoreProfile('Taquería Test', 'Centro');
+      const config = {
+        ...buildDefaultOnlineMenuConfig(storeProfile.organizationName),
+        slug: 'taqueria-test',
+        promoBannerText: 'Jueves 2x1 en burros tradicionales',
+        themeCustom: {
+          primaryColor: '#b91c1c',
+          accentColor: 'not-a-hex',
+          bgColor: '#fffbeb',
+          surfaceColor: '#ffffff',
+          borderRadiusPreset: 'PILL' as const,
+          cardStyle: 'OUTLINED' as const,
+        },
+      };
+
+      const res = buildOnlineMenuSnapshot({ catalog, storeProfile, config });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+
+      expect(res.snapshot.store.promoBannerText).toBe(
+        'Jueves 2x1 en burros tradicionales'
+      );
+      expect(res.snapshot.store.customPrimaryColor).toBe('#B91C1C');
+      expect(res.snapshot.store.themeCustom).toEqual({
+        primaryColor: '#B91C1C',
+        bgColor: '#FFFBEB',
+        surfaceColor: '#FFFFFF',
+        borderRadiusPreset: 'PILL',
+        cardStyle: 'OUTLINED',
+      });
+    });
   });
 });

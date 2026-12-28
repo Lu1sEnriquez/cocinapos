@@ -152,6 +152,79 @@ export type OnlineMenuThemePreset =
   | 'NOCTURNE_DARK';
 
 export type OnlineMenuLayoutMode = 'LIST' | 'GRID';
+export type OnlineMenuBorderRadiusPreset = 'SHARP' | 'ROUNDED' | 'PILL';
+export type OnlineMenuCardStyle = 'ELEVATED' | 'OUTLINED' | 'SOFT';
+
+export interface OnlineMenuThemeCustom {
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  bgColor?: string | null;
+  surfaceColor?: string | null;
+  borderRadiusPreset?: OnlineMenuBorderRadiusPreset;
+  cardStyle?: OnlineMenuCardStyle;
+}
+
+export function normalizeOnlineMenuBorderRadiusPreset(
+  raw?: string | null
+): OnlineMenuBorderRadiusPreset {
+  if (raw === 'SHARP' || raw === 'PILL') return raw;
+  return 'ROUNDED';
+}
+
+export function normalizeOnlineMenuCardStyle(
+  raw?: string | null
+): OnlineMenuCardStyle {
+  if (raw === 'OUTLINED' || raw === 'SOFT') return raw;
+  return 'ELEVATED';
+}
+
+export function isHexColorDark(hex: string | null | undefined): boolean {
+  if (typeof hex !== 'string') return false;
+  const clean = hex.trim().replace(/^#/, '');
+  let full = clean;
+  if (full.length === 3) {
+    full = full[0] + full[0] + full[1] + full[1] + full[2] + full[2];
+  }
+  if (!/^[0-9a-f]{6}$/i.test(full)) return false;
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  const perceived = (r * 299 + g * 587 + b * 114) / 1000;
+  return perceived < 145;
+}
+
+export function mergeOnlineMenuThemeCustom(
+  partial?: Partial<OnlineMenuThemeCustom> | null
+): OnlineMenuThemeCustom | null {
+  if (!partial) return null;
+  const primaryColor = sanitizeOptionalHexColor(partial.primaryColor);
+  const accentColor = sanitizeOptionalHexColor(partial.accentColor);
+  const bgColor = sanitizeOptionalHexColor(partial.bgColor);
+  const surfaceColor = sanitizeOptionalHexColor(partial.surfaceColor);
+  const borderRadiusPreset = normalizeOnlineMenuBorderRadiusPreset(
+    partial.borderRadiusPreset
+  );
+  const cardStyle = normalizeOnlineMenuCardStyle(partial.cardStyle);
+
+  const hasCustomValues =
+    Boolean(primaryColor) ||
+    Boolean(accentColor) ||
+    Boolean(bgColor) ||
+    Boolean(surfaceColor) ||
+    borderRadiusPreset !== 'ROUNDED' ||
+    cardStyle !== 'ELEVATED';
+
+  if (!hasCustomValues) return null;
+
+  return {
+    ...(primaryColor ? { primaryColor } : {}),
+    ...(accentColor ? { accentColor } : {}),
+    ...(bgColor ? { bgColor } : {}),
+    ...(surfaceColor ? { surfaceColor } : {}),
+    borderRadiusPreset,
+    cardStyle,
+  };
+}
 
 export interface OnlineMenuThemeMeta {
   id: OnlineMenuThemePreset;
@@ -766,6 +839,7 @@ export interface OnlineMenuConfig {
   themePreset?: OnlineMenuThemePreset;
   layoutMode?: OnlineMenuLayoutMode;
   customPrimaryColor?: string | null;
+  themeCustom?: OnlineMenuThemeCustom | null;
   heroBannerUrl?: string | null;
   promoBannerText?: string;
   featuredPromo?: OnlineMenuFeaturedPromo;
@@ -805,6 +879,7 @@ export interface OnlineMenuStoreInfo {
   themePreset: OnlineMenuThemePreset;
   layoutMode: OnlineMenuLayoutMode;
   customPrimaryColor: string | null;
+  themeCustom?: OnlineMenuThemeCustom | null;
   promoBannerText: string;
   featuredPromo: OnlineMenuFeaturedPromo | null;
   cartUpsellProductIds?: string[];
@@ -1245,6 +1320,7 @@ export function buildDefaultOnlineMenuConfig(storeName?: string): OnlineMenuConf
     themePreset: 'BISTRO_LIGHT',
     layoutMode: 'LIST',
     customPrimaryColor: null,
+    themeCustom: null,
     heroBannerUrl: null,
     promoBannerText: '',
     featuredPromo: { ...DEFAULT_ONLINE_MENU_FEATURED_PROMO },
@@ -1323,6 +1399,7 @@ export function mergeOnlineMenuConfig(
     themePreset: normalizeOnlineMenuThemePreset(partial.themePreset),
     layoutMode: normalizeOnlineMenuLayoutMode(partial.layoutMode),
     customPrimaryColor: sanitizeOptionalHexColor(partial.customPrimaryColor),
+    themeCustom: mergeOnlineMenuThemeCustom(partial.themeCustom),
     heroBannerUrl:
       typeof partial.heroBannerUrl === 'string' && partial.heroBannerUrl.trim().length > 0
         ? partial.heroBannerUrl.trim()
@@ -2107,6 +2184,10 @@ export function buildOnlineMenuSnapshot(params: {
   const configuredCartUpsellIds = mergeOnlineMenuCartUpsellIds(
     config.cartUpsellProductIds
   ).filter((id) => availableProductIds.has(id));
+  const normalizedThemeCustom = mergeOnlineMenuThemeCustom(config.themeCustom);
+  const resolvedCustomPrimary =
+    normalizedThemeCustom?.primaryColor ??
+    sanitizeOptionalHexColor(config.customPrimaryColor);
   const storeLat = sanitizeOptionalCoord(config.storeLat, -90, 90);
   const storeLng = sanitizeOptionalCoord(config.storeLng, -180, 180);
   const computedBusinessHours = normalizedSchedule.enabled
@@ -2137,7 +2218,8 @@ export function buildOnlineMenuSnapshot(params: {
       allowTableWhatsappOrders: Boolean(config.allowTableWhatsappOrders),
       themePreset: normalizeOnlineMenuThemePreset(config.themePreset),
       layoutMode: normalizeOnlineMenuLayoutMode(config.layoutMode),
-      customPrimaryColor: sanitizeOptionalHexColor(config.customPrimaryColor),
+      customPrimaryColor: resolvedCustomPrimary,
+      ...(normalizedThemeCustom ? { themeCustom: normalizedThemeCustom } : {}),
       promoBannerText: (config.promoBannerText ?? '').trim().slice(0, 160),
       featuredPromo: promoIsSerialized
         ? {
