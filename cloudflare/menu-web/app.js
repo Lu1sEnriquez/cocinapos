@@ -1901,28 +1901,141 @@
     };
   }
 
+  function sanitizeThemeHex(raw) {
+    if (typeof raw !== 'string') return '';
+    var trimmed = raw.trim();
+    return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)
+      ? trimmed.toUpperCase()
+      : '';
+  }
+
+  function isHexDark(hex) {
+    if (!hex) return false;
+    var clean = hex.replace(/^#/, '');
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return false;
+    var r = parseInt(clean.slice(0, 2), 16);
+    var g = parseInt(clean.slice(2, 4), 16);
+    var b = parseInt(clean.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 145;
+  }
+
+  function applyCustomSurfaceOverrides(store) {
+    var rootStyle = document.documentElement.style;
+    var tc = (store && store.themeCustom) || null;
+    var customBg = sanitizeThemeHex(tc && tc.bgColor);
+    var customSurface = sanitizeThemeHex(tc && tc.surfaceColor);
+    var activeTheme = document.documentElement.getAttribute('data-theme') || 'light';
+
+    // Respect manual dark/light toggle if visitor chose the opposite brightness of custom bg
+    var bgMatchesTheme =
+      !customBg || (activeTheme === 'dark') === isHexDark(customBg);
+    var surfaceMatchesTheme =
+      !customSurface || (activeTheme === 'dark') === isHexDark(customSurface);
+
+    if (customBg && bgMatchesTheme) {
+      rootStyle.setProperty('--bg', customBg);
+    } else {
+      rootStyle.removeProperty('--bg');
+    }
+
+    if (customSurface && surfaceMatchesTheme) {
+      rootStyle.setProperty('--surface', customSurface);
+      var darkSurf = isHexDark(customSurface);
+      rootStyle.setProperty('--ink', darkSurf ? '#f5f5f3' : '#18181b');
+      rootStyle.setProperty('--ink-secondary', darkSurf ? '#c4c7d0' : '#52525b');
+      rootStyle.setProperty('--ink-muted', darkSurf ? '#8b91a0' : '#71717a');
+      rootStyle.setProperty(
+        '--border',
+        darkSurf ? 'rgba(255, 255, 255, 0.14)' : 'rgba(24, 24, 27, 0.11)',
+      );
+      rootStyle.setProperty(
+        '--border-strong',
+        darkSurf ? 'rgba(255, 255, 255, 0.24)' : 'rgba(24, 24, 27, 0.2)',
+      );
+      rootStyle.setProperty(
+        '--surface-alt',
+        darkSurf
+          ? 'color-mix(in srgb, ' + customSurface + ' 88%, #ffffff)'
+          : 'color-mix(in srgb, ' + customSurface + ' 94%, #000000)',
+      );
+    } else {
+      rootStyle.removeProperty('--surface');
+      rootStyle.removeProperty('--surface-alt');
+      rootStyle.removeProperty('--ink');
+      rootStyle.removeProperty('--ink-secondary');
+      rootStyle.removeProperty('--ink-muted');
+      rootStyle.removeProperty('--border');
+      rootStyle.removeProperty('--border-strong');
+    }
+  }
+
   function applyThemeFromStore(store) {
+    var root = document.documentElement;
+    var rootStyle = root.style;
     var preset = store && store.themePreset ? store.themePreset : 'BISTRO_LIGHT';
-    document.documentElement.setAttribute('data-preset', preset);
+    var tc = (store && store.themeCustom) || null;
+    root.setAttribute('data-preset', preset);
 
     var customPrimary =
-      store &&
-      typeof store.customPrimaryColor === 'string' &&
-      /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(store.customPrimaryColor.trim())
-        ? store.customPrimaryColor.trim()
-        : '';
+      sanitizeThemeHex(tc && tc.primaryColor) ||
+      sanitizeThemeHex(store && store.customPrimaryColor);
+    var customAccent = sanitizeThemeHex(tc && tc.accentColor);
+    var customBg = sanitizeThemeHex(tc && tc.bgColor);
 
     if (customPrimary) {
-      document.documentElement.style.setProperty('--primary', customPrimary);
-      document.documentElement.style.setProperty('--primary-hover', customPrimary);
-      document.documentElement.style.setProperty(
+      rootStyle.setProperty('--primary', customPrimary);
+      rootStyle.setProperty('--primary-hover', customPrimary);
+      rootStyle.setProperty(
         '--primary-soft',
         'color-mix(in srgb, ' + customPrimary + ' 13%, transparent)',
       );
+      rootStyle.setProperty(
+        '--primary-contrast',
+        isHexDark(customPrimary) ? '#ffffff' : '#111113',
+      );
+      var metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', customPrimary);
     } else {
-      document.documentElement.style.removeProperty('--primary');
-      document.documentElement.style.removeProperty('--primary-hover');
-      document.documentElement.style.removeProperty('--primary-soft');
+      rootStyle.removeProperty('--primary');
+      rootStyle.removeProperty('--primary-hover');
+      rootStyle.removeProperty('--primary-soft');
+      rootStyle.removeProperty('--primary-contrast');
+    }
+
+    if (customAccent) {
+      rootStyle.setProperty('--accent', customAccent);
+      rootStyle.setProperty(
+        '--accent-soft',
+        'color-mix(in srgb, ' + customAccent + ' 14%, transparent)',
+      );
+    } else {
+      rootStyle.removeProperty('--accent');
+      rootStyle.removeProperty('--accent-soft');
+    }
+
+    var radiusPreset = tc && tc.borderRadiusPreset ? tc.borderRadiusPreset : 'ROUNDED';
+    if (radiusPreset === 'SHARP') {
+      rootStyle.setProperty('--radius-sm', '4px');
+      rootStyle.setProperty('--radius-md', '8px');
+      rootStyle.setProperty('--radius-lg', '12px');
+    } else if (radiusPreset === 'PILL') {
+      rootStyle.setProperty('--radius-sm', '14px');
+      rootStyle.setProperty('--radius-md', '22px');
+      rootStyle.setProperty('--radius-lg', '28px');
+    } else {
+      rootStyle.removeProperty('--radius-sm');
+      rootStyle.removeProperty('--radius-md');
+      rootStyle.removeProperty('--radius-lg');
+    }
+
+    var cardStyle = tc && tc.cardStyle ? tc.cardStyle : 'ELEVATED';
+    if (cardStyle === 'OUTLINED' || cardStyle === 'SOFT') {
+      root.setAttribute('data-card-style', cardStyle);
+    } else {
+      root.removeAttribute('data-card-style');
     }
 
     var saved = null;
@@ -1932,13 +2045,15 @@
       saved = null;
     }
     if (saved === 'light' || saved === 'dark') {
-      document.documentElement.setAttribute('data-theme', saved);
+      root.setAttribute('data-theme', saved);
     } else {
-      document.documentElement.setAttribute(
-        'data-theme',
-        preset === 'NOCTURNE_DARK' ? 'dark' : 'light',
-      );
+      var defaultDark = customBg
+        ? isHexDark(customBg)
+        : preset === 'NOCTURNE_DARK';
+      root.setAttribute('data-theme', defaultDark ? 'dark' : 'light');
     }
+
+    applyCustomSurfaceOverrides(store);
   }
 
   function setLayoutMode(mode) {
@@ -2087,11 +2202,14 @@
     }
     var liveSchedule = evaluateStoreSchedule(store);
     if (liveSchedule.hasSchedule) {
+      var alreadyHasWait =
+        liveSchedule.waitLabel &&
+        liveSchedule.statusLabel.indexOf(liveSchedule.waitLabel) !== -1;
       items.push({
         icon: 'clock',
         text:
           liveSchedule.statusLabel +
-          (liveSchedule.waitLabel && liveSchedule.isOpenNow
+          (liveSchedule.waitLabel && liveSchedule.isOpenNow && !alreadyHasWait
             ? ' · Entrega estimada ' + liveSchedule.waitLabel
             : ''),
       });
@@ -5442,6 +5560,7 @@
       var current = document.documentElement.getAttribute('data-theme');
       var next = current === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next);
+      applyCustomSurfaceOverrides(state.snapshot && state.snapshot.store);
       try {
         localStorage.setItem('cocina_menu_theme', next);
       } catch (_err) {

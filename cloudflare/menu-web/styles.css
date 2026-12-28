@@ -4261,6 +4261,27 @@ html[data-theme='dark'] .summary-discount-row {
   display: block;
 }
 
+/* Custom Card Style Presets (OUTLINED / SOFT) */
+html[data-card-style='OUTLINED'] .hero-card,
+html[data-card-style='OUTLINED'] .product-row-card,
+html[data-card-style='OUTLINED'] .product-grid-card,
+html[data-card-style='OUTLINED'] .featured-promo-card,
+html[data-card-style='OUTLINED'] .combo-spotlight-card {
+  box-shadow: none;
+  border-width: 1.5px;
+  border-color: var(--border-strong);
+}
+
+html[data-card-style='SOFT'] .hero-card,
+html[data-card-style='SOFT'] .product-row-card,
+html[data-card-style='SOFT'] .product-grid-card,
+html[data-card-style='SOFT'] .featured-promo-card,
+html[data-card-style='SOFT'] .combo-spotlight-card {
+  box-shadow: none;
+  border-color: transparent;
+  background: var(--surface-alt);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .promo-ticker-track,
   .hero-cover img,

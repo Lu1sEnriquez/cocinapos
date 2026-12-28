@@ -34,6 +34,14 @@ export interface OnlineMenuStore {
   themePreset?: 'BISTRO_LIGHT' | 'TAQUERIA_WARM' | 'FRESH_BOTANICAL' | 'NOCTURNE_DARK';
   layoutMode?: 'LIST' | 'GRID';
   customPrimaryColor?: string | null;
+  themeCustom?: {
+    primaryColor?: string | null;
+    accentColor?: string | null;
+    bgColor?: string | null;
+    surfaceColor?: string | null;
+    borderRadiusPreset?: 'SHARP' | 'ROUNDED' | 'PILL';
+    cardStyle?: 'ELEVATED' | 'OUTLINED' | 'SOFT';
+  } | null;
   promoBannerText?: string;
   featuredPromo?: {
     enabled: boolean;
